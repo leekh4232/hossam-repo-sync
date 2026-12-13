@@ -1,5 +1,5 @@
-# PyInstaller 빌드 설정. 맥은 repo-sync.app, 윈도우는 repo-sync.exe 한 파일을 만든다.
-#   pyinstaller --noconfirm repo-sync.spec
+# PyInstaller 빌드 설정. 맥은 hossam-repo-sync.app, 윈도우는 hossam-repo-sync.exe 한 파일을 만든다.
+#   pyinstaller --noconfirm hossam-repo-sync.spec
 import re
 import sys
 from pathlib import Path
@@ -15,16 +15,16 @@ a = Analysis(["run.py"], pathex=["."], excludes=["tkinter", "pytest"],
 pyz = PYZ(a.pure)
 
 if sys.platform == "darwin":
-    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="repo-sync", console=False)
-    coll = COLLECT(exe, a.binaries, a.datas, name="repo-sync")
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="hossam-repo-sync", console=False)
+    coll = COLLECT(exe, a.binaries, a.datas, name="hossam-repo-sync")
     app = BUNDLE(
         coll,
-        name="repo-sync.app",
+        name="hossam-repo-sync.app",
         bundle_identifier="io.github.leekh4232.repo-sync",
         version=version,
         icon="repo_sync/assets/icon.icns",
-        info_plist={"NSHighResolutionCapable": True, "CFBundleDisplayName": "repo-sync"},
+        info_plist={"NSHighResolutionCapable": True, "CFBundleDisplayName": "hossam-repo-sync"},
     )
 else:
-    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="repo-sync", console=False,
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="hossam-repo-sync", console=False,
               icon="repo_sync/assets/icon.ico")

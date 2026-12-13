@@ -15,18 +15,18 @@ import pytest
 from repo_sync.core import settings
 from repo_sync.core import update as U
 
-BASE = "https://github.com/leekh4232/repo-sync/releases/download/v0.2.0/"
+BASE = "https://github.com/leekh4232/hossam-repo-sync/releases/download/v0.2.0/"
 
 
 def release_json(tag="v0.2.0", **extra):
     data = {
         "tag_name": tag, "draft": False, "prerelease": False, "body": "## 바뀐 점\n- 자동 업데이트",
-        "html_url": f"https://github.com/leekh4232/repo-sync/releases/tag/{tag}",
+        "html_url": f"https://github.com/leekh4232/hossam-repo-sync/releases/tag/{tag}",
         "assets": [
-            {"name": "repo-sync-macos-arm64.zip", "size": 300, "browser_download_url": BASE + "repo-sync-macos-arm64.zip",
+            {"name": "hossam-repo-sync-macos-arm64.zip", "size": 300, "browser_download_url": BASE + "hossam-repo-sync-macos-arm64.zip",
              "digest": "sha256:" + "a" * 64},
-            {"name": "repo-sync-windows-x64.exe", "size": 400,
-             "browser_download_url": BASE + "repo-sync-windows-x64.exe"},
+            {"name": "hossam-repo-sync-windows-x64.exe", "size": 400,
+             "browser_download_url": BASE + "hossam-repo-sync-windows-x64.exe"},
             {"name": "evil.exe", "size": 1, "browser_download_url": "https://example.com/evil.exe"},
         ],
     }
@@ -77,7 +77,7 @@ def test_is_newer_compares_numbers_not_text(latest, current, newer):
 def test_parse_release_reads_version_notes_and_own_assets_only():
     r = U.parse_release(release_json())
     assert r.version == "0.2.0" and "자동 업데이트" in r.notes and r.page.endswith("/tag/v0.2.0")
-    assert [a.name for a in r.assets] == ["repo-sync-macos-arm64.zip", "repo-sync-windows-x64.exe"]
+    assert [a.name for a in r.assets] == ["hossam-repo-sync-macos-arm64.zip", "hossam-repo-sync-windows-x64.exe"]
     assert r.assets[0].sha256 == "a" * 64 and r.assets[0].size == 300 and r.assets[1].sha256 == ""
 
 
@@ -90,8 +90,8 @@ def test_parse_release_ignores_drafts_prereleases_and_odd_tags(data):
 
 def test_pick_asset_per_os():
     r = U.parse_release(release_json())
-    assert U.pick_asset(r, "darwin").name == "repo-sync-macos-arm64.zip"
-    assert U.pick_asset(r, "win32").name == "repo-sync-windows-x64.exe"
+    assert U.pick_asset(r, "darwin").name == "hossam-repo-sync-macos-arm64.zip"
+    assert U.pick_asset(r, "win32").name == "hossam-repo-sync-windows-x64.exe"
     assert U.pick_asset(r, "linux") is None
     assert U.pick_asset(U.parse_release(release_json(assets=[])), "darwin") is None
 
@@ -150,7 +150,7 @@ class FakeResponse(io.BytesIO):
 def app_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("repo-sync.app/Contents/MacOS/repo-sync", "#!/bin/sh\n")
+        z.writestr("hossam-repo-sync.app/Contents/MacOS/hossam-repo-sync", "#!/bin/sh\n")
     return buf.getvalue()
 
 
@@ -161,16 +161,16 @@ def asset_for(name: str, body: bytes, **kw) -> U.Asset:
 def test_download_reports_progress_and_verifies(tmp_path):
     body = app_zip()
     seen = []
-    path = U.download(asset_for("repo-sync-macos-arm64.zip", body), tmp_path, seen.append,
+    path = U.download(asset_for("hossam-repo-sync-macos-arm64.zip", body), tmp_path, seen.append,
                       opener=lambda req, timeout: FakeResponse(body))
     assert path.read_bytes() == body and seen[-1] == (len(body), len(body))
 
 
 @pytest.mark.parametrize("name, body, kw, message", [
-    ("repo-sync-windows-x64.exe", b"MZ" + b"0" * 10, {"size": 99}, "크기"),
-    ("repo-sync-windows-x64.exe", b"MZ" + b"0" * 10, {"sha256": "b" * 64}, "해시"),
-    ("repo-sync-windows-x64.exe", b"<html>error</html>", {}, "실행 파일"),
-    ("repo-sync-macos-arm64.zip", b"PK not a zip", {}, "zip"),
+    ("hossam-repo-sync-windows-x64.exe", b"MZ" + b"0" * 10, {"size": 99}, "크기"),
+    ("hossam-repo-sync-windows-x64.exe", b"MZ" + b"0" * 10, {"sha256": "b" * 64}, "해시"),
+    ("hossam-repo-sync-windows-x64.exe", b"<html>error</html>", {}, "실행 파일"),
+    ("hossam-repo-sync-macos-arm64.zip", b"PK not a zip", {}, "zip"),
 ])
 def test_download_rejects_wrong_size_hash_or_format(tmp_path, name, body, kw, message):
     with pytest.raises(U.UpdateError, match=message):
@@ -183,13 +183,13 @@ def test_download_rejects_zip_without_the_app(tmp_path):
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("readme.txt", "x")
     with pytest.raises(U.UpdateError, match="zip"):
-        U.download(asset_for("repo-sync-macos-arm64.zip", buf.getvalue()), tmp_path,
+        U.download(asset_for("hossam-repo-sync-macos-arm64.zip", buf.getvalue()), tmp_path,
                    opener=lambda req, timeout: FakeResponse(buf.getvalue()))
 
 
 def test_download_cancel_and_network_error(tmp_path):
     body = b"MZ" + b"0" * (1 << 17)
-    asset = asset_for("repo-sync-windows-x64.exe", body)
+    asset = asset_for("hossam-repo-sync-windows-x64.exe", body)
     with pytest.raises(U.Cancelled):
         U.download(asset, tmp_path, cancelled=lambda: True, opener=lambda req, timeout: FakeResponse(body))
 
@@ -205,20 +205,20 @@ def test_download_cancel_and_network_error(tmp_path):
 
 
 def test_install_target(tmp_path):
-    exe = tmp_path / "Applications" / "repo-sync.app" / "Contents" / "MacOS" / "repo-sync"
+    exe = tmp_path / "Applications" / "hossam-repo-sync.app" / "Contents" / "MacOS" / "hossam-repo-sync"
     exe.parent.mkdir(parents=True)
     assert U.install_target(str(exe), frozen=False, platform="darwin") is None  # 소스 실행
-    assert U.install_target(str(exe), frozen=True, platform="darwin") == tmp_path / "Applications" / "repo-sync.app"
-    assert U.install_target(str(tmp_path / "repo-sync.exe"), frozen=True, platform="win32") == tmp_path / "repo-sync.exe"
-    moved = tmp_path / "AppTranslocation" / "X" / "d" / "repo-sync.app" / "Contents" / "MacOS" / "repo-sync"
+    assert U.install_target(str(exe), frozen=True, platform="darwin") == tmp_path / "Applications" / "hossam-repo-sync.app"
+    assert U.install_target(str(tmp_path / "hossam-repo-sync.exe"), frozen=True, platform="win32") == tmp_path / "hossam-repo-sync.exe"
+    moved = tmp_path / "AppTranslocation" / "X" / "d" / "hossam-repo-sync.app" / "Contents" / "MacOS" / "hossam-repo-sync"
     moved.parent.mkdir(parents=True)
     assert U.install_target(str(moved), frozen=True, platform="darwin") is None
-    assert U.install_target("/usr/bin/repo-sync", frozen=True, platform="linux") is None
+    assert U.install_target("/usr/bin/hossam-repo-sync", frozen=True, platform="linux") is None
 
 
 def test_install_target_needs_write_permission(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "access", lambda path, mode: False)
-    assert U.install_target(str(tmp_path / "repo-sync.exe"), frozen=True, platform="win32") is None
+    assert U.install_target(str(tmp_path / "hossam-repo-sync.exe"), frozen=True, platform="win32") is None
 
 
 def test_take_error_reads_once():
@@ -232,9 +232,9 @@ def test_take_error_reads_once():
 
 
 def test_windows_script_waits_replaces_restores_and_relaunches(tmp_path):
-    s = U.windows_script(Path(r"C:\Users\O'Neil\앱\repo-sync.exe"), Path(r"C:\Temp\new.exe"), 4321,
+    s = U.windows_script(Path(r"C:\Users\O'Neil\앱\hossam-repo-sync.exe"), Path(r"C:\Temp\new.exe"), 4321,
                          Path(r"C:\cfg\update-error.txt"))
-    assert "$exe = 'C:\\Users\\O''Neil\\앱\\repo-sync.exe'" in s  # 작은따옴표는 두 번 써서 넘긴다
+    assert "$exe = 'C:\\Users\\O''Neil\\앱\\hossam-repo-sync.exe'" in s  # 작은따옴표는 두 번 써서 넘긴다
     assert "Get-Process -Id 4321" in s
     order = [s.index(x) for x in ("Get-Process -Id", "Move-Item -LiteralPath $exe -Destination $old",
                                   "Move-Item -LiteralPath $new -Destination $exe",
@@ -249,19 +249,19 @@ def test_start_install_writes_powershell_script_with_bom(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: calls.append((args, kw)))
     for name in ("CREATE_NO_WINDOW", "CREATE_NEW_PROCESS_GROUP"):
         monkeypatch.setattr(subprocess, name, 0, raising=False)
-    new = tmp_path / "repo-sync-windows-x64.exe"
-    U.start_install(Path(r"C:\앱\repo-sync.exe"), new, pid=7, platform="win32")
+    new = tmp_path / "hossam-repo-sync-windows-x64.exe"
+    U.start_install(Path(r"C:\앱\hossam-repo-sync.exe"), new, pid=7, platform="win32")
     script = tmp_path / "update.ps1"
-    assert script.read_bytes().startswith(b"\xef\xbb\xbf") and "C:\\앱\\repo-sync.exe" in script.read_text("utf-8")
+    assert script.read_bytes().startswith(b"\xef\xbb\xbf") and "C:\\앱\\hossam-repo-sync.exe" in script.read_text("utf-8")
     args, kw = calls[0]
     assert args[0] == "powershell" and args[-1] == str(script)
     assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
 
 
 def fake_app(folder: Path, text: str) -> Path:
-    """version.txt 로 어느 쪽인지 알아볼 수 있는 가짜 repo-sync.app."""
-    app = folder / "repo-sync.app"
-    binary = app / "Contents" / "MacOS" / "repo-sync"
+    """version.txt 로 어느 쪽인지 알아볼 수 있는 가짜 hossam-repo-sync.app."""
+    app = folder / "hossam-repo-sync.app"
+    binary = app / "Contents" / "MacOS" / "hossam-repo-sync"
     binary.parent.mkdir(parents=True)
     binary.write_text("#!/bin/sh\n")
     binary.chmod(0o755)
@@ -289,11 +289,11 @@ def test_mac_script_replaces_app(tmp_path):
     installed = fake_app(tmp_path / "내 앱's 폴더", "old")
     work = tmp_path / "work"
     work.mkdir()
-    archive = zipped(fake_app(tmp_path / "build", "new"), work / "repo-sync-macos-arm64.zip")
+    archive = zipped(fake_app(tmp_path / "build", "new"), work / "hossam-repo-sync-macos-arm64.zip")
     p = U.start_install(installed, archive, pid=ended_pid(), platform="darwin", relaunch=False)
     assert p.wait(timeout=60) == 0, (work / "update.log").read_text()
     assert (installed / "version.txt").read_text() == "new"
-    assert os.access(installed / "Contents" / "MacOS" / "repo-sync", os.X_OK)
+    assert os.access(installed / "Contents" / "MacOS" / "hossam-repo-sync", os.X_OK)
     assert not Path(f"{installed}.old").exists() and not archive.exists()
     assert U.take_error() == ""
 

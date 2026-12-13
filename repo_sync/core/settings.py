@@ -13,6 +13,7 @@ def config_dir() -> Path:
     override = os.environ.get("REPO_SYNC_CONFIG_DIR")
     if override:
         return Path(override)
+    # 프로그램 이름이 hossam-repo-sync 로 바뀌었지만, 쓰던 설정과 기록이 이어지게 폴더 이름은 그대로 둔다
     if sys.platform == "win32":
         return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "repo-sync"
     if sys.platform == "darwin":

@@ -26,19 +26,19 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - name: 빌드
-        run: pyinstaller --noconfirm repo-sync.spec
+        run: pyinstaller --noconfirm hossam-repo-sync.spec
       - name: 맥 앱 압축
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/repo-sync.app repo-sync-macos-arm64.zip
+        run: ditto -c -k --keepParent dist/hossam-repo-sync.app hossam-repo-sync-macos-arm64.zip
       - name: 윈도우 실행 파일 이름 정리
         if: runner.os == 'Windows'
-        run: Copy-Item dist/repo-sync.exe repo-sync-windows-x64.exe
+        run: Copy-Item dist/hossam-repo-sync.exe hossam-repo-sync-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: repo-sync-${{ runner.os }}
+          name: hossam-repo-sync-${{ runner.os }}
           path: |
-            repo-sync-macos-arm64.zip
-            repo-sync-windows-x64.exe
+            hossam-repo-sync-macos-arm64.zip
+            hossam-repo-sync-windows-x64.exe
           if-no-files-found: error
 
   release:

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hossam-repo-sync | git 저장소를 한 화면에서 관리하는 프로그램</title>
+<meta name="description" content="홈 폴더 안의 git 저장소를 모두 찾아 한 화면에 보여 주고, 버튼 한 번으로 pull, 커밋, push까지 합니다. macOS와 Windows에서 쓸 수 있습니다.">
+<link rel="canonical" href="https://repo-sync.hossam.kr/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="hossam-repo-sync">
+<meta property="og:description" content="흩어진 git 저장소를 한 번에 동기화하는 macOS·Windows 프로그램">
+<meta property="og:url" content="https://repo-sync.hossam.kr/">
+<meta property="og:image" content="https://repo-sync.hossam.kr/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0f1215">
+<link rel="icon" type="image/png" href="assets/icon-64.png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+
+<header class="container nav">
+  <a class="brand" href="/"><img src="assets/icon-64.png" width="32" height="32" alt="">hossam-repo-sync</a>
+  <nav aria-label="주 메뉴">
+    <ul>
+      <li><a href="#screen">화면</a></li>
+      <li><a href="#install">설치</a></li>
+      <li><a href="https://github.com/leekh4232/hossam-repo-sync">GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="container hero">
+    <div>
+      <h1>흩어진 저장소를 한 번에 동기화</h1>
+      <p class="lead">폴더 안의 git 저장소를 모두 찾아 pull, 커밋, push를 한꺼번에 합니다.</p>
+      <div class="actions">
+        <a class="btn btn--primary" id="download" href="#install">내려받기</a>
+        <a class="btn" href="https://github.com/leekh4232/hossam-repo-sync#readme">사용 설명서</a>
+      </div>
+    </div>
+
+    <div class="repos" id="demo">
+      <div class="repos__head"><span>저장소 5개</span><button class="btn btn--small" id="run" type="button" hidden>일괄 작업 해 보기</button></div>
+      <ul>
+        <li><span>데모-저장소</span><span class="state" data-after="성공|ok|커밋, push"><span class="chip chip--up">변경 2</span></span></li>
+        <li><span>블로그</span><span class="state" data-after="충돌|bad|파일 1개"><span class="chip chip--up">↑ 1</span><span class="chip chip--down">↓ 1</span></span></li>
+        <li><span>수업-자료</span><span class="state" data-after="성공|ok|변경 없음"><span class="chip chip--ok">최신</span></span></li>
+        <li><span>실험-노트</span><span class="state" data-after="건너뜀||추적 브랜치 없음"><span class="chip">추적 없음</span></span></li>
+        <li><span>회사-프로젝트</span><span class="state" data-after="성공|ok|pull, 커밋, push"><span class="chip chip--up">변경 1</span><span class="chip chip--down">↓ 1</span></span></li>
+      </ul>
+      <div class="repos__foot"><span id="sum" role="status">올릴 것은 노란색, 받을 것은 파란색입니다.</span><button class="reset" id="reset" type="button" hidden>처음으로</button></div>
+    </div>
+  </section>
+
+  <section class="container section" id="screen">
+    <fieldset class="pick">
+      <legend class="visually-hidden">화면 모드</legend>
+      <div class="headrow">
+        <div>
+          <h2>주 화면</h2>
+          <p class="sub">한 창에서 모두 봅니다. 왼쪽에서 저장소를 고르고, 오른쪽에서 바뀐 줄을 확인해 바로 커밋합니다.</p>
+        </div>
+        <div class="seg">
+          <label><input type="radio" name="mode" value="1" checked>어두운 모드</label>
+          <label><input type="radio" name="mode" value="2">밝은 모드</label>
+        </div>
+      </div>
+      <section class="pane"><div class="shot"><img src="assets/main-dark.webp" width="2000" height="1236" alt="어두운 모드의 주 화면. 왼쪽에 저장소 다섯 개와 상태, 오른쪽에 README.md의 변경 내용이 보입니다."></div></section>
+      <section class="pane"><div class="shot"><img src="assets/main-light.webp" width="2000" height="1236" loading="lazy" alt="밝은 모드의 주 화면. 구성은 어두운 모드와 같습니다."></div></section>
+    </fieldset>
+  </section>
+
+  <section class="band">
+    <div class="container conflict">
+      <div class="shot"><img src="assets/conflict.webp" width="1800" height="1080" loading="lazy" alt="충돌 해결 화면. 내 것, 원격 것, 결과가 나란히 보이고 아래에 고르는 버튼이 있습니다."></div>
+      <div>
+        <h2>충돌 해결</h2>
+        <p class="sub">내 것과 원격 것을 나란히 놓고 파일마다 남길 쪽을 정합니다. 모두 고르면 커밋과 push까지 이어집니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section">
+    <fieldset class="pick">
+      <legend class="visually-hidden">GitHub 기능</legend>
+      <div class="headrow">
+        <h2>GitHub 연동</h2>
+        <div class="seg">
+          <label><input type="radio" name="gh" value="1" checked>Actions</label>
+          <label><input type="radio" name="gh" value="2">릴리스</label>
+          <label><input type="radio" name="gh" value="3">Pages</label>
+        </div>
+      </div>
+      <section class="pane pane--split">
+        <div><h3>실패 원인 확인</h3><p>실행을 고르면 작업별 결과가 나옵니다. 실패했다면 그 단계의 로그 끝부분까지 바로 보여 줍니다.</p><p>실패한 작업만 골라 다시 돌릴 수도 있습니다.</p></div>
+        <div class="shot"><img src="assets/actions.webp" width="1800" height="1209" loading="lazy" alt="Actions 탭. 실행 목록 아래에 실패한 테스트 로그가 보입니다."></div>
+      </section>
+      <section class="pane pane--split">
+        <div><h3>태그와 첨부 파일</h3><p>다음 버전 이름이 미리 채워져 있습니다. 태그를 만들어 올리고, 변경 목록과 첨부 파일을 붙여 릴리스를 냅니다.</p></div>
+        <div class="shot"><img src="assets/release.webp" width="1800" height="1383" loading="lazy" alt="릴리스 탭. 지난 릴리스 목록과 새 릴리스를 만드는 칸이 있습니다."></div>
+      </section>
+      <section class="pane pane--split">
+        <div><h3>사이트 배포</h3><p>배포할 브랜치와 폴더를 골라 GitHub Pages를 켭니다. 현재 상태와 사이트 주소도 여기서 확인합니다.</p></div>
+        <div class="shot"><img src="assets/pages.webp" width="1800" height="1112" loading="lazy" alt="GitHub Pages 탭. 사이트 주소와 소스 브랜치, 폴더를 고르는 칸이 있습니다."></div>
+      </section>
+    </fieldset>
+  </section>
+
+  <section class="container section rules">
+    <div><h2>안전장치</h2><p class="sub">멈춰야 할 때는 멈춥니다.</p></div>
+    <dl>
+      <div><dt>비밀 파일</dt><dd><code>.env</code>나 <code>*.pem</code> 같은 파일이 새로 보이면 그 저장소는 자동으로 커밋하지 않습니다.</dd></div>
+      <div><dt>진행 중인 병합</dt><dd>병합이나 리베이스를 하던 저장소는 건드리지 않고 건너뜁니다.</dd></div>
+      <div><dt>GitHub 로그인</dt><dd>토큰을 저장하지 않습니다. 이미 로그인된 <code>gh</code>를 그대로 씁니다.</dd></div>
+    </dl>
+  </section>
+
+  <section class="container section">
+    <h2>정기작업</h2>
+    <p class="sub">켜 두면 정한 간격이나 시각에 알아서 동기화하고, 한 일은 모두 기록합니다.</p>
+    <div class="auto">
+      <figure><div class="shot"><img src="assets/settings.webp" width="1200" height="1095" loading="lazy" alt="환경설정 창. 자동 시작, 새로 고침 간격, 정기작업 시각을 정합니다."></div><figcaption>창을 닫아도 트레이에 남아 정기작업을 이어 갑니다.</figcaption></figure>
+      <figure><div class="shot"><img src="assets/journal.webp" width="1600" height="992" loading="lazy" alt="작업 기록 창. 저장소마다 성공, 건너뜀, 충돌과 그 이유가 시각순으로 보입니다."></div><figcaption>저장소마다 결과와 이유가 남아, 손볼 것만 추려 볼 수 있습니다.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="container section" id="install">
+    <h2>설치</h2>
+    <div class="os">
+      <div>
+        <h3>macOS</h3>
+        <p class="need">Apple Silicon</p>
+        <a class="btn" href="https://github.com/leekh4232/hossam-repo-sync/releases/latest/download/hossam-repo-sync-macos-arm64.zip">macOS용 zip 받기</a>
+        <p class="first">Apple 서명이 없어 처음에는 차단됩니다. 앱을 응용 프로그램 폴더로 옮긴 뒤 터미널에서 한 번 실행해 주세요.</p>
+        <pre class="cmd" tabindex="0">xattr -dr com.apple.quarantine /Applications/hossam-repo-sync.app</pre>
+      </div>
+      <div>
+        <h3>Windows</h3>
+        <p class="need">64비트</p>
+        <a class="btn" href="https://github.com/leekh4232/hossam-repo-sync/releases/latest/download/hossam-repo-sync-windows-x64.exe">Windows용 exe 받기</a>
+        <p class="first">처음 실행할 때 「Windows의 PC 보호」 창이 뜨면 「추가 정보」를 누르고 「실행」을 누릅니다.</p>
+      </div>
+    </div>
+    <p class="needs"><a href="https://git-scm.com/downloads">git</a>이 설치되어 있어야 합니다. GitHub 기능까지 쓰려면 <a href="https://cli.github.com">gh</a>도 필요합니다.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="container">
+    <div><strong>hossam-repo-sync</strong><p>호쌤이 만들었습니다.</p></div>
+    <ul>
+      <li><a href="https://github.com/leekh4232/hossam-repo-sync">소스 코드</a></li>
+      <li><a href="https://github.com/leekh4232/hossam-repo-sync/releases">릴리스</a></li>
+      <li><a href="https://github.com/leekh4232/hossam-repo-sync/issues">문제 알리기</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const demo = document.getElementById('demo'), run = document.getElementById('run'), reset = document.getElementById('reset'), sum = document.getElementById('sum');
+  const cells = [...demo.querySelectorAll('.state')], before = cells.map((c) => c.innerHTML), first = sum.textContent;
+  const wait = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  run.hidden = false;
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    sum.textContent = '동기화하는 중입니다.';
+    for (const c of cells) {
+      const row = c.parentElement, [word, kind, why] = c.dataset.after.split('|');
+      row.classList.add('is-working');
+      await sleep(wait);
+      const chip = document.createElement('span');
+      chip.className = 'chip' + (kind ? ' chip--' + kind : '');
+      chip.textContent = word;
+      c.replaceChildren(why, chip);
+      row.classList.remove('is-working');
+    }
+    sum.textContent = '성공 3, 건너뜀 1, 충돌 1';
+    run.hidden = true; run.disabled = false; reset.hidden = false; reset.focus({ preventScroll: true });
+  });
+  reset.addEventListener('click', () => {
+    cells.forEach((c, i) => { c.innerHTML = before[i]; });
+    sum.textContent = first; reset.hidden = true; run.hidden = false; run.focus({ preventScroll: true });
+  });
+  // 윈도우에서 보고 있으면 첫 버튼이 알맞은 파일을 바로 받게 한다. 맥은 차단 해제 안내를 먼저 읽도록 설치 절로 보낸다
+  if (/Windows NT/.test(navigator.userAgent)) document.getElementById('download').href = document.querySelector('.os a[href$=".exe"]').href;
+})();
+</script>
+</body>
+</html>

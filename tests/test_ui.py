@@ -715,8 +715,8 @@ def test_clone_dialog(window, world, monkeypatch):
 
 def _release(version="9.9.9"):
     from repo_sync.core import update as U
-    base = f"https://github.com/leekh4232/repo-sync/releases/download/v{version}/"
-    return U.Release(version, "## 바뀐 점\n- 자동 업데이트", "https://github.com/leekh4232/repo-sync/releases/latest",
+    base = f"https://github.com/leekh4232/hossam-repo-sync/releases/download/v{version}/"
+    return U.Release(version, "## 바뀐 점\n- 자동 업데이트", "https://github.com/leekh4232/hossam-repo-sync/releases/latest",
                      tuple(U.Asset(n, base + n, 10) for n in U.ASSET_NAMES.values()))
 
 
@@ -731,7 +731,7 @@ def test_update_dialog_from_source_only_links_to_release_page(window):
 def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypatch):
     from repo_sync.core import update as U
     started = []
-    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "repo-sync.app")
+    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "hossam-repo-sync.app")
     monkeypatch.setattr(U, "pick_asset", lambda release: release.assets[0])
     monkeypatch.setattr(U, "work_dir", lambda: tmp_path)
 
@@ -745,13 +745,13 @@ def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypat
     assert d.installable and d.go.text() == "지금 업데이트"
     d.go.click()
     wait(lambda: d.restart)
-    assert started == [(tmp_path / "repo-sync.app", U.ASSET_NAMES["darwin"])] and d.bar.value() == 50
+    assert started == [(tmp_path / "hossam-repo-sync.app", U.ASSET_NAMES["darwin"])] and d.bar.value() == 50
 
 
 def test_update_dialog_download_failure_keeps_dialog_usable(window, tmp_path, monkeypatch):
     from repo_sync.core import update as U
     shown = []
-    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "repo-sync.app")
+    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "hossam-repo-sync.app")
     monkeypatch.setattr(U, "pick_asset", lambda release: release.assets[0])
     monkeypatch.setattr(U, "work_dir", lambda: tmp_path)
 

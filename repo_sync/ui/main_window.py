@@ -36,14 +36,14 @@ class MainWindow(QMainWindow):
         self.version = __version__
         self._update_checking = False
         self._scan_id = 0
-        self.setWindowTitle(f"repo-sync {__version__}")
+        self.setWindowTitle(f"hossam-repo-sync {__version__}")
         self.resize(1360, 840)
 
         self.home_label = label(name="chip")
         self.home_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(label("repo-sync", "brand"))
+        head.addWidget(label("hossam-repo-sync", "brand"))
         head.addSpacing(6)
         head.addWidget(self.home_label, 1)
         for text, tip, slot, kind in (
@@ -172,7 +172,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             menu.addAction("종료", self.quit)
             self.tray = QSystemTrayIcon(app_icon(), self)
-            self.tray.setToolTip("repo-sync")
+            self.tray.setToolTip("hossam-repo-sync")
             self.tray.setContextMenu(menu)
             self.tray.activated.connect(self._tray_activated)
             self.tray.show()
@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
             return
         self._quit_box = QProgressDialog("종료하기 전에 정기작업을 하는 중…", "", 0, 0,
                                          self if self.isVisible() else None)
-        self._quit_box.setWindowTitle("repo-sync")
+        self._quit_box.setWindowTitle("hossam-repo-sync")
         self._quit_box.setCancelButton(None)
         self._quit_box.setMinimumDuration(0)
         self._quit_box.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
             return
         text = error or f"정기작업에서 손볼 저장소가 있습니다.\n{summary}"
         if self.tray is not None and not self.isVisible():
-            self.tray.showMessage("repo-sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
+            self.tray.showMessage("hossam-repo-sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
             return
         QApplication.alert(self)
         box = QMessageBox(QMessageBox.Icon.Warning, "정기작업", text, parent=self)

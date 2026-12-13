@@ -64,9 +64,9 @@ class FakeGh:
 
 
 @pytest.mark.parametrize("url,slug", [
-    ("git@github.com:leekh4232/repo-sync.git", "leekh4232/repo-sync"),
-    ("https://github.com/leekh4232/repo-sync.git\n", "leekh4232/repo-sync"),
-    ("https://github.com/leekh4232/repo-sync", "leekh4232/repo-sync"),
+    ("git@github.com:leekh4232/hossam-repo-sync.git", "leekh4232/hossam-repo-sync"),
+    ("https://github.com/leekh4232/hossam-repo-sync.git\n", "leekh4232/hossam-repo-sync"),
+    ("https://github.com/leekh4232/hossam-repo-sync", "leekh4232/hossam-repo-sync"),
     ("ssh://git@github.com/owner/my.repo.git", "owner/my.repo"),
     ("https://gitlab.com/a/b.git", None),
     ("/local/path/remote.git", None),
@@ -175,9 +175,9 @@ def test_create_without_github_never_calls_gh(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("url,name", [
-    ("git@github.com:leekh4232/repo-sync.git", "repo-sync"),
-    ("https://github.com/leekh4232/repo-sync", "repo-sync"),
-    ("https://github.com/leekh4232/repo-sync.git/", "repo-sync"),
+    ("git@github.com:leekh4232/hossam-repo-sync.git", "hossam-repo-sync"),
+    ("https://github.com/leekh4232/hossam-repo-sync", "hossam-repo-sync"),
+    ("https://github.com/leekh4232/hossam-repo-sync.git/", "hossam-repo-sync"),
     ("/local/path/remote.git", "remote"),
     ("C:\\repos\\thing.git", "thing"),
     ("host:plain", "plain"),

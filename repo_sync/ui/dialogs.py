@@ -632,7 +632,7 @@ class SshDialog(QDialog):
         if not pub.is_file():
             warn(self, "SSH 키", "공개 키 파일(.pub)이 없어 등록할 수 없습니다. 공개 키를 복사해 직접 등록하세요.")
             return
-        title = f"repo-sync ({S.machine_name()})"
+        title = f"hossam-repo-sync ({S.machine_name()})"
         self._busy("GitHub 에 등록하는 중…")
         run_async(lambda: GH.add_ssh_key(pub, title),
                   lambda _r: self._done("GitHub 계정에 공개 키를 등록했습니다."),
@@ -990,7 +990,7 @@ class UpdateDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
-        lay.addWidget(label(f"repo-sync {release.version} 이 나왔습니다", "title"))
+        lay.addWidget(label(f"hossam-repo-sync {release.version} 이 나왔습니다", "title"))
         lay.addWidget(label(f"지금 버전 {current}   →   새 버전 {release.version}", "muted"))
         lay.addWidget(label("릴리스 노트", "section"))
         lay.addWidget(notes, 1)

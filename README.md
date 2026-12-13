@@ -1,6 +1,9 @@
-# repo-sync
+# hossam-repo-sync
 
-홈 폴더 안의 git 저장소를 한 화면에서 관리하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
+홈 폴더 안의 git 저장소를 모두 찾아 한 화면에서 관리하고, 한 번에 pull·커밋·push 하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
+
+- 소개 페이지: <https://repo-sync.hossam.kr>
+- 내려받기: [최신 릴리스](https://github.com/leekh4232/hossam-repo-sync/releases/latest)
 
 ![주 화면](docs/screenshots/01-main-changes.png)
 
@@ -18,19 +21,19 @@
 
 ### 실행 파일로 쓰기
 
-[릴리스](https://github.com/leekh4232/repo-sync/releases)에서 내려받습니다.
+[릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 내려받습니다.
 
-- macOS (Apple Silicon): `repo-sync-macos-arm64.zip` 을 풀어 `repo-sync.app` 을 실행합니다.
-- Windows: `repo-sync-windows-x64.exe` 를 실행합니다.
+- macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다.
+- Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다.
 
 > [!WARNING]
 > **macOS 에서 처음 열 때 차단됩니다.** Apple 개발자 서명이 없는 프로그램이라, 브라우저로 내려받은 앱은 「손상되었기 때문에 열 수 없습니다」 또는 「확인되지 않은 개발자」 경고와 함께 열리지 않습니다. 아래 순서로 한 번만 풀어 주면 됩니다.
 >
-> 1. 압축을 풀어 `repo-sync.app` 을 「응용 프로그램」 폴더로 옮깁니다.
+> 1. 압축을 풀어 `hossam-repo-sync.app` 을 「응용 프로그램」 폴더로 옮깁니다.
 > 2. 터미널에서 아래 명령을 실행합니다.
 >
 >    ```bash
->    xattr -dr com.apple.quarantine /Applications/repo-sync.app
+>    xattr -dr com.apple.quarantine /Applications/hossam-repo-sync.app
 >    ```
 >
 > 3. 앱을 다시 엽니다.
@@ -40,13 +43,23 @@
 > [!NOTE]
 > **Windows 에서는** 처음 실행할 때 「Windows 의 PC 보호」 창이 뜹니다. 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
 
+### repo-sync 에서 옮겨 오기
+
+0.4.0 부터 프로그램 이름이 `repo-sync` 에서 `hossam-repo-sync` 로 바뀌었습니다. 0.3.3 이하를 쓰고 있었다면 새 버전을 한 번 직접 받아야 합니다. 옛 버전은 이름이 바뀐 파일을 알아보지 못해, 업데이트 알림에 「릴리스 페이지 열기」 버튼만 나옵니다.
+
+1. 쓰던 `repo-sync` 를 끝냅니다. 트레이 아이콘 메뉴의 「종료」를 누릅니다.
+2. 위의 방법으로 `hossam-repo-sync` 를 설치하고 엽니다.
+3. 옛 파일(`repo-sync.app` 또는 `repo-sync-windows-x64.exe`)을 지웁니다.
+
+홈 폴더·정기작업·SSH 키 설정과 작업 기록은 그대로 이어집니다. 자동 시작을 켜 두었다면 새 프로그램을 처음 열 때 등록된 경로도 새것으로 바뀝니다. 그다음 버전부터는 다시 자동으로 업데이트됩니다.
+
 ### 소스로 실행하기
 
 Python 3.11 이상이 필요합니다.
 
 ```sh
-git clone https://github.com/leekh4232/repo-sync.git
-cd repo-sync
+git clone https://github.com/leekh4232/hossam-repo-sync.git
+cd hossam-repo-sync
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
@@ -154,7 +167,7 @@ python -m repo_sync
 
 ![업데이트 알림](docs/screenshots/19-update.png)
 
-- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다.
+- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다.
   - 「환경설정」의 「시작할 때 업데이트 확인」으로 끌 수 있습니다. 기본값은 켬입니다.
   - 직접 확인하려면 창 오른쪽 아래의 「업데이트 확인」, 트레이 아이콘 메뉴의 「업데이트 확인」, 「환경설정」의 「지금 확인」 중 하나를 누릅니다.
   - 시작할 때의 확인은 새 버전이 없거나 인터넷이 안 되면 아무것도 띄우지 않습니다. 직접 확인했을 때만 결과를 알려 줍니다.
@@ -163,8 +176,8 @@ python -m repo_sync
   - 나중에: 창만 닫습니다. 다음에 시작할 때 다시 알립니다.
   - 이 버전 건너뛰기: 그 버전은 시작할 때 다시 알리지 않습니다. 더 새 버전이 나오면 다시 알립니다. 직접 확인하면 건너뛴 버전도 보입니다.
 - 바꾸는 방식: 실행 중인 프로그램은 자기 파일을 바꿀 수 없어서, 따로 띄운 보조 스크립트가 프로그램이 끝나기를 기다렸다가 바꿉니다.
-  - Windows: `repo-sync.exe` 를 새 파일로 바꾸고 다시 실행합니다.
-  - macOS: zip 을 풀어 `repo-sync.app` 을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
+  - Windows: `hossam-repo-sync.exe` 를 새 파일로 바꾸고 다시 실행합니다.
+  - macOS: zip 을 풀어 `hossam-repo-sync.app` 을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
   - 바꾸다 실패하면 원래 파일로 되돌리고, 다시 열린 프로그램이 실패한 이유를 알려 줍니다.
   - 「지금 업데이트」로 끝날 때는 「프로그램을 종료할 때 실행」으로 켜 둔 정기작업을 하지 않습니다.
 - 자동으로 바꾸지 않는 경우: 알림 창에 「릴리스 페이지 열기」 버튼만 나옵니다.
@@ -278,17 +291,18 @@ python -m pytest
 ## 빌드와 배포
 
 ```sh
-pyinstaller --noconfirm repo-sync.spec
+pyinstaller --noconfirm hossam-repo-sync.spec
 ```
 
-- macOS 에서는 `dist/repo-sync.app`, Windows 에서는 `dist/repo-sync.exe` 가 만들어집니다. 각 OS 의 실행 파일은 그 OS 에서만 만들 수 있습니다.
+- macOS 에서는 `dist/hossam-repo-sync.app`, Windows 에서는 `dist/hossam-repo-sync.exe` 가 만들어집니다. 각 OS 의 실행 파일은 그 OS 에서만 만들 수 있습니다.
 - 경로에 대괄호(`[`, `]`)가 들어 있는 폴더에서 빌드하면 실행할 때 `No module named '_pyi_rth_utils'` 오류가 납니다. 대괄호가 없는 경로로 복사해 빌드하세요.
 - GitHub Actions 의 `build` 워크플로가 두 OS 에서 테스트와 빌드를 돌립니다. Actions 화면에서 수동으로 실행할 수 있습니다.
 - 프로그램 아이콘(실행 파일·작업 표시줄·Dock·트레이 공통)은 `repo_sync/assets` 에 있습니다. 그림을 바꾸려면 `tools/make_icon.py` 를 고쳐 맥에서 `python tools/make_icon.py` 를 실행합니다.
+- 소개 페이지는 `docs/index.html` 과 `docs/assets` 에 있습니다. `main` 에 push 하면 GitHub Pages 가 <https://repo-sync.hossam.kr> 에 올립니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
 - `v` 로 시작하는 태그를 push 하면 빌드 결과가 릴리스에 첨부됩니다. 프로그램의 「릴리스」 탭에서 릴리스를 만들어도 태그가 올라가므로 똑같이 첨부됩니다.
-- 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `repo-sync-macos-arm64.zip`, `repo-sync-windows-x64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
+- 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.4.0
+git push origin v0.4.0
 ```

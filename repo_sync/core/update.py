@@ -24,14 +24,14 @@ import truststore
 
 from . import settings
 
-REPO = "leekh4232/repo-sync"
+REPO = "leekh4232/hossam-repo-sync"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE_URL = f"https://github.com/{REPO}/releases/latest"
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # .github/workflows/build.yml 이 릴리스에 붙이는 파일 이름과 같아야 한다
-ASSET_NAMES = {"darwin": "repo-sync-macos-arm64.zip", "win32": "repo-sync-windows-x64.exe"}
-_APP_NAME = "repo-sync.app"  # zip 안의 앱 이름
-_MAC_BINARY = "Contents/MacOS/repo-sync"
+ASSET_NAMES = {"darwin": "hossam-repo-sync-macos-arm64.zip", "win32": "hossam-repo-sync-windows-x64.exe"}
+_APP_NAME = "hossam-repo-sync.app"  # zip 안의 앱 이름
+_MAC_BINARY = "Contents/MacOS/hossam-repo-sync"
 
 
 class UpdateError(Exception):
@@ -104,7 +104,7 @@ def _urlopen(req, timeout: float):
 
 
 def _http_get(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "repo-sync",
+    req = urllib.request.Request(url, headers={"User-Agent": "hossam-repo-sync",
                                                "Accept": "application/vnd.github+json"})
     with _urlopen(req, timeout=15) as r:
         return r.read()
@@ -180,7 +180,7 @@ def verify(path: Path, asset: Asset) -> None:
             with zipfile.ZipFile(path) as z:
                 ok = f"{_APP_NAME}/{_MAC_BINARY}" in z.namelist()
         if not ok:
-            raise UpdateError("받은 파일이 repo-sync 앱을 담은 zip 이 아닙니다.")
+            raise UpdateError("받은 파일이 hossam-repo-sync 앱을 담은 zip 이 아닙니다.")
     elif asset.name.endswith(".exe"):
         with path.open("rb") as f:
             if f.read(2) != b"MZ":
@@ -194,7 +194,7 @@ def download(asset: Asset, folder: Path, progress=None, cancelled=None, opener=_
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / asset.name
-    req = urllib.request.Request(asset.url, headers={"User-Agent": "repo-sync"})
+    req = urllib.request.Request(asset.url, headers={"User-Agent": "hossam-repo-sync"})
     try:
         with opener(req, timeout=30) as r, path.open("wb") as f:
             done = 0
@@ -375,4 +375,4 @@ def start_install(target: Path, downloaded: Path, pid: int | None = None, platfo
 
 def work_dir() -> Path:
     """받은 파일과 보조 스크립트를 둘 임시 폴더."""
-    return Path(tempfile.mkdtemp(prefix="repo-sync-update-"))
+    return Path(tempfile.mkdtemp(prefix="hossam-repo-sync-update-"))

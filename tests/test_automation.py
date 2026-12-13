@@ -1,6 +1,7 @@
 import sys
 from datetime import datetime
 
+import pytest
 from conftest import g, remote_change, write
 
 from repo_sync.core import git as G
@@ -103,3 +104,19 @@ def test_autostart_register_and_unregister(tmp_path, monkeypatch):
         autostart.set_enabled(False)
     assert not autostart.is_enabled()
     autostart.set_enabled(False)  # 이미 풀려 있어도 오류가 아니다
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="윈도우는 레지스트리를 쓴다")
+def test_autostart_refresh_updates_old_path(tmp_path, monkeypatch):
+    """앱 이름이 바뀐 뒤 처음 열면, 등록해 둔 옛 실행 파일 경로를 지금 것으로 고친다."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "/Applications/repo-sync.app/Contents/MacOS/repo-sync")
+    autostart.refresh()
+    assert not autostart.is_enabled()  # 등록하지 않은 컴퓨터에는 새로 등록하지 않는다
+    autostart.set_enabled(True)
+    new = "/Applications/hossam-repo-sync.app/Contents/MacOS/hossam-repo-sync"
+    monkeypatch.setattr(sys, "executable", new)
+    autostart.refresh()
+    assert new in autostart._file().read_text(encoding="utf-8")

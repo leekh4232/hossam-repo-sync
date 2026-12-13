@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+# 프로그램 이름이 hossam-repo-sync 로 바뀌었지만, 이미 등록한 컴퓨터에서 두 번 등록되지 않게 옛 이름을 그대로 쓴다
 NAME = "repo-sync"
 LABEL = "io.github.leekh4232.repo-sync"
 TRAY_FLAG = "--tray"  # 자동으로 시작할 때는 창을 띄우지 않고 트레이에만 둔다
@@ -67,3 +68,9 @@ def set_enabled(on: bool) -> None:
     else:
         exec_line = " ".join(f'"{part}"' for part in command())
         file.write_text(f"[Desktop Entry]\nType=Application\nName={NAME}\nExec={exec_line}\n", encoding="utf-8")
+
+
+def refresh() -> None:
+    """등록해 둔 명령을 지금의 실행 파일로 고친다. 앱 이름이나 위치가 바뀌면 옛 경로가 남기 때문이다."""
+    if getattr(sys, "frozen", False) and is_enabled():
+        set_enabled(True)

@@ -147,8 +147,8 @@ def test_add_ssh_key_to_github(monkeypatch, tmp_path):
         return Result(0, b"", "")
 
     monkeypatch.setattr(GH, "_gh", fake)
-    GH.add_ssh_key(tmp_path / "id.pub", "repo-sync (맥)")
-    assert calls == [["ssh-key", "add", str(tmp_path / "id.pub"), "--title", "repo-sync (맥)"]]
+    GH.add_ssh_key(tmp_path / "id.pub", "hossam-repo-sync (맥)")
+    assert calls == [["ssh-key", "add", str(tmp_path / "id.pub"), "--title", "hossam-repo-sync (맥)"]]
     monkeypatch.setattr(GH, "_gh", lambda *a, **k: Result(
         1, b"", 'HTTP 404: needs the "admin:public_key" scope'))
     with pytest.raises(GH.GitHubError, match="gh auth refresh"):
