@@ -855,7 +855,7 @@ class SettingsDialog(QDialog):
         sl.addRow(self.on_quit)
         sl.addRow(self._note("모든 저장소를 pull → 커밋 → push 합니다. 커밋 메시지는 자동으로 붙습니다. "
                              "반복 실행은 프로그램이 켜져 있을 때만 동작하고, 충돌·실패가 있으면 알려 줍니다. "
-                             "종료할 때 실행을 켜면 작업이 끝난 뒤에 프로그램이 꺼집니다. "
+                             "시작·종료할 때는 실행할지 먼저 묻고, 하는 도중에 중단할 수 있습니다. "
                              "결과는 「작업 기록」에 남습니다."))
         conflict = QGroupBox("충돌 자동 처리")
         cl = QFormLayout(conflict)
@@ -949,6 +949,45 @@ class SettingsDialog(QDialog):
                 return
         schedule.save(self.value())
         self.accept()
+
+
+class QuitSyncDialog(QDialog):
+    """종료하기 전에 하는 정기작업의 진행 상황. 끝나면 주 창이 accept() 로 닫고 프로그램을 끝낸다."""
+
+    def __init__(self, parent, stop):
+        super().__init__(parent)
+        self._stop = stop
+        self.setWindowTitle("hossam-repo-sync")
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setMinimumWidth(420)
+        self.text = label("종료하기 전에 정기작업을 하는 중…")
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(False)
+        self.stop_btn = button("중단하고 종료", self._request_stop)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(self.stop_btn)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(12)
+        lay.addWidget(self.text)
+        lay.addWidget(self.bar)
+        lay.addLayout(row)
+
+    def show_progress(self, done: int, total: int, repo: Path | None) -> None:
+        self.bar.setRange(0, max(total, 1))
+        self.bar.setValue(done)
+        if repo is not None and not self._stop.is_set():
+            self.text.setText(f"종료하기 전에 정기작업을 하는 중… {done + 1}/{total} · {repo.name}")
+
+    def _request_stop(self) -> None:
+        self._stop.set()
+        self.stop_btn.setEnabled(False)
+        self.text.setText("지금 하던 저장소까지만 마치고 종료합니다…")
+
+    def reject(self) -> None:  # Esc 나 창 닫기로는 닫지 않는다. 멈추는 것은 버튼으로만 한다
+        pass
 
 
 class UpdateDialog(QDialog):

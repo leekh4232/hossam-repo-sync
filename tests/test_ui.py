@@ -670,11 +670,115 @@ def test_close_hides_to_tray_and_quit_runs_sync_first(window, world, monkeypatch
     window._apply_tray()
     assert window.tray is None
     write(world.mine, "bye.txt", "b\n")
+    answers = [2, 0]
+    monkeypatch.setattr(window, "_ask", lambda *a: answers.pop(0))
+    window.close()  # 취소하면 끝내지 않고 정기작업도 하지 않는다
+    assert not window._quitting and not window._auto_syncing and window.isVisible()
     window.close()
-    assert window._quitting and quits == []
+    assert window._quitting and quits == [] and window._quit_box.isVisible()
+    window._quit_box.close()
+    assert window._quit_box.isVisible()  # 창을 닫거나 Esc 를 눌러도 진행 화면은 남는다
     wait(lambda: quits == [1])
     assert g(world.remote, "log", "-1", "--format=%s", "main").startswith("auto commit")
     assert journal.load()[0].auto
+
+
+def _answer(text):
+    """곧 뜰 물음 창에서 그 글이 적힌 버튼을 누른다. text 가 None 이면 Esc 로 닫는다."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    def click():
+        box = QApplication.activeModalWidget()
+        assert isinstance(box, QMessageBox)
+        if text is None:
+            box.reject()
+        else:
+            next(b for b in box.buttons() if b.text() == text).click()
+
+    QTimer.singleShot(50, click)
+
+
+def test_quit_without_sync_skips_it(window, world, monkeypatch):
+    from repo_sync.core import schedule
+    from repo_sync.ui import main_window as MW
+    quits = []
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    window.automation = schedule.Automation(sync_on_quit=True)
+    write(world.mine, "stay.txt", "s\n")
+    _answer(None)
+    window.quit()
+    assert quits == [] and not window._quitting  # Esc 는 종료 취소
+    _answer("실행하지 않고 종료")
+    window.quit()
+    assert quits == [1] and not window._auto_syncing
+    assert "stay.txt" in g(world.mine, "status", "--porcelain")
+
+
+def test_start_sync_runs_only_when_confirmed(window, world):
+    write(world.mine, "start.txt", "s\n")
+    for answer in ("이번에는 건너뛰기", None):
+        _answer(answer)
+        window.ask_start_sync()
+        assert not window._auto_syncing
+    _answer("실행")
+    window.ask_start_sync()
+    assert window._auto_syncing
+    wait(lambda: "정기작업 끝" in window.statusBar().currentMessage())
+    assert g(world.mine, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("quitting", [False, True])
+def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
+    """중단하면 하던 저장소까지만 마치고 멈춘다. 종료하던 중이면 이어서 프로그램을 끝낸다."""
+    import threading
+    from repo_sync.core import schedule
+    from repo_sync.ui import main_window as MW
+    g(world.tmp, "clone", "-q", str(world.remote), str(world.home / "zz"))
+    quits, done = [], []
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    entered, go = threading.Event(), threading.Event()
+
+    def slow(repo, action, message, auto=False):
+        entered.set()
+        assert go.wait(20)
+        done.append(repo.name)
+        return S.SyncResult(repo, Outcome.SUCCESS, "")
+
+    monkeypatch.setattr(S, "run_action", slow)
+    assert window.stop_btn.isHidden()
+    if quitting:
+        window.automation = schedule.Automation(sync_on_quit=True)
+        monkeypatch.setattr(window, "_ask", lambda *a: 0)
+        window.quit()
+        stop = window._quit_box.stop_btn
+    else:
+        window.run_scheduled_sync()
+        stop = window.stop_btn
+    assert not window.stop_btn.isHidden()
+    wait(entered.is_set)
+    stop.click()
+    assert not stop.isEnabled() and window._auto_syncing and quits == []
+    go.set()
+    wait(lambda: not window._auto_syncing)
+    assert done == ["mine"] and window.stop_btn.isHidden()
+    assert quits == ([1] if quitting else [])
+    if not quitting:
+        assert "정기작업 중단함" in window.statusBar().currentMessage()
+        monkeypatch.undo()
+        window.run_scheduled_sync()  # 중단한 뒤에도 다시 실행할 수 있다
+        assert not window._sync_stop.is_set()
+        wait(lambda: not window._auto_syncing)
+
+
+def test_quit_waits_for_running_sync(window, world, monkeypatch):
+    from repo_sync.ui import main_window as MW
+    quits = []
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    window.run_scheduled_sync()
+    window.quit()  # 돌고 있는 작업이 있으면 묻지 않고 마칠 때까지 기다린다
+    assert window._quitting and quits == []
+    wait(lambda: quits == [1])
 
 
 def test_refresh_reloads_panel_only_when_status_changed(window, world):

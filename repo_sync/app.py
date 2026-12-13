@@ -58,11 +58,15 @@ def main() -> int:
     if not (autostart.TRAY_FLAG in sys.argv and window.tray is not None):
         window.show()
     # 창이 뜬 뒤에 지난 업데이트의 실패를 알리고, 새 버전을 백그라운드에서 확인한다
-    QTimer.singleShot(0, window.show_update_error)
+    # 시작할 때의 정기작업은 그 알림을 닫은 뒤에 할지 묻는다
+    def opened() -> None:
+        window.show_update_error()
+        if window.automation.sync_on_start:
+            window.ask_start_sync()
+
+    QTimer.singleShot(0, opened)
     if window.automation.update_check:
         QTimer.singleShot(2000, lambda: window.check_update(manual=False))
-    if window.automation.sync_on_start:
-        window.run_scheduled_sync()
     return app.exec()
 
 

@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-                               QMenu, QMessageBox, QProgressBar, QProgressDialog, QSizePolicy, QSplitter, QSystemTrayIcon,
-                               QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QProgressBar, QSizePolicy, QSplitter, QSystemTrayIcon, QVBoxLayout,
+                               QWidget)
 
 from .. import __version__
 from ..core import git as G
@@ -22,8 +23,8 @@ from ..core import sync as S
 from ..core import update as U
 from ..core.sync import Outcome
 from .common import app_icon, button, label, run_async, warn
-from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, SettingsDialog, SshDialog,
-                      SyncDialog, UpdateDialog)
+from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, QuitSyncDialog,
+                      SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .repo_panel import RepoPanel
 
@@ -93,6 +94,11 @@ class MainWindow(QMainWindow):
         self.progress.hide()
         self._repo_actions = 0
         self.statusBar().addPermanentWidget(self.progress)
+        self._sync_stop = threading.Event()
+        self.stop_btn = button("정기작업 중단", self.stop_scheduled_sync)
+        self.stop_btn.setToolTip("지금 하던 저장소까지만 마치고 정기작업을 멈춤")
+        self.stop_btn.hide()
+        self.statusBar().addPermanentWidget(self.stop_btn)
         check = button(f"v{__version__} · 업데이트 확인", lambda: self.check_update(manual=True))
         check.setFlat(True)
         check.setToolTip("새 버전이 나왔는지 지금 확인")
@@ -114,6 +120,8 @@ class MainWindow(QMainWindow):
         # 트레이: 창을 닫아도 프로그램은 트레이에 남아 정기작업을 계속한다
         self.tray: QSystemTrayIcon | None = None
         self._quitting = False
+        self._asking_quit = False
+        self._quit_box: QuitSyncDialog | None = None
         self._started = datetime.now()
         QApplication.instance().setQuitOnLastWindowClosed(False)  # 끝내는 것은 quit() 이 맡는다
         self._apply_tray()
@@ -167,7 +175,10 @@ class MainWindow(QMainWindow):
         if want and self.tray is None:
             menu = QMenu(self)
             menu.addAction("창 열기", self.show_window)
-            menu.addAction("지금 정기작업 실행", self.run_scheduled_sync)
+            self._tray_sync = menu.addAction("지금 정기작업 실행", self.run_scheduled_sync)
+            self._tray_stop = menu.addAction("정기작업 중단", self.stop_scheduled_sync)
+            self._tray_sync.setVisible(not self._auto_syncing)
+            self._tray_stop.setVisible(self._auto_syncing)
             menu.addAction("업데이트 확인", lambda: self.check_update(manual=True))
             menu.addSeparator()
             menu.addAction("종료", self.quit)
@@ -205,26 +216,42 @@ class MainWindow(QMainWindow):
             self.quit()
 
     def quit(self) -> None:
-        """프로그램을 끝낸다. 종료할 때 정기작업을 하게 해 두었으면 그것을 마친 뒤에 끝낸다."""
-        if self._quitting:
+        """프로그램을 끝낸다. 종료할 때 정기작업을 하게 해 두었으면 할지 묻고, 하겠다면 마친 뒤에 끝낸다.
+
+        이미 정기작업이 돌고 있으면 묻지 않고 그것이 끝나기를(또는 중단되기를) 기다렸다가 끝낸다.
+        """
+        if self._quitting or self._asking_quit:
             return
+        if self.automation.sync_on_quit and not self._auto_syncing:
+            self._asking_quit = True
+            answer = self._ask("종료하기 전에 정기작업을 할까요?", "실행하고 종료", "실행하지 않고 종료", "취소")
+            self._asking_quit = False
+            if answer not in (0, 1):
+                return
+            if answer == 0 and not self._auto_syncing:
+                self._start_sync()
         self._quitting = True
-        if not self.automation.sync_on_quit or self._auto_syncing:
+        if not self._auto_syncing:
             QApplication.quit()
             return
-        self._quit_box = QProgressDialog("종료하기 전에 정기작업을 하는 중…", "", 0, 0,
-                                         self if self.isVisible() else None)
-        self._quit_box.setWindowTitle("hossam-repo-sync")
-        self._quit_box.setCancelButton(None)
-        self._quit_box.setMinimumDuration(0)
-        self._quit_box.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self._quit_box = QuitSyncDialog(self if self.isVisible() else None, self._sync_stop)
         self._quit_box.show()
-        home = self.home
-        run_async(lambda: S.sync_all(home), self._quit_sync_done, self._quit_sync_done)
 
-    def _quit_sync_done(self, _result) -> None:
-        self._quit_box.close()
-        QApplication.quit()
+    def _ask(self, question: str, *choices: str) -> int:
+        """정기작업을 할지 묻고 고른 버튼의 순번을 돌려준다. Esc 나 창 닫기는 마지막 버튼을 고른 것으로 친다."""
+        box = QMessageBox(QMessageBox.Icon.NoIcon, "정기작업", question,
+                          parent=self if self.isVisible() else None)
+        box.setInformativeText("모든 저장소를 pull → 커밋 → push 합니다. 하는 도중에 중단할 수 있습니다.")
+        roles = [QMessageBox.ButtonRole.AcceptRole] + [QMessageBox.ButtonRole.DestructiveRole] * (len(choices) - 2)
+        buttons = [box.addButton(text, role)
+                   for text, role in zip(choices, roles + [QMessageBox.ButtonRole.RejectRole])]
+        box.setDefaultButton(buttons[0])
+        box.setEscapeButton(buttons[-1])
+        if not self.isVisible():  # 트레이에만 있을 때 다른 창 뒤에 숨지 않게 한다
+            QTimer.singleShot(0, lambda: (box.raise_(), box.activateWindow()))
+        box.exec()
+        clicked = box.clickedButton()
+        return buttons.index(clicked) if clicked in buttons else len(buttons) - 1
 
     # ------------------------------------------------------------ 자동화
 
@@ -238,6 +265,7 @@ class MainWindow(QMainWindow):
         # 시작 직후의 활성화는 건너뛴다(트레이로만 시작했을 때 창이 뜨지 않게)
         if (state == Qt.ApplicationState.ApplicationActive and sys.platform == "darwin"
                 and self.tray is not None and not self.isVisible() and not self._quitting
+                and QApplication.activeModalWidget() is None  # 트레이에서 뜬 물음 창을 누른 것은 빼고
                 and (now - self._started).total_seconds() >= 3):
             self.show_window()
         if (state == Qt.ApplicationState.ApplicationActive and self.automation.refresh_on_focus
@@ -258,14 +286,35 @@ class MainWindow(QMainWindow):
             self._last_remote = now
             self.refresh(fetch=True)
 
+    def ask_start_sync(self) -> None:
+        """프로그램을 시작할 때의 정기작업. 할지 먼저 묻는다."""
+        if self._ask("프로그램을 시작하면서 정기작업을 할까요?", "실행", "이번에는 건너뛰기") == 0:
+            self.run_scheduled_sync()
+
     def run_scheduled_sync(self) -> None:
-        if self._auto_syncing or self._quitting:
-            return
-        self._auto_syncing = True
+        if not (self._auto_syncing or self._quitting or self._asking_quit):
+            self._start_sync()
+
+    def stop_scheduled_sync(self) -> None:
+        self._sync_stop.set()
+        self.stop_btn.setEnabled(False)
+        self.statusBar().showMessage("지금 하던 저장소까지만 마치고 정기작업을 멈춥니다…")
+
+    def _set_syncing(self, on: bool) -> None:
+        self._auto_syncing = on
+        self.stop_btn.setEnabled(on)
+        self.stop_btn.setVisible(on)
+        if self.tray is not None:
+            self._tray_sync.setVisible(not on)
+            self._tray_stop.setVisible(on)
+
+    def _start_sync(self) -> None:
+        self._sync_stop.clear()
+        self._set_syncing(True)
         self.statusBar().showMessage("정기작업을 하는 중…")
         self._show_progress()
-        home = self.home
-        run_async(lambda progress: S.sync_all(home, progress), self._scheduled_sync_done,
+        home, stop = self.home, self._sync_stop
+        run_async(lambda progress: S.sync_all(home, progress, stop), self._scheduled_sync_done,
                   lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress)
 
     def _show_progress(self, done: int = 0, total: int = 0) -> None:
@@ -283,16 +332,23 @@ class MainWindow(QMainWindow):
     def _scheduled_sync_progress(self, event) -> None:
         done, total, repo = event
         self._show_progress(done, max(total, 1))
-        if repo is not None:
+        if self._quit_box is not None:
+            self._quit_box.show_progress(done, total, repo)
+        if repo is not None and not self._sync_stop.is_set():
             self.statusBar().showMessage(f"정기작업을 하는 중… {done + 1}/{total} · {repo.name}")
 
     def _scheduled_sync_done(self, results: list[S.SyncResult], error: str = "") -> None:
-        self._auto_syncing = False
+        self._set_syncing(False)
         self._end_progress()
+        if self._quitting:
+            if self._quit_box is not None:
+                self._quit_box.accept()
+            QApplication.quit()
+            return
         self.refresh()
         counts = {o: sum(r.outcome is o for r in results) for o in Outcome}
         summary = " · ".join(f"{o.value} {counts[o]}" for o in Outcome)
-        self.statusBar().showMessage(f"정기작업 끝 — {summary}")
+        self.statusBar().showMessage(f"정기작업 {'중단함' if self._sync_stop.is_set() else '끝'} — {summary}")
         if not (error or counts[Outcome.CONFLICT] or counts[Outcome.FAILED]):
             return
         text = error or f"정기작업에서 손볼 저장소가 있습니다.\n{summary}"
