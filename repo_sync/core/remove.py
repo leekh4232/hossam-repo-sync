@@ -1,6 +1,9 @@
 """저장소 폴더 삭제. 폴더는 휴지통으로 보내고, 원하면 GitHub 저장소도 지운다."""
 from __future__ import annotations
 
+import os
+import stat
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,12 +75,47 @@ def inspect(repo: Path) -> Info:
     return info
 
 
+def _set_attributes(path: str, attributes: int) -> bool:
+    import ctypes
+    return bool(ctypes.windll.kernel32.SetFileAttributesW(ctypes.c_wchar_p(path), attributes))
+
+
+def _clear_readonly(root: Path) -> list[tuple[str, int]]:
+    """Windows 의 읽기 전용 속성을 풀고, 되돌릴 수 있게 (경로, 원래 속성) 목록을 돌려준다.
+
+    링크 너머는 이 폴더의 것이 아니므로 들어가지 않는다. 읽지 못한 곳은 셸이 옮길 수 있는지 판단하게 둔다.
+    """
+    cleared, pending = [], [(str(root), os.lstat(root))]
+    while pending:
+        path, st = pending.pop()
+        attributes = st.st_file_attributes
+        if attributes & stat.FILE_ATTRIBUTE_READONLY:
+            if _set_attributes(path, attributes & ~stat.FILE_ATTRIBUTE_READONLY or stat.FILE_ATTRIBUTE_NORMAL):
+                cleared.append((path, attributes))
+        if (attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+                and st.st_reparse_tag not in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT)):
+            try:
+                pending += [(e.path, e.stat(follow_symlinks=False)) for e in os.scandir(path)]
+            except OSError:
+                pass
+    return cleared
+
+
 def move_to_trash(path: Path) -> None:
-    """휴지통으로 옮긴다. 옮길 수 없으면 OSError 를 내고 폴더는 그대로 둔다. 영구 삭제로 바꾸지 않는다."""
+    """휴지통으로 옮긴다. 옮길 수 없으면 OSError 를 내고 폴더는 그대로 둔다. 영구 삭제로 바꾸지 않는다.
+
+    Windows 에서는 Qt 가 셸에 휴지통으로만 보내게 하고, 휴지통을 끄거나 폴더가 휴지통보다 크면 거절한다.
+    다만 읽기 전용 파일이 하나라도 들어 있으면 셸이 폴더 전체를 거절하는데(0x80270021), git 이 만드는
+    .git/objects 의 파일이 모두 읽기 전용이다. 그래서 속성을 잠시 풀고, 실패하면 되돌린다.
+    """
+    cleared = _clear_readonly(path) if sys.platform == "win32" else []
     file = QFile(str(path))
     if not file.moveToTrash():
+        for name, attributes in cleared:
+            _set_attributes(name, attributes)
         raise OSError(f"휴지통으로 옮기지 못했습니다: {file.errorString()}\n"
-                      "폴더를 옮길 권한이 없거나, 휴지통이 없는 드라이브이거나, 다른 프로그램이 쓰고 있을 수 있습니다.")
+                      "폴더를 옮길 권한이 없거나, 다른 프로그램이 쓰고 있거나, 휴지통이 없거나 꺼진 드라이브이거나, "
+                      "폴더가 휴지통보다 크거나, 안쪽 경로가 너무 길 수 있습니다.")
 
 
 def delete(repo: Path, slug: str | None) -> SyncResult:

@@ -1,6 +1,9 @@
 """저장소 폴더 삭제. 휴지통과 gh 는 가짜로 바꿔, 실제 휴지통과 GitHub 에는 닿지 않는다."""
+import contextlib
 import json
 import os
+import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -179,7 +182,67 @@ def test_move_to_trash_failure_leaves_folder(tmp_path, monkeypatch):
     assert folder.is_dir()
 
 
-@pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"), reason="실제 휴지통을 쓰므로 Windows CI 에서만")
+windows_ci = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),
+                                reason="실제 휴지통을 쓰므로 Windows CI 에서만")
+
+
+def attributes(folder):
+    return {p.relative_to(folder): p.lstat().st_file_attributes for p in [folder, *folder.rglob("*")]}
+
+
+def readonly(attrs):
+    return [p for p, a in attrs.items() if a & stat.FILE_ATTRIBUTE_READONLY]
+
+
+@windows_ci
 def test_move_to_trash_on_windows(world):
-    R.move_to_trash(world.mine)  # .git 안의 읽기 전용 파일까지 함께 옮겨져야 한다
+    commit(world.mine, "휴지통 표식.txt", "복구할 내용\n")
+    (world.mine / "읽기 전용 폴더").mkdir()
+    for folder in (world.mine, world.mine / "읽기 전용 폴더"):
+        subprocess.run(["attrib", "+R", str(folder)], check=True)
+    head, before = g(world.mine, "rev-parse", "HEAD"), attributes(world.mine)
+    assert readonly(before)  # git 이 만든 .git/objects 의 파일. 이것 때문에 셸이 거절했다
+    R.move_to_trash(world.mine)
     assert not world.mine.exists()
+    found = list(Path(world.mine.anchor, "$Recycle.Bin").glob("*/$R*/휴지통 표식.txt"))
+    assert len(found) == 1
+    trashed = found[0].parent
+    assert set(attributes(trashed)) == set(before)  # 빠진 파일 없이 통째로 들어갔다
+    g(world.tmp, "clone", "-q", str(trashed), str(world.tmp / "restored"))
+    assert g(world.tmp / "restored", "rev-parse", "HEAD") == head
+    info = trashed.with_name("$I" + trashed.name[2:]).read_bytes()  # 탐색기가 「복원」에 쓰는 원래 위치
+    assert "home\\mine".encode("utf-16-le") in info
+
+
+@windows_ci
+@pytest.mark.parametrize("why", ["in_use", "turned_off", "too_big"])
+def test_windows_refusal_keeps_folder_and_attributes(world, why):
+    """휴지통에 넣을 수 없으면 영구 삭제하지 않고, 읽기 전용 속성까지 그대로 둔다."""
+    import ctypes
+    import winreg
+    write(world.mine, "big.bin", "0" * 3_000_000)
+    subprocess.run(["attrib", "+R", str(world.mine)], check=True)
+    before = attributes(world.mine)
+    assert readonly(before)
+    volume = ctypes.create_unicode_buffer(64)
+    assert ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(world.mine.anchor, volume, 64)
+    key = (r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\"
+           + volume.value.removeprefix("\\\\?\\Volume").rstrip("\\"))
+    name, value = {"turned_off": ("NukeOnDelete", 1), "too_big": ("MaxCapacity", 1)}.get(why, (None, None))
+    # 셸이 휴지통 설정을 기억해 두므로 새 프로세스에서 옮긴다
+    code = ("import sys; from pathlib import Path; from repo_sync.core.remove import move_to_trash\n"
+            "try: move_to_trash(Path(sys.argv[1]))\n"
+            "except OSError: print('refused')")
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_WRITE) as k:
+        old = winreg.QueryValueEx(k, name)[0] if name else None
+        if name:
+            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, value)
+        try:
+            with open(world.mine / "a.txt") if why == "in_use" else contextlib.nullcontext():
+                r = subprocess.run([sys.executable, "-c", code, str(world.mine)], capture_output=True, text=True,
+                                   timeout=60)
+        finally:
+            if name:
+                winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, old)
+    assert r.stdout.strip() == "refused", r.stderr
+    assert attributes(world.mine) == before
