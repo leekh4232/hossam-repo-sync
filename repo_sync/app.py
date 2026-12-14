@@ -37,6 +37,14 @@ def main() -> int:
     app.setWindowIcon(app_icon())  # 모든 창과 작업 표시줄·Dock 의 아이콘
 
     theme.apply(app)
+    from . import single
+    from .core import autostart
+
+    # 이미 실행 중이면 그 창을 띄우고 끝낸다. 컴퓨터를 켤 때 자동 시작한 경우에는 창을 띄우지 않는다
+    instance = single.acquire(single.default_name("hossam-repo-sync"),
+                              b"tray" if autostart.TRAY_FLAG in sys.argv else b"open")
+    if instance is None:
+        return 0
     home = settings.get_home()
     if home is None or not home.is_dir():
         home = _first_home()
@@ -44,7 +52,7 @@ def main() -> int:
             return 0
         settings.set_home(home)
 
-    from .core import autostart, ssh
+    from .core import ssh
     from .ui.main_window import MainWindow
 
     ssh.load_saved()
@@ -54,6 +62,7 @@ def main() -> int:
         pass  # 자동 시작을 고치지 못해도 프로그램은 쓸 수 있어야 한다
 
     window = MainWindow(home)
+    instance.on_message(lambda m: window.show_window() if m == b"open" else None)
     # 컴퓨터를 켤 때 자동으로 시작한 경우에는 트레이에만 둔다
     if not (autostart.TRAY_FLAG in sys.argv and window.tray is not None):
         window.show()
