@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .git import NET_TIMEOUT, create_tag, git_run, push_tag
+from .progress import transfer
 from .proc import Result, build_env, run
 
 
@@ -52,7 +53,8 @@ def create_remote(repo: Path | str, name: str, description: str, private: bool, 
         args += ["--description", description.strip()]
     if push:
         args.append("--push")
-    r = _gh(args, cwd=str(repo))
+    with transfer(name, "GitHub 저장소 만들기"):  # push 는 gh 가 안에서 하므로 % 는 알 수 없다
+        r = _gh(args, cwd=str(repo))
     if not r.ok:
         raise GitHubError(r.message)
     return r.text.strip().splitlines()[0] if r.text.strip() else ""

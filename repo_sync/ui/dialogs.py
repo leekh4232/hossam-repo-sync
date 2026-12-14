@@ -25,6 +25,7 @@ from ..core import update as U
 from ..core.sync import Outcome
 from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button, label,
                      run_async, warn)
+from .transfer_bar import TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
 _OUTCOME_COLOR = {Outcome.SUCCESS: GREEN, Outcome.SKIPPED: GRAY, Outcome.FAILED: RED,
@@ -102,6 +103,7 @@ class ConflictDialog(QDialog):
         lay.addWidget(label("파일마다 어느 쪽을 남길지 고른 뒤 「해결 완료」를 누르세요.", "muted"))
         lay.addWidget(split, 1)
         lay.addLayout(bottom)
+        lay.addWidget(TransferBar())
         self._reload(select=0)
 
     def _reload(self, select: int | None = None) -> None:
@@ -266,6 +268,7 @@ class SyncDialog(QDialog):
         lay.addWidget(self.summary)
         lay.addWidget(self.tree, 1)
         lay.addLayout(bottom)
+        lay.addWidget(TransferBar())
 
     _HINTS = {
         "sync": "저장소마다 pull → 커밋 → push 순서로 진행합니다. 충돌은 환경설정의 자동 처리 수준 밖이면 멈춥니다.",
@@ -454,6 +457,7 @@ class CreateDialog(QDialog):
         lay.addWidget(self.github)
         lay.addWidget(self.notice)
         lay.addLayout(bottom)
+        lay.addWidget(TransferBar())
 
     def _create(self) -> None:
         home, name = self.home, self.name.text()
@@ -711,6 +715,7 @@ class CloneDialog(QDialog):
         lay.addWidget(self.repos, 1)
         lay.addWidget(self.notice)
         lay.addLayout(bottom)
+        lay.addWidget(TransferBar())
 
         ok, why = gh_state or (False, "gh CLI 상태를 확인하는 중입니다. 주소를 직접 입력해 받을 수 있습니다.")
         if ok:
@@ -1105,6 +1110,7 @@ class QuitSyncDialog(QDialog):
         lay.addWidget(self.text)
         lay.addWidget(self.bar)
         lay.addLayout(row)
+        lay.addWidget(TransferBar())
 
     def show_progress(self, done: int, total: int, repo: Path | None) -> None:
         self.bar.setRange(0, max(total, 1))

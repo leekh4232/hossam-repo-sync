@@ -6,9 +6,11 @@ import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .progress import Transfer, clean, transfer
 from .proc import Result, run
 
-NET_TIMEOUT = 300  # fetch·pull·push 처럼 네트워크를 쓰는 명령
+NET_TIMEOUT = 300  # gh 처럼 네트워크를 쓰지만 큰 전송은 하지 않는 명령
+TRANSFER_TIMEOUT = 3600  # clone·fetch·pull·push. 큰 저장소는 오래 걸린다
 LOCAL_TIMEOUT = 60
 
 _GIT_ENV = {
@@ -60,6 +62,17 @@ def git_run(repo: Path | str, *args: str, input: bytes | None = None,
             timeout: float = LOCAL_TIMEOUT) -> Result:
     return run(["git", "-c", "core.quotepath=false", *args], cwd=str(repo),
                input=input, timeout=timeout, env=_env(repo, args))
+
+
+def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeout: float = TRANSFER_TIMEOUT) -> Result:
+    """원격 전송 명령을 돌리며 진행률을 t 에 알린다. 결과의 오류 글에는 진행률이 섞이지 않는다.
+
+    git 은 stderr 가 터미널이 아니면 진행률을 내보내지 않으므로 --progress 를 준다. -q 는 받기 진행률까지 끄므로 쓰지 않는다.
+    """
+    r = run(["git", "-c", "core.quotepath=false", command, "--progress", *args], cwd=str(repo), timeout=timeout,
+            env={**_env(repo, (command, *args)), "GIT_PROGRESS_DELAY": "0"}, on_err=t.feed)
+    r.err = clean(r.err)
+    return r
 
 
 def git(repo: Path | str, *args: str, input: bytes | None = None,
@@ -640,7 +653,8 @@ def delete_branch(repo: Path | str, branch: Branch, force: bool = False) -> None
     """
     if branch.remote:
         remote, name = branch.name.split("/", 1)
-        r = git_run(repo, "push", "-q", remote, "--delete", name, timeout=NET_TIMEOUT)
+        with transfer(Path(repo).name, "원격 브랜치 삭제") as t:
+            r = git_transfer(t, repo, "push", remote, "--delete", name)
         if not r.ok:
             raise GitError(r.message)
         return
@@ -680,13 +694,15 @@ def delete_tag(repo: Path | str, name: str, remote: bool = False) -> None:
     git(repo, "tag", "-d", name)
     if not remote:
         return
-    r = git_run(repo, "push", "-q", "origin", "--delete", f"refs/tags/{name}", timeout=NET_TIMEOUT)
+    with transfer(Path(repo).name, "원격 태그 삭제") as t:
+        r = git_transfer(t, repo, "push", "origin", "--delete", f"refs/tags/{name}")
     if not r.ok and "remote ref does not exist" not in r.message:
         raise GitError(f"이 컴퓨터에서는 지웠지만 원격에서 지우지 못했습니다: {r.message}")
 
 
 def push_tag(repo: Path | str, name: str) -> None:
-    r = git_run(repo, "push", "-q", "origin", f"refs/tags/{name}", timeout=NET_TIMEOUT)
+    with transfer(Path(repo).name, "태그 Push") as t:
+        r = git_transfer(t, repo, "push", "origin", f"refs/tags/{name}")
     if not r.ok:
         raise GitError(f"태그는 만들었지만 원격에 올리지 못했습니다: {r.message}")
 

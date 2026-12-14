@@ -4,7 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import github
-from .git import GitError, git, git_run
+from .git import GitError, git, git_transfer
+from .progress import transfer
 
 GITIGNORE = """\
 # OS
@@ -66,9 +67,6 @@ def create_repo(home: Path | str, name: str, readme: bool, gitignore: bool, *,
     return path, url
 
 
-CLONE_TIMEOUT = 3600  # 큰 저장소는 오래 걸린다
-
-
 def name_from_url(url: str) -> str:
     """원격 주소에서 폴더 이름으로 쓸 저장소 이름을 뽑는다."""
     tail = url.strip().rstrip("/").replace("\\", "/")
@@ -87,7 +85,8 @@ def clone_repo(home: Path | str, url: str, name: str = "") -> Path:
     path = Path(home) / name
     if path.exists():
         raise GitError(f"이미 있는 폴더입니다: {path}")
-    r = git_run(home, "clone", "-q", "--", url, str(path), timeout=CLONE_TIMEOUT)
+    with transfer(name, "클론") as t:
+        r = git_transfer(t, home, "clone", "--", url, str(path))
     if not r.ok:
         raise GitError(r.message)
     return path

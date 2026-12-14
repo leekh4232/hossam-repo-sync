@@ -18,9 +18,10 @@ from enum import Enum
 from pathlib import Path
 
 from . import journal, schedule
-from .git import (NET_TIMEOUT, GitError, get_status, git, git_dir, git_run, in_progress,
+from .git import (GitError, get_status, git, git_dir, git_run, git_transfer, in_progress,
                   is_binary, skip_reason)
 from .proc import run
+from .progress import Transfer, transfer
 
 STATE_FILE = "repo-sync-state.json"
 
@@ -144,11 +145,11 @@ def commit_all(repo: Path | str, message: str) -> bool:
 
 # ---------------------------------------------------------------- pull
 
-def _merge_upstream(repo: Path | str) -> tuple[str, str]:
+def _merge_upstream(repo: Path | str, t: Transfer) -> tuple[str, str]:
     """추적 브랜치를 병합한다. ('ok' | 'conflict' | 'refused', 메시지)"""
     # 충돌 표시에 @{u} 대신 origin/main 같은 이름이 찍히도록 이름을 풀어서 넘긴다
     upstream = git(repo, "rev-parse", "--abbrev-ref", "@{u}").strip()
-    r = git_run(repo, "merge", "--no-edit", upstream, timeout=NET_TIMEOUT)
+    r = git_transfer(t, repo, "merge", "--no-edit", upstream)
     if r.ok:
         return "ok", ""
     if in_progress(repo) == "merge":
@@ -179,18 +180,18 @@ def merge_branch(repo: Path | str, name: str) -> SyncResult:
         return SyncResult(repo, Outcome.FAILED, str(e))
 
 
-def _pull(repo: Path, message: str | None, steps: list[str]) -> SyncResult | None:
+def _pull(repo: Path, message: str | None, steps: list[str], t: Transfer) -> SyncResult | None:
     """fetch 가 끝난 저장소에 원격 변경을 병합한다. 문제없이 끝나면 None.
 
     message 가 있으면, 커밋 안 된 변경이 원격 변경과 겹쳐 병합이 거부될 때
     그 변경을 먼저 커밋한 뒤 다시 병합한다.
     """
     state = {"pre_head": head_sha(repo), "auto_commit": False, "files": [], "choices": {}}
-    kind, msg = _merge_upstream(repo)
+    kind, msg = _merge_upstream(repo, t)
     if kind == "refused" and message is not None and commit_all(repo, message):
         state["auto_commit"] = True
         steps.append("커밋")
-        kind, msg = _merge_upstream(repo)
+        kind, msg = _merge_upstream(repo, t)
     if kind == "ok":
         steps.append("pull")
         return None
@@ -213,11 +214,21 @@ def _pull(repo: Path, message: str | None, steps: list[str]) -> SyncResult | Non
     return SyncResult(repo, Outcome.FAILED, f"pull 실패: {msg}", steps)
 
 
+def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncResult | None:
+    """원격 변경을 받아 병합한다. 문제없이 끝나면 None. 받기와 병합을 하나의 Pull 진행률로 잇는다."""
+    with transfer(repo.name, "Pull") as t:
+        r = git_transfer(t, repo, "fetch")
+        if not r.ok:
+            return SyncResult(repo, Outcome.FAILED, f"fetch 실패: {r.message}")
+        return _pull(repo, message, steps, t) if _count(repo, "HEAD..@{u}") > 0 else None
+
+
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
     if message is not None and commit_all(repo, message):
         steps.append("커밋")
     if _count(repo, "@{u}..HEAD") > 0:
-        r = git_run(repo, "push", "-q", timeout=NET_TIMEOUT)
+        with transfer(repo.name, "Push") as t:
+            r = git_transfer(t, repo, "push")
         if not r.ok:
             return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}", steps)
         steps.append("push")
@@ -239,13 +250,9 @@ def sync_repo(repo: Path | str, message: str) -> SyncResult:
         if secrets:
             return SyncResult(repo, Outcome.SKIPPED,
                               "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(secrets))
-        r = git_run(repo, "fetch", "-q", timeout=NET_TIMEOUT)
-        if not r.ok:
-            return SyncResult(repo, Outcome.FAILED, f"fetch 실패: {r.message}")
-        if _count(repo, "HEAD..@{u}") > 0:
-            stopped = _pull(repo, message, steps)
-            if stopped:
-                return stopped
+        stopped = _fetch_and_pull(repo, message, steps)
+        if stopped:
+            return stopped
         return _commit_and_push(repo, message, steps)
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
@@ -259,13 +266,9 @@ def pull_repo(repo: Path | str) -> SyncResult:
         reason = skip_reason(get_status(repo))
         if reason:
             return SyncResult(repo, Outcome.SKIPPED, reason)
-        r = git_run(repo, "fetch", "-q", timeout=NET_TIMEOUT)
-        if not r.ok:
-            return SyncResult(repo, Outcome.FAILED, f"fetch 실패: {r.message}")
-        if _count(repo, "HEAD..@{u}") > 0:
-            stopped = _pull(repo, None, steps)
-            if stopped:
-                return stopped
+        stopped = _fetch_and_pull(repo, None, steps)
+        if stopped:
+            return stopped
         return SyncResult(repo, Outcome.SUCCESS, "pull 완료" if steps else "이미 최신", steps)
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
@@ -277,8 +280,9 @@ def push_repo(repo: Path | str) -> SyncResult:
     st = get_status(repo)
     if st.branch is None:
         return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
-    args = ["push", "-q"] if st.upstream else ["push", "-q", "-u", "origin", st.branch]
-    r = git_run(repo, *args, timeout=NET_TIMEOUT)
+    args = [] if st.upstream else ["-u", "origin", st.branch]
+    with transfer(repo.name, "Push") as t:
+        r = git_transfer(t, repo, "push", *args)
     if not r.ok:
         return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}")
     return SyncResult(repo, Outcome.SUCCESS, "push 완료", ["push"])
@@ -377,7 +381,8 @@ def sync_all(home: Path | str, progress=None, stop=None) -> list[SyncResult]:
 
 
 def fetch_repo(repo: Path | str) -> None:
-    git_run(repo, "fetch", "-q", timeout=NET_TIMEOUT)
+    with transfer(Path(repo).name, "원격 확인") as t:
+        git_transfer(t, repo, "fetch")
 
 
 # ---------------------------------------------------------------- 충돌 처리

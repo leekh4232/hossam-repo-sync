@@ -27,6 +27,7 @@ from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, 
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .repo_panel import RepoPanel
+from .transfer_bar import TransferBar
 
 
 class MainWindow(QMainWindow):
@@ -77,6 +78,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(12)
         lay.addLayout(head)
         lay.addWidget(split, 1)
+        lay.addWidget(TransferBar())
         self.setCentralWidget(central)
 
         self.explorer.repoChanged.connect(self.panel.set_repo)

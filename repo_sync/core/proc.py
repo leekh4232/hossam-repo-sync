@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 
 # Finder 에서 띄운 맥 앱은 PATH 가 /usr/bin:/bin 뿐이라 Homebrew 의 gh·git 을 못 찾는다.
@@ -40,13 +42,16 @@ def build_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def run(args: list[str], cwd: str | None = None, input: bytes | None = None,
-        timeout: float | None = None, env: dict[str, str] | None = None) -> Result:
+        timeout: float | None = None, env: dict[str, str] | None = None, on_err=None) -> Result:
+    """on_err 를 주면 명령이 도는 동안 stderr 조각(bytes)이 나올 때마다 부른다. 이때 input 은 쓸 수 없다."""
     kwargs = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # 콘솔 창이 깜빡이지 않게
     if input is None:
         kwargs["stdin"] = subprocess.DEVNULL
     try:
+        if on_err is not None:
+            return _run_streaming(args, on_err, timeout, cwd=cwd, env=build_env(env), **kwargs)
         p = subprocess.run(args, cwd=cwd, input=input, capture_output=True,
                            timeout=timeout, env=build_env(env), **kwargs)
     except FileNotFoundError:
@@ -54,3 +59,38 @@ def run(args: list[str], cwd: str | None = None, input: bytes | None = None,
     except subprocess.TimeoutExpired:
         return Result(124, b"", f"{args[0]} 명령이 {int(timeout or 0)}초 안에 끝나지 않았습니다")
     return Result(p.returncode, p.stdout, p.stderr.decode("utf-8", errors="replace"))
+
+
+def _run_streaming(args: list[str], on_err, timeout: float | None, **kwargs) -> Result:
+    """subprocess.run 과 같되 stderr 를 나오는 대로 on_err 에 넘긴다."""
+    out, err = [], []
+
+    def drain(pipe, parts, callback=None):
+        with pipe:
+            while data := pipe.read1(65536):  # 버퍼가 찰 때까지 기다리지 않고 온 만큼 바로 받는다
+                parts.append(data)
+                if callback:
+                    callback(data)
+
+    deadline = None if timeout is None else time.monotonic() + timeout
+
+    def left() -> float | None:
+        return None if deadline is None else max(deadline - time.monotonic(), 0)
+
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+    # 두 파이프를 함께 비워야 한쪽이 가득 차 명령이 멈추는 일이 없다
+    threads = [threading.Thread(target=drain, args=a, daemon=True)
+               for a in ((p.stdout, out), (p.stderr, err, on_err))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(left())
+    try:
+        p.wait(left())
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        raise
+    if any(t.is_alive() for t in threads):  # 명령은 끝났지만 그 자식이 파이프를 쥐고 있다
+        raise subprocess.TimeoutExpired(args, timeout)
+    return Result(p.returncode, b"".join(out), b"".join(err).decode("utf-8", errors="replace"))

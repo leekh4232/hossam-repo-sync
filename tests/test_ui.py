@@ -735,7 +735,7 @@ def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
     from repo_sync.core import schedule
     from repo_sync.ui import main_window as MW
     g(world.tmp, "clone", "-q", str(world.remote), str(world.home / "zz"))
-    quits, done = [], []
+    quits, done, run_action = [], [], S.run_action
     monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
     entered, go = threading.Event(), threading.Event()
 
@@ -765,7 +765,8 @@ def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
     assert quits == ([1] if quitting else [])
     if not quitting:
         assert "정기작업 중단함" in window.statusBar().currentMessage()
-        monkeypatch.undo()
+        # undo() 는 시험용 설정 폴더까지 풀어 실제 작업 기록에 쓰게 되므로, 바꾼 함수만 되돌린다
+        monkeypatch.setattr(S, "run_action", run_action)
         window.run_scheduled_sync()  # 중단한 뒤에도 다시 실행할 수 있다
         assert not window._sync_stop.is_set()
         wait(lambda: not window._auto_syncing)
