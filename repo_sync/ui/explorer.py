@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLay
                                QMenu, QMessageBox, QSizePolicy, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ..core import opener
+from ..core import opener, remove
 from ..core.git import RepoStatus, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate
@@ -66,6 +66,7 @@ class Explorer(QWidget):
     fileOpened = Signal(object)  # Path, 두 번 눌러 연 파일
     actionRequested = Signal(object, str)  # 저장소, 작업 종류(sync / pull / commit / push / commit_push)
     sshKeyRequested = Signal(object, bool)  # 저장소, True 지정 / False 해제
+    deleteRequested = Signal(object)  # 저장소
 
     def __init__(self):
         super().__init__()
@@ -182,6 +183,11 @@ class Explorer(QWidget):
             item = self.tree.topLevelItem(i)
             item.setHidden(not self._visible(item.data(0, _PATH)))
         self._sync_check_all()
+
+    def drop_repo(self, repo: Path) -> None:
+        """지운 저장소를 목록과 「뒤로」 기록에서 뺀다."""
+        self._history = [p for p in self._history if p is None or (p != repo and repo not in p.parents)]
+        self.set_repos([st for p, st in self.statuses.items() if p != repo])
 
     def current_repo(self) -> Path | None:
         return self._repo
@@ -319,7 +325,7 @@ class Explorer(QWidget):
 
     def _current_changed(self, item: QTreeWidgetItem | None, _prev) -> None:
         path = item.data(0, _PATH) if item else None
-        if path is None:
+        if path is None or self._filling:  # 목록을 비우는 동안 Qt 가 남은 항목을 차례로 고르는 것은 무시한다
             return
         self._set_repo(repo_of(path, list(self.statuses)))
         if path.is_file():
@@ -345,6 +351,9 @@ class Explorer(QWidget):
             web = menu.addAction("GitHub 페이지 열기")
             web.setEnabled(bool(url))
             web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
+            if remove.can_delete(path):
+                menu.addSeparator()
+                menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _open_vscode(self, repo: Path) -> None:

@@ -90,6 +90,39 @@ def add_ssh_key(public_key_file: Path | str, title: str) -> None:
         raise GitHubError(message)
 
 
+# ---------------------------------------------------------------- 저장소 삭제
+
+def check_deletable(slug: str) -> None:
+    """GitHub 저장소를 지울 수 있는지 읽기 요청으로만 확인한다. 지울 수 없으면 이유와 방법을 담아 GitHubError."""
+    ok, why = availability()
+    if not ok:
+        raise GitHubError(why)
+    r = _gh(["api", "-i", f"repos/{slug}"])
+    if not r.ok:
+        raise GitHubError(f"GitHub 저장소 {slug} 를 찾지 못했습니다. 이미 지웠거나 볼 권한이 없습니다."
+                          if "HTTP 404" in r.err else r.message)
+    head, _, body = r.text.replace("\r\n", "\n").partition("\n\n")
+    d = json.loads(body)
+    if d["full_name"].lower() != slug.lower():
+        raise GitHubError(f"GitHub 저장소 {slug} 의 이름이 {d['full_name']} 로 바뀌었습니다. "
+                          "origin 주소를 새 이름으로 고친 뒤 다시 시도하세요.")
+    if not (d.get("permissions") or {}).get("admin"):
+        raise GitHubError(f"로그인한 계정이 GitHub 저장소 {slug} 의 관리자가 아니어서 지울 수 없습니다.")
+    scopes = re.search(r"^x-oauth-scopes:(.*)$", head, re.I | re.M)  # 이 헤더가 없는 토큰은 미리 알 수 없다
+    if scopes and "delete_repo" not in [s.strip() for s in scopes.group(1).split(",")]:
+        raise GitHubError("gh 로그인에 저장소를 지울 권한이 없습니다.\n\n터미널에서 "
+                          "`gh auth refresh -h github.com -s delete_repo` 를 실행해 권한을 추가한 뒤 다시 시도하세요.")
+
+
+def delete_repo(slug: str) -> None:
+    """GitHub 저장소를 지운다. 되돌리기 어려우므로 사용자가 직접 고른 때만 부른다."""
+    r = _gh(["repo", "delete", f"github.com/{slug}", "--yes"])
+    if r.code == 124:  # 시간 초과. 요청은 닿았을 수 있다
+        raise GitHubError(f"GitHub 저장소 {slug} 가 지워졌는지는 확인하지 못했습니다. GitHub 에서 확인하세요: {r.message}")
+    if not r.ok:
+        raise GitHubError(f"GitHub 저장소 {slug} 는 지우지 못해 그대로 남아 있습니다: {r.message}")
+
+
 # ---------------------------------------------------------------- Pages
 
 @dataclass

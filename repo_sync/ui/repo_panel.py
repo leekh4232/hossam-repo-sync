@@ -391,7 +391,8 @@ class HistoryTab(QWidget):
         self.changed.emit()
         if push:
             repo = self.repo
-            run_async(lambda: G.push_tag(repo, name.strip()), None, lambda msg: warn(self, "태그 올리기", msg))
+            run_async(lambda: G.push_tag(repo, name.strip()), None, lambda msg: warn(self, "태그 올리기", msg),
+                      target=repo)
 
     def _ask_delete_tag(self) -> None:
         names = G.tags(self.repo)
@@ -418,7 +419,7 @@ class HistoryTab(QWidget):
         repo = self.repo
         if remote:  # 원격에 접속하므로 화면을 멈추지 않게 따로 돌린다
             run_async(lambda: G.delete_tag(repo, name, remote=True), lambda _r: self.changed.emit(),
-                      lambda msg: (warn(self, "태그 삭제", msg), self.changed.emit()))
+                      lambda msg: (warn(self, "태그 삭제", msg), self.changed.emit()), target=repo)
             return
         try:
             G.delete_tag(repo, name)
@@ -584,7 +585,7 @@ class BranchTab(QWidget):
         if branch.remote:  # 원격에 접속하므로 화면을 멈추지 않게 따로 돌린다
             repo = self.repo
             run_async(lambda: G.delete_branch(repo, branch), lambda _r: self.changed.emit(),
-                      lambda msg: (warn(self, "브랜치 삭제 실패", msg), self.changed.emit()))
+                      lambda msg: (warn(self, "브랜치 삭제 실패", msg), self.changed.emit()), target=repo)
             return
         try:
             G.delete_branch(self.repo, branch, force)
@@ -897,7 +898,7 @@ class ReleaseTab(QWidget):
                     files=[self.files.item(i).text() for i in range(self.files.count())])
         self._busy("릴리스를 만드는 중…")
         run_async(lambda: GH.release_create(repo, slug, **args), lambda _url: self._created(slug),
-                  lambda msg: self._failed(slug, msg))
+                  lambda msg: self._failed(slug, msg), target=repo)
 
     def _created(self, slug: str) -> None:
         if slug != self.slug:
@@ -1400,7 +1401,7 @@ class RepoPanel(QWidget):
             if repo == self.repo:
                 self.reload()
 
-        run_async(lambda: S.fetch_repo(repo), done, done)
+        run_async(lambda: S.fetch_repo(repo), done, done, target=repo)
 
     def _load_tab(self) -> None:
         if self.repo and self.status:
@@ -1413,7 +1414,7 @@ class RepoPanel(QWidget):
         self.push_btn.setEnabled(False)
         name = "Pull" if fn is S.pull_repo else "Push"
         run_async(lambda: fn(repo), lambda r: self._network_done(repo, r, name),
-                  lambda msg: self._network_done(repo, S.SyncResult(repo, Outcome.FAILED, msg), name))
+                  lambda msg: self._network_done(repo, S.SyncResult(repo, Outcome.FAILED, msg), name), target=repo)
 
     def _network_done(self, repo: Path, result: S.SyncResult, name: str) -> None:
         journal.record(name, result)

@@ -1088,3 +1088,180 @@ def test_minimized_window_asks_for_front_again(window, monkeypatch):
     window.show_window()
     wait(lambda: len(calls) == 2)
     assert calls == [False, False]
+
+
+# ---------------------------------------------------------------- 폴더 삭제
+
+@pytest.fixture
+def deletable(window, world, monkeypatch, tmp_path):
+    """mine 의 origin 을 GitHub 주소로 두고, 휴지통과 GitHub 삭제를 가짜로 바꾼다. 부른 순서를 calls 에 남긴다."""
+    from pathlib import Path
+    from repo_sync.core import remove as R
+    from repo_sync.ui import main_window as MW
+    calls = []
+    (tmp_path / "trash").mkdir()
+
+    def trash(path):
+        calls.append(("trash", Path(path)))
+        Path(path).rename(tmp_path / "trash" / Path(path).name)
+    monkeypatch.setattr(R, "move_to_trash", trash)
+    monkeypatch.setattr(GH, "check_deletable", lambda slug: calls.append(("check", slug)))
+    monkeypatch.setattr(GH, "delete_repo", lambda slug: calls.append(("github", slug)))
+    monkeypatch.setattr(MW, "warn", lambda _parent, title, text: calls.append(("warn", text)))
+    g(world.mine, "remote", "set-url", "origin", "https://github.com/me/real-name.git")
+    return calls
+
+
+def _box(act):
+    """곧 뜰 물음 창을 act 에 넘긴다."""
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(50, lambda: act(QApplication.activeModalWidget()))
+
+
+def _key(key):
+    from PySide6.QtTest import QTest
+    return lambda box: QTest.keyClick(box, key)
+
+
+def _menu(window, monkeypatch, item):
+    """그 항목을 오른쪽 클릭했을 때 나오는 메뉴의 글."""
+    from repo_sync.ui import explorer
+    shown = []
+
+    class Menu(explorer.QMenu):  # PySide 의 exec 는 바꿔 끼워지지 않아 클래스를 바꾼다
+        def exec(self, _pos):
+            shown.extend(a.text() for a in self.actions())
+    monkeypatch.setattr(explorer, "QMenu", Menu)
+    tree = window.explorer.tree
+    window.explorer._context_menu(tree.visualItemRect(item).center())
+    return shown
+
+
+def test_delete_menu_only_on_repo_folder(window, world, monkeypatch):
+    g(world.mine, "worktree", "add", "-q", str(world.home / "wt"), "-b", "side")
+    commit(world.mine, "docs/b.txt", "b\n")
+    window.show()
+    window.refresh()
+    wait(lambda: len(window.explorer.statuses) == 2)
+    assert "폴더 삭제…" in _menu(window, monkeypatch, top(window, 0))
+    assert "폴더 삭제…" not in _menu(window, monkeypatch, top(window, 1))  # worktree
+    window.explorer.navigate(world.mine)
+    for i in range(2):  # 저장소 안의 폴더와 파일
+        menu = _menu(window, monkeypatch, top(window, i))
+        assert menu and "폴더 삭제…" not in menu
+
+
+def test_delete_enter_means_folder_only(window, world, deletable):
+    seen = []
+
+    def act(box):
+        seen.append(box.text() + box.informativeText())
+        seen.append([b.text() for b in box.buttons()])
+        _key(Qt.Key.Key_Return)(box)
+    write(world.mine, "new.txt", "n\n")
+    window.explorer.tree.setCurrentItem(top(window))
+    _box(act)
+    window.delete_repo(world.mine)
+    wait(lambda: not window.explorer.statuses)
+    assert deletable == [("trash", world.mine)]
+    assert window.panel.repo is None
+    for part in (str(world.mine), "me/real-name", "휴지통", "되돌리기 어렵", "커밋하지 않은 변경 1개"):
+        assert part in seen[0]
+    assert sorted(seen[1]) == sorted(["아니요, 폴더만 삭제", "예, GitHub 저장소도 삭제", "취소"])
+    from repo_sync.core import journal
+    assert journal.load()[0].action == "폴더 삭제"
+
+
+@pytest.mark.parametrize("act", [_key(Qt.Key.Key_Escape), lambda box: box.close(),
+                                 lambda box: next(b for b in box.buttons() if b.text() == "취소").click()])
+def test_delete_cancel_keeps_everything(window, world, deletable, act):
+    _box(act)
+    window.delete_repo(world.mine)
+    QThreadPool.globalInstance().waitForDone()
+    assert deletable == [] and world.mine.exists()
+
+
+def test_delete_yes_also_deletes_github(window, world, deletable):
+    _answer("예, GitHub 저장소도 삭제")
+    window.delete_repo(world.mine)
+    wait(lambda: not window.explorer.statuses)
+    assert deletable == [("check", "me/real-name"), ("trash", world.mine), ("github", "me/real-name")]
+
+
+def test_delete_without_github_remote_has_no_github_choice(window, world, deletable):
+    g(world.mine, "remote", "set-url", "origin", str(world.remote))
+    texts = []
+    _box(lambda box: (texts.extend(b.text() for b in box.buttons()), _key(Qt.Key.Key_Return)(box)))
+    window.delete_repo(world.mine)
+    wait(lambda: not window.explorer.statuses)
+    assert sorted(texts) == sorted(["폴더 삭제", "취소"]) and deletable == [("trash", world.mine)]
+
+
+def test_delete_half_done_is_told_and_list_updated(window, world, deletable, monkeypatch):
+    def fail(_slug):
+        raise GH.GitHubError("거절됨")
+    monkeypatch.setattr(GH, "delete_repo", fail)
+    _answer("예, GitHub 저장소도 삭제")
+    window.delete_repo(world.mine)
+    wait(lambda: any(c[0] == "warn" for c in deletable) and not window.explorer.statuses)
+    assert "거절됨" in deletable[-1][1] and "휴지통" in deletable[-1][1]
+
+
+def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypatch):
+    import threading
+    go = threading.Event()
+
+    def slow(*_a, **_k):
+        go.wait(10)
+        return S.SyncResult(world.mine, Outcome.SUCCESS, "끝")
+    monkeypatch.setattr(S, "run_action", slow)
+    monkeypatch.setattr(S, "sync_all", lambda *_a: (go.wait(10), [])[1])
+    for start, finished in ((lambda: window.run_repo_action(world.mine, "pull"), "성공"),
+                            (window.run_scheduled_sync, "정기작업 끝")):
+        go.clear()
+        deletable.clear()
+        start()
+        window.delete_repo(world.mine)  # 물음 창도 띄우지 않는다
+        assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
+        go.set()
+        wait(lambda: finished in window.statusBar().currentMessage())
+    # 물음 창을 띄워 둔 사이에 트레이에서 정기작업을 시작해도 지우지 않는다
+    go.clear()
+    deletable.clear()
+    _box(lambda box: (window.run_scheduled_sync(), _key(Qt.Key.Key_Return)(box)))
+    window.delete_repo(world.mine)
+    assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
+    go.set()
+    wait(lambda: not window._auto_syncing)
+
+
+def test_nothing_starts_while_deleting(window, world, deletable, monkeypatch):
+    import threading
+    from repo_sync.core import remove as R
+    from repo_sync.ui import main_window as MW
+    quits, go, trash = [], threading.Event(), R.move_to_trash
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    monkeypatch.setattr(R, "move_to_trash", lambda p: (go.wait(10), trash(p)))
+    _answer("아니요, 폴더만 삭제")
+    window.delete_repo(world.mine)
+    assert not window.centralWidget().isEnabled() and not window._idle()
+    window.run_scheduled_sync()
+    window.quit()
+    assert not window._auto_syncing and quits == [] and not window._quitting
+    go.set()
+    wait(lambda: not window.explorer.statuses)
+    assert window.centralWidget().isEnabled() and window._idle()
+
+
+def test_deleting_selected_repo_does_not_jump_to_neighbor(window, world, deletable):
+    for name in ("aaa", "zzz"):
+        add_repo(world, name)
+    window.refresh()
+    wait(lambda: len(window.explorer.statuses) == 3)
+    window.explorer.tree.setCurrentItem(top(window, 1))
+    chosen = []
+    window.explorer.repoChanged.connect(chosen.append)
+    _answer("아니요, 폴더만 삭제")
+    window.delete_repo(world.mine)
+    wait(lambda: len(window.explorer.statuses) == 2)
+    assert chosen == [None]  # 목록을 다시 그리는 도중에 옆 저장소를 고르지 않는다

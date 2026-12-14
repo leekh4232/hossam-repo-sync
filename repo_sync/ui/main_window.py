@@ -16,13 +16,14 @@ from .. import __version__
 from ..core import git as G
 from ..core import github as GH
 from ..core import journal
+from ..core import remove
 from ..core import schedule
 from ..core import settings
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
 from ..core.sync import Outcome
-from .common import app_icon, button, label, run_async, warn
+from .common import app_icon, button, is_busy, label, run_async, warn
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, QuitSyncDialog,
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
@@ -88,6 +89,8 @@ class MainWindow(QMainWindow):
         self.panel.conflictRequested.connect(self.open_conflict)
         self.explorer.actionRequested.connect(self.run_repo_action)
         self.explorer.sshKeyRequested.connect(self.choose_repo_ssh_key)
+        self.explorer.deleteRequested.connect(self.delete_repo)
+        self._deleting = False
 
         self._sync_task = Task("정기작업")
         self._sync_stop = threading.Event()
@@ -151,7 +154,7 @@ class MainWindow(QMainWindow):
                 return list(pool.map(G.get_status, repos))
 
         run_async(work, lambda statuses: self._scanned(scan_id, statuses),
-                  lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"))
+                  lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"), target=home if fetch else None)
 
     def _scanned(self, scan_id: int, statuses: list[G.RepoStatus]) -> None:
         if scan_id != self._scan_id:
@@ -222,6 +225,9 @@ class MainWindow(QMainWindow):
         """
         if self._quitting or self._asking_quit:
             return
+        if self._deleting:  # 절반만 지운 채 끝나지 않게 한다. 몇 초면 끝난다
+            self.statusBar().showMessage("폴더 삭제를 마친 뒤에 다시 종료하세요.")
+            return
         if self.automation.sync_on_quit and not self._auto_syncing:
             self._asking_quit = True
             answer = self._ask("종료하기 전에 정기작업을 할까요?", "실행하고 종료", "실행하지 않고 종료", "취소")
@@ -257,7 +263,7 @@ class MainWindow(QMainWindow):
 
     def _idle(self) -> bool:
         """자동 작업을 끼워 넣어도 되는지. 대화 상자가 떠 있거나 정기작업 중이면 미룬다."""
-        return not self._auto_syncing and QApplication.activeModalWidget() is None
+        return not self._auto_syncing and not self._deleting and QApplication.activeModalWidget() is None
 
     def _app_state_changed(self, state) -> None:
         now = datetime.now()
@@ -292,7 +298,7 @@ class MainWindow(QMainWindow):
             self.run_scheduled_sync()
 
     def run_scheduled_sync(self) -> None:
-        if not (self._auto_syncing or self._quitting or self._asking_quit):
+        if not (self._auto_syncing or self._quitting or self._asking_quit or self._deleting):
             self._start_sync()
 
     def stop_scheduled_sync(self) -> None:
@@ -315,7 +321,7 @@ class MainWindow(QMainWindow):
         self._sync_task.update()
         home, stop = self.home, self._sync_stop
         run_async(lambda progress: S.sync_all(home, progress, stop), self._scheduled_sync_done,
-                  lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress)
+                  lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress, target=home)
 
     def _scheduled_sync_progress(self, event) -> None:
         done, total, repo = event
@@ -481,7 +487,7 @@ class MainWindow(QMainWindow):
             task.end()
             self._repo_action_done(action, message, result)
 
-        run_async(job, done, lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)))
+        run_async(job, done, lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)), target=repo)
 
     def _repo_action_done(self, action: str, message: str, result: S.SyncResult) -> None:
         repo = result.path
@@ -495,6 +501,66 @@ class MainWindow(QMainWindow):
             self.explorer.update_status(G.get_status(repo))
         elif result.outcome is not Outcome.SUCCESS:
             warn(self, f"{repo.name}: {result.outcome.value}", result.detail)
+
+    def delete_repo(self, repo: Path) -> None:
+        """저장소 폴더를 휴지통으로 보낸다. 물음 창에서 고르면 GitHub 저장소도 지운다."""
+        title = f"{repo.name}: 폴더 삭제"
+        busy = "이 저장소에서 다른 작업(일괄 작업·정기작업, pull·push, 원격 확인 등)을 하는 중입니다.\n끝난 뒤 다시 시도하세요."
+        if is_busy(repo):
+            warn(self, title, busy)
+            return
+        info = remove.inspect(repo)
+        answer = self._ask_delete(repo, info)
+        if answer is None:
+            return
+        if is_busy(repo):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
+            warn(self, title, busy)
+            return
+        # 지우는 몇 초 동안은 다른 작업을 시작하지 못하게 한다
+        self._deleting = True
+        self.centralWidget().setEnabled(False)
+        self.statusBar().showMessage(f"{repo.name}: 폴더를 삭제하는 중…")
+        task = Task("폴더 삭제")
+        task.update(detail=repo.name)
+
+        def done(result: S.SyncResult) -> None:
+            task.end()
+            self._deleting = False
+            self.centralWidget().setEnabled(True)
+            journal.record("폴더 삭제", result)
+            if not repo.exists():
+                self.explorer.drop_repo(repo)
+            self.statusBar().showMessage(f"{repo.name}: {result.outcome.value} — {result.detail}")
+            if result.outcome is not Outcome.SUCCESS:
+                warn(self, title, result.detail)
+
+        run_async(lambda: remove.delete(repo, info.slug if answer else None), done,
+                  lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)), target=repo)
+
+    def _ask_delete(self, repo: Path, info: remove.Info) -> bool | None:
+        """GitHub 저장소도 지우면 True, 폴더만 지우면 False, 그만두면(Esc·창 닫기 포함) None."""
+        text, where = f"「{repo.name}」 폴더를 삭제합니다.", f"폴더: {repo}"
+        notes = "폴더는 휴지통으로 옮깁니다. 휴지통을 비우기 전에는 되살릴 수 있습니다."
+        if info.slug:
+            text += "\nGitHub 저장소도 함께 삭제할까요?"
+            where += f"\nGitHub 저장소: {info.slug}"
+            notes += "\n\nGitHub 저장소 삭제는 되돌리기 어렵습니다. 이슈·릴리스·Pages 도 함께 사라집니다."
+        only_here = "\n".join(f"· {line}" for line in info.local_only())
+        if only_here:
+            where += f"\n\n지우기 전에 확인하세요.\n{only_here}"
+        box = QMessageBox(QMessageBox.Icon.Warning, "폴더 삭제", text, parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText(f"{where}\n\n{notes}")
+        folder = box.addButton("아니요, 폴더만 삭제" if info.slug else "폴더 삭제", QMessageBox.ButtonRole.AcceptRole)
+        both = box.addButton("예, GitHub 저장소도 삭제", QMessageBox.ButtonRole.DestructiveRole) if info.slug else None
+        cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(folder)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is folder:
+            return False
+        return True if both is not None and clicked is both else None
 
     def open_conflict(self, repo: Path, message: str | None, push: bool) -> None:
         ConflictDialog(self, repo, message, push).exec()

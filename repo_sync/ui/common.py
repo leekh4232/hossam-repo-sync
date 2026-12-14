@@ -114,13 +114,19 @@ def app_icon() -> QIcon:
 _live: set = set()  # 실행 중인 작업이 수거되지 않게 잡아 둔다
 
 
+def is_busy(repo: Path) -> bool:
+    """이 저장소나 이 저장소가 들어 있는 홈 폴더에 작업이 돌고 있는지."""
+    return any(b.target == repo or b.target in repo.parents for b in _live)
+
+
 class _Bridge(QObject):
     done = Signal(object)
     failed = Signal(str)
     progress = Signal(object)
 
-    def __init__(self, on_done, on_error, on_progress):
+    def __init__(self, on_done, on_error, on_progress, target):
         super().__init__()
+        self.target = target
         self._on_done, self._on_error, self._on_progress = on_done, on_error, on_progress
         self.done.connect(self._done)
         self.failed.connect(self._failed)
@@ -171,12 +177,13 @@ class _Job(QRunnable):
             pass  # 작업이 끝나기 전에 프로그램이 종료됨
 
 
-def run_async(fn, on_done=None, on_error=None, on_progress=None):
+def run_async(fn, on_done=None, on_error=None, on_progress=None, target: Path | None = None):
     """fn 을 백그라운드 스레드에서 돌리고 결과를 화면 스레드의 콜백으로 넘긴다.
 
     on_progress 를 주면 fn 은 진행 상황을 알릴 함수를 인자로 받는다.
+    target 은 fn 이 바꾸는 저장소(여럿이면 홈 폴더). 그동안 그 저장소를 지우지 못하게 한다(is_busy).
     """
-    bridge = _Bridge(on_done, on_error, on_progress)
+    bridge = _Bridge(on_done, on_error, on_progress, target)
     _live.add(bridge)
     QThreadPool.globalInstance().start(_Job(fn, bridge, on_progress is not None))
 
