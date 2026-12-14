@@ -797,21 +797,48 @@ def test_clone_dialog(window, world, monkeypatch):
              GH.RemoteRepo("me/other", "git@github.com:me/other.git", "", True)]
     monkeypatch.setattr(GH, "list_repos", lambda: repos)
     d = dialogs.CloneDialog(window, world.home, (True, ""))
-    wait(lambda: d.repos.count() == 2)
+    wait(lambda: d.repos.topLevelItemCount() == 2)
     d.filter.setText("remo")
-    assert d.repos.count() == 1 and "[공개]" in d.repos.item(0).text()
-    d.repos.setCurrentRow(0)
+    row = d.repos.topLevelItem(0)
+    assert d.repos.topLevelItemCount() == 1 and row.text(1) == "공개" and row.text(3) == "설명"
+    d.repos.setCurrentItem(row)
     assert d.url.text() == str(world.remote) and d.name.placeholderText() == "remote"
     d._clone()
-    wait(lambda: d.cloned is not None)
+    wait(lambda: d.cloned)
     assert (world.home / "remote" / "a.txt").exists()
-    # 이미 받은 저장소는 목록에 표시된다
+    # 이미 받은 저장소는 표에 표시되고 체크할 수 없다
     d2 = dialogs.CloneDialog(window, world.home, (True, ""))
-    wait(lambda: d2.repos.count() == 2)
-    assert "이미 있음" in d2.repos.item(0).text() and "이미 있음" not in d2.repos.item(1).text()
+    wait(lambda: d2.repos.topLevelItemCount() == 2)
+    first, second = d2.repos.topLevelItem(0), d2.repos.topLevelItem(1)
+    assert first.text(2) == "이미 있음" and not first.flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert second.text(2) == "" and second.flags() & Qt.ItemFlag.ItemIsUserCheckable
     # gh 가 없어도 주소를 직접 넣어 받을 수 있다
     d3 = dialogs.CloneDialog(window, world.home, (False, "gh 없음."))
     assert not d3.repos.isEnabled() and d3.clone_btn.isEnabled()
+
+
+def test_clone_dialog_clones_checked_repos(window, world, monkeypatch, tmp_path):
+    other = tmp_path / "other.git"
+    g(tmp_path, "clone", "-q", "--bare", str(world.remote), str(other))
+    repos = [GH.RemoteRepo("me/remote", str(world.remote), "", False),
+             GH.RemoteRepo("me/other", str(other), "", True),
+             GH.RemoteRepo("me/missing", str(tmp_path / "missing.git"), "", False)]
+    monkeypatch.setattr(GH, "list_repos", lambda: repos)
+    monkeypatch.setattr(dialogs, "warn", lambda *a: None)
+    d = dialogs.CloneDialog(window, world.home, (True, ""))
+    wait(lambda: d.repos.topLevelItemCount() == 3)
+    d.check_all.setChecked(True)
+    assert d.clone_btn.text() == "체크한 3개 클론" and not d.url.isEnabled()
+    d.filter.setText("other")  # 찾기로 걸러도 체크는 남는다
+    d.filter.setText("")
+    assert d.clone_btn.text() == "체크한 3개 클론"
+    d._clone()
+    wait(lambda: d.clone_btn.isEnabled())
+    assert [p.name for p in d.cloned] == ["remote", "other"]
+    assert (world.home / "other" / "a.txt").exists()
+    states = {d.repos.topLevelItem(i).text(0): d.repos.topLevelItem(i).text(2) for i in range(3)}
+    assert states == {"me/remote": "받음", "me/other": "받음", "me/missing": "실패"}
+    assert d.clone_btn.text() == "체크한 1개 클론"  # 실패한 것만 체크가 남고 창은 열려 있다
 
 
 # ------------------------------------------------------------ 업데이트

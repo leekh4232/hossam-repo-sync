@@ -457,8 +457,11 @@ class MainWindow(QMainWindow):
 
     def open_clone(self) -> None:
         dialog = CloneDialog(self, self.home, self.gh_state)
-        if dialog.exec():
-            self.statusBar().showMessage(f"받았습니다: {dialog.cloned}")
+        dialog.exec()
+        if dialog.cloned:  # 일부만 받고 닫아도 받은 것은 목록에 보인다
+            names = ", ".join(p.name for p in dialog.cloned)
+            self.statusBar().showMessage(f"받았습니다: {dialog.cloned[0]}" if len(dialog.cloned) == 1
+                                         else f"{len(dialog.cloned)}개를 받았습니다: {names}")
             self.refresh()
 
     def open_create(self) -> None:

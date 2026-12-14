@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import commit, g, remote_change, write
@@ -368,6 +369,24 @@ def test_open_outside_commands(tmp_path):
     assert opener.reveal_command(f, "linux") == ["xdg-open", str(tmp_path)]
     assert opener.terminal_command(tmp_path, "darwin") == ["open", "-a", "Terminal", str(tmp_path)]
     assert opener.terminal_command(tmp_path, "win32")[-1] in (str(tmp_path), "cmd")
+
+
+def test_open_in_vscode_and_claude_commands(tmp_path, monkeypatch):
+    from repo_sync.core import opener
+    url = opener.claude_desktop_url(Path("C:/work/내 저장소"))
+    assert url.startswith("claude://code/new?folder=") and " " not in url and "/" not in url.split("=", 1)[1]
+    assert opener.claude_terminal_command(tmp_path, "win32")[-3:] == ["cmd", "/k", "claude"]
+    assert opener.claude_terminal_command(tmp_path, "linux")[-2:] == ["-e", "claude"]
+    mac = opener.claude_terminal_command(Path("/Users/me/it's"), "darwin")
+    assert mac[0] == "osascript" and "it'\\\\''s" in mac[2] and mac[2].endswith('&& claude"')
+    monkeypatch.setattr(opener.shutil, "which", lambda name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert opener.vscode_command(tmp_path, "linux") is None  # 설치되어 있지 않다
+    exe = tmp_path / "Programs" / "Microsoft VS Code" / "Code.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert opener.vscode_command(tmp_path, "win32") == [str(exe), str(tmp_path)]
+    assert opener.claude_desktop_installed("linux") is False
 
 
 def test_github_url_from_origin(world):

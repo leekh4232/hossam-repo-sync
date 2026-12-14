@@ -647,15 +647,21 @@ class SshDialog(QDialog):
 
 
 class CloneDialog(QDialog):
-    """원격 저장소를 홈 폴더 안으로 받는다."""
+    """원격 저장소를 홈 폴더 안으로 받는다. 표에서 여러 개를 체크해 한 번에 받을 수도 있다."""
+
+    _COLS = ["저장소", "공개", "상태", "설명"]
 
     def __init__(self, parent, home: Path, gh_state: tuple[bool, str] | None):
         super().__init__(parent)
         self.home = home
-        self.cloned: Path | None = None
+        self.cloned: list[Path] = []
         self._repos: list[GH.RemoteRepo] = []
+        self._checked: set[str] = set()  # 체크한 저장소 주소. 찾기로 목록을 걸러도 유지한다
+        self._state: dict[str, str] = {}  # 주소 → 받는 중 / 받음 / 실패 이유
+        self._busy = False
+        self._filling = False
         self.setWindowTitle("저장소 클론")
-        self.resize(720, 600)
+        self.resize(860, 620)
 
         self.url = QLineEdit(placeholderText="git@github.com:owner/repo.git 또는 https://…")
         self.url.textChanged.connect(self._url_changed)
@@ -667,26 +673,41 @@ class CloneDialog(QDialog):
 
         self.filter = QLineEdit(placeholderText="이름으로 찾기")
         self.filter.textChanged.connect(self._fill)
-        self.repos = QListWidget()
+        self.check_all = QCheckBox("보이는 것 모두 체크")
+        self.check_all.toggled.connect(self._toggle_all)
+        tools = QHBoxLayout()
+        tools.addWidget(self.filter, 1)
+        tools.addWidget(self.check_all)
+
+        self.repos = QTreeWidget()
+        self.repos.setHeaderLabels(self._COLS)
+        self.repos.setRootIsDecorated(False)
+        self.repos.setAlternatingRowColors(True)
+        self.repos.setColumnWidth(0, 260)
+        self.repos.setColumnWidth(1, 70)
+        self.repos.setColumnWidth(2, 110)
         self.repos.currentItemChanged.connect(self._picked)
+        self.repos.itemChanged.connect(self._item_changed)
         self.repos.itemDoubleClicked.connect(lambda *_: self._clone())
         self.notice = label(name="muted")
         self.notice.setWordWrap(True)
 
         self.status = label(f"받을 위치: {home}", "muted")
         self.clone_btn = button("클론", self._clone, "primary")
-        close_btn = button("닫기", self.reject)
+        self.clone_btn.setMinimumWidth(150)  # 「체크한 N개 클론」으로 글자가 길어져도 잘리지 않게
+        self.close_btn = button("닫기", self.reject)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
-        bottom.addWidget(close_btn)
+        bottom.addWidget(self.close_btn)
         bottom.addWidget(self.clone_btn)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
         lay.addLayout(form)
-        lay.addWidget(label("내 GitHub 저장소 (고르면 주소가 채워집니다)", "section"))
-        lay.addWidget(self.filter)
+        lay.addWidget(label("내 GitHub 저장소 (한 줄을 고르면 주소가 채워지고, 여러 개를 체크하면 한 번에 받습니다)",
+                            "section"))
+        lay.addLayout(tools)
         lay.addWidget(self.repos, 1)
         lay.addWidget(self.notice)
         lay.addLayout(bottom)
@@ -697,51 +718,161 @@ class CloneDialog(QDialog):
             run_async(GH.list_repos, self._listed, lambda msg: self.notice.setText(f"목록을 읽지 못했습니다: {msg}"))
         else:
             self.notice.setText(why + " 주소를 직접 입력하면 받을 수 있습니다." if gh_state else why)
-            self.filter.setEnabled(False)
-            self.repos.setEnabled(False)
+            for w in (self.filter, self.check_all, self.repos):
+                w.setEnabled(False)
 
     def _listed(self, repos: list[GH.RemoteRepo]) -> None:
         self._repos = repos
         self.notice.setText(f"저장소 {len(repos)}개")
         self._fill()
 
+    def _existing(self) -> set[str]:
+        return {p.name.lower() for p in self.home.iterdir()} if self.home.is_dir() else set()
+
     def _fill(self) -> None:
         word = self.filter.text().strip().lower()
-        here = {p.name.lower() for p in self.home.iterdir()} if self.home.is_dir() else set()
+        here = self._existing()
+        self._filling = True
         self.repos.clear()
         for r in self._repos:
             if word and word not in r.name.lower():
                 continue
-            mark = "  · 이미 있음" if C.name_from_url(r.url).lower() in here else ""
-            lock = "비공개" if r.private else "공개"
-            item = QListWidgetItem(f"{r.name}   [{lock}]{mark}" + (f"\n{r.description}" if r.description else ""))
-            item.setData(_DATA, r.url)
-            self.repos.addItem(item)
+            exists = C.name_from_url(r.url).lower() in here
+            state = self._state.get(r.url) or ("이미 있음" if exists else "")
+            item = QTreeWidgetItem([r.name, "비공개" if r.private else "공개", state, r.description])
+            item.setData(0, _DATA, r.url)
+            item.setToolTip(3, r.description)
+            if r.description:
+                item.setToolTip(0, r.description)
+            if exists:  # 같은 이름의 폴더가 있으면 받을 수 없으므로 체크하지 못하게 한다
+                self._checked.discard(r.url)
+                item.setCheckState(0, Qt.CheckState.Unchecked)  # 다른 줄과 줄이 맞게 빈 칸은 보인다
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable & ~Qt.ItemFlag.ItemIsEnabled)
+                for col in range(len(self._COLS)):
+                    item.setForeground(col, QBrush(GRAY))
+            else:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(0, Qt.CheckState.Checked if r.url in self._checked else Qt.CheckState.Unchecked)
+                if state.startswith("실패"):
+                    item.setForeground(2, QBrush(RED))
+            self.repos.addTopLevelItem(item)
+        self._filling = False
+        self._sync_controls()
+
+    def _rows(self) -> list[QTreeWidgetItem]:
+        return [self.repos.topLevelItem(i) for i in range(self.repos.topLevelItemCount())]
+
+    def _checkable(self) -> list[QTreeWidgetItem]:
+        return [it for it in self._rows() if it.flags() & Qt.ItemFlag.ItemIsUserCheckable]
+
+    def _item_changed(self, item: QTreeWidgetItem, col: int) -> None:
+        if self._filling or col != 0:
+            return
+        url = item.data(0, _DATA)
+        if item.checkState(0) == Qt.CheckState.Checked:
+            self._checked.add(url)
+        else:
+            self._checked.discard(url)
+        self._sync_controls()
+
+    def _toggle_all(self, on: bool) -> None:
+        if self._filling:
+            return
+        state = Qt.CheckState.Checked if on else Qt.CheckState.Unchecked
+        for item in self._checkable():
+            item.setCheckState(0, state)  # itemChanged 가 self._checked 를 맞춘다
+
+    def _sync_controls(self) -> None:
+        """체크 수에 따라 클론 버튼 글자와 주소 칸 쓰임새를 바꾼다."""
+        n = len(self._checked)
+        self.clone_btn.setText(f"체크한 {n}개 클론" if n else "클론")
+        self.url.setEnabled(not n and not self._busy)
+        self.name.setEnabled(not n and not self._busy)
+        rows = self._checkable()
+        self._filling = True
+        self.check_all.setChecked(bool(rows) and all(it.checkState(0) == Qt.CheckState.Checked for it in rows))
+        self._filling = False
 
     def _picked(self, item, _prev) -> None:
-        if item is not None:
-            self.url.setText(item.data(_DATA))
+        if item is not None and not self._checked:
+            self.url.setText(item.data(0, _DATA))
 
     def _url_changed(self, text: str) -> None:
         self.name.setPlaceholderText(C.name_from_url(text) or "비우면 저장소 이름과 같게")
 
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.clone_btn.setEnabled(not busy)
+        self.close_btn.setEnabled(not busy)
+        for w in (self.filter, self.check_all, self.repos):
+            w.setEnabled(not busy and bool(self._repos))
+        self._sync_controls()
+
     def _clone(self) -> None:
+        if self._busy:
+            return
+        if self._checked:
+            self._clone_many([r.url for r in self._repos if r.url in self._checked])
+            return
         home, url, name = self.home, self.url.text(), self.name.text()
-        self.clone_btn.setEnabled(False)
+        self._set_busy(True)
         self.status.setText("받는 중… 저장소가 크면 오래 걸립니다.")
         run_async(lambda: C.clone_repo(home, url, name), self._cloned, self._failed)
 
     def _cloned(self, path: Path) -> None:
-        self.cloned = path
+        self.cloned.append(path)
+        self._busy = False
         self.accept()
 
     def _failed(self, message: str) -> None:
-        self.clone_btn.setEnabled(True)
+        self._set_busy(False)
         self.status.setText(f"받을 위치: {self.home}")
         warn(self, "저장소 클론", message)
 
+    def _clone_many(self, urls: list[str]) -> None:
+        """체크한 저장소를 차례로 받는다. 하나가 실패해도 나머지는 계속 받는다."""
+        home = self.home
+        self._set_busy(True)
+
+        def work(progress):
+            done: list[tuple[str, Path | None, str]] = []
+            for i, url in enumerate(urls, 1):
+                progress((i, url, "받는 중…"))
+                try:
+                    done.append((url, C.clone_repo(home, url), ""))
+                except Exception as e:  # noqa: BLE001 - 실패 이유를 그대로 보여 준다
+                    done.append((url, None, str(e)))
+                progress((i, url, "받음" if done[-1][1] else "실패"))
+            return done
+
+        def step(info) -> None:
+            i, url, state = info
+            self._state[url] = state
+            self.status.setText(f"받는 중 ({i}/{len(urls)}): {C.name_from_url(url)}")
+            self._fill()
+
+        run_async(work, self._many_done, self._failed, step)
+
+    def _many_done(self, done: list[tuple[str, Path | None, str]]) -> None:
+        failed = []
+        for url, path, why in done:
+            if path is not None:
+                self.cloned.append(path)
+                self._checked.discard(url)
+                self._state[url] = "받음"
+            else:
+                self._state[url] = "실패"
+                failed.append(f"{C.name_from_url(url)}: {why}")
+        self._set_busy(False)
+        self._fill()
+        if not failed:
+            self.accept()
+            return
+        self.status.setText(f"{len(done) - len(failed)}개 받음, {len(failed)}개 실패")
+        warn(self, "저장소 클론", "받지 못한 저장소가 있습니다.\n\n" + "\n".join(failed))
+
     def reject(self) -> None:  # 받는 도중에는 닫지 않는다
-        if self.clone_btn.isEnabled():
+        if not self._busy:
             super().reject()
 
 

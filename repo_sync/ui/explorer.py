@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMenu, QSizePolicy, QToolButton,
+                               QMenu, QMessageBox, QSizePolicy, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener
@@ -338,11 +338,27 @@ class Explorer(QWidget):
         menu.addAction(opener.REVEAL_LABEL).triggered.connect(lambda _checked=False: opener.reveal(path))
         menu.addAction("터미널에서 열기").triggered.connect(lambda _checked=False: opener.open_terminal(path))
         if path in self.statuses:
+            menu.addSeparator()
+            menu.addAction("VS Code로 열기").triggered.connect(lambda _checked=False: self._open_vscode(path))
+            menu.addAction("Claude Code로 열기").triggered.connect(lambda _checked=False: self._open_claude(path))
             url = opener.github_url(path)
             web = menu.addAction("GitHub 페이지 열기")
             web.setEnabled(bool(url))
             web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _open_vscode(self, repo: Path) -> None:
+        if not opener.open_vscode(repo):
+            QMessageBox.warning(self, "VS Code로 열기", "VS Code를 찾지 못했습니다. VS Code를 설치한 뒤 다시 해 보세요.")
+
+    def _open_claude(self, repo: Path) -> None:
+        # 데스크탑 앱이 없으면 터미널에서 claude CLI 를 띄우므로, 그것마저 없으면 미리 알린다
+        if not opener.claude_desktop_installed() and not opener.claude_cli_installed():
+            QMessageBox.warning(self, "Claude Code로 열기",
+                                "Claude 데스크탑 앱도, claude 명령(Claude Code CLI)도 찾지 못했습니다.\n"
+                                "둘 중 하나를 설치한 뒤 다시 해 보세요.")
+            return
+        opener.open_claude(repo)
 
     def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
         for key, (text, _needs_message) in ACTIONS.items():
