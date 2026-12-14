@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTime, QUrl
 from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
+                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter, QTextBrowser, QTimeEdit,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -25,7 +25,7 @@ from ..core import update as U
 from ..core.sync import Outcome
 from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button, label,
                      run_async, warn)
-from .transfer_bar import TransferBar
+from .transfer_bar import Task, TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
 _OUTCOME_COLOR = {Outcome.SUCCESS: GREEN, Outcome.SKIPPED: GRAY, Outcome.FAILED: RED,
@@ -103,7 +103,7 @@ class ConflictDialog(QDialog):
         lay.addWidget(label("파일마다 어느 쪽을 남길지 고른 뒤 「해결 완료」를 누르세요.", "muted"))
         lay.addWidget(split, 1)
         lay.addLayout(bottom)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
         self._reload(select=0)
 
     def _reload(self, select: int | None = None) -> None:
@@ -240,9 +240,7 @@ class SyncDialog(QDialog):
         target.addWidget(self.stop_btn)
         form.addRow("대상", target)
 
-        self.progress = QProgressBar()
-        self.progress.setValue(0)
-        self.progress.setTextVisible(False)
+        self.task = Task("일괄 작업")
         self.summary = label(self._HINTS["sync"], "muted")
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["저장소", "결과", "내용"])
@@ -264,11 +262,10 @@ class SyncDialog(QDialog):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(12)
         lay.addLayout(form)
-        lay.addWidget(self.progress)
         lay.addWidget(self.summary)
         lay.addWidget(self.tree, 1)
         lay.addLayout(bottom)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
 
     _HINTS = {
         "sync": "저장소마다 pull → 커밋 → push 순서로 진행합니다. 충돌은 환경설정의 자동 처리 수준 밖이면 멈춥니다.",
@@ -296,7 +293,8 @@ class SyncDialog(QDialog):
         self._rows.clear()
         self._results.clear()
         self.tree.clear()
-        self.progress.setRange(0, 0)  # 훑는 동안은 개수를 모른다
+        self._total = 0
+        self.task.update()  # 훑는 동안은 개수를 모른다
         self._set_running(True)
 
         def work(progress):
@@ -328,8 +326,7 @@ class SyncDialog(QDialog):
     def _progress(self, event) -> None:
         kind, value = event
         if kind == "total":
-            self.progress.setRange(0, max(value, 1))
-            self.progress.setValue(0 if value else 1)
+            self._total = value
         elif kind == "start":
             item = QTreeWidgetItem([str(value.relative_to(self.home)), "진행 중…", ""])
             item.setData(0, _DATA, value)
@@ -337,9 +334,10 @@ class SyncDialog(QDialog):
             self._rows[value] = item
             self.tree.addTopLevelItem(item)
             self.tree.scrollToItem(item)
+            self.task.update(len(self._results), self._total, value.name)
         else:
             self._set_result(value)
-            self.progress.setValue(len(self._results))
+            self.task.update(len(self._results), self._total)
 
     def _set_result(self, result: S.SyncResult) -> None:
         self._results[result.path] = result
@@ -356,6 +354,7 @@ class SyncDialog(QDialog):
 
     def _done(self, error: str | None = None) -> None:
         self._set_running(False)
+        self.task.end()
         if error:
             warn(self, "일괄 작업", error)
         stopped = self._stop.is_set()
@@ -457,7 +456,7 @@ class CreateDialog(QDialog):
         lay.addWidget(self.github)
         lay.addWidget(self.notice)
         lay.addLayout(bottom)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
 
     def _create(self) -> None:
         home, name = self.home, self.name.text()
@@ -564,6 +563,7 @@ class SshDialog(QDialog):
         close.addStretch()
         close.addWidget(button("닫기", self.accept))
         lay.addLayout(close)
+        lay.addWidget(TransferBar(self))
         self._refresh()
 
     def _refresh(self) -> None:
@@ -664,6 +664,7 @@ class CloneDialog(QDialog):
         self._state: dict[str, str] = {}  # 주소 → 받는 중 / 받음 / 실패 이유
         self._busy = False
         self._filling = False
+        self.task = Task("클론")
         self.setWindowTitle("저장소 클론")
         self.resize(860, 620)
 
@@ -715,7 +716,7 @@ class CloneDialog(QDialog):
         lay.addWidget(self.repos, 1)
         lay.addWidget(self.notice)
         lay.addLayout(bottom)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
 
         ok, why = gh_state or (False, "gh CLI 상태를 확인하는 중입니다. 주소를 직접 입력해 받을 수 있습니다.")
         if ok:
@@ -807,6 +808,8 @@ class CloneDialog(QDialog):
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
+        if not busy:
+            self.task.end()
         self.clone_btn.setEnabled(not busy)
         self.close_btn.setEnabled(not busy)
         for w in (self.filter, self.check_all, self.repos):
@@ -854,6 +857,7 @@ class CloneDialog(QDialog):
             i, url, state = info
             self._state[url] = state
             self.status.setText(f"받는 중 ({i}/{len(urls)}): {C.name_from_url(url)}")
+            self.task.update(i - (state == "받는 중…"), len(urls), C.name_from_url(url))
             self._fill()
 
         run_async(work, self._many_done, self._failed, step)
@@ -912,6 +916,7 @@ class JournalDialog(QDialog):
         lay.addLayout(top)
         lay.addWidget(self.tree, 1)
         lay.addLayout(bottom)
+        lay.addWidget(TransferBar(self))
         self._fill()
 
     def _fill(self) -> None:
@@ -1032,6 +1037,7 @@ class SettingsDialog(QDialog):
         lay.setSpacing(12)
         lay.addWidget(self.scroll, 1)
         lay.addLayout(row)
+        lay.addWidget(TransferBar(self))
         self._sync_enabled()
 
     @staticmethod
@@ -1095,11 +1101,8 @@ class QuitSyncDialog(QDialog):
         self._stop = stop
         self.setWindowTitle("hossam-repo-sync")
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(520)  # 진행 막대의 글이 잘리지 않을 너비
         self.text = label("종료하기 전에 정기작업을 하는 중…")
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 0)
-        self.bar.setTextVisible(False)
         self.stop_btn = button("중단하고 종료", self._request_stop)
         row = QHBoxLayout()
         row.addStretch()
@@ -1108,13 +1111,10 @@ class QuitSyncDialog(QDialog):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(12)
         lay.addWidget(self.text)
-        lay.addWidget(self.bar)
         lay.addLayout(row)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
 
     def show_progress(self, done: int, total: int, repo: Path | None) -> None:
-        self.bar.setRange(0, max(total, 1))
-        self.bar.setValue(done)
         if repo is not None and not self._stop.is_set():
             self.text.setText(f"종료하기 전에 정기작업을 하는 중… {done + 1}/{total} · {repo.name}")
 
@@ -1149,9 +1149,7 @@ class UpdateDialog(QDialog):
         notes.setMarkdown(release.notes or "릴리스 노트가 없습니다.")
         self.note = label(self._how(), "muted")
         self.note.setWordWrap(True)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setVisible(False)
+        self.task = Task("업데이트 받기", counted=False)
         self.skip_button = button("이 버전 건너뛰기", self._skip)
         self.later = button("나중에", self.reject)
         if self.installable:
@@ -1171,8 +1169,8 @@ class UpdateDialog(QDialog):
         lay.addWidget(label("릴리스 노트", "section"))
         lay.addWidget(notes, 1)
         lay.addWidget(self.note)
-        lay.addWidget(self.bar)
         lay.addLayout(row)
+        lay.addWidget(TransferBar(self))
 
     @property
     def installable(self) -> bool:
@@ -1198,7 +1196,7 @@ class UpdateDialog(QDialog):
         self.reject()
 
     def _busy(self, on: bool) -> None:
-        self.bar.setVisible(on)
+        self.task.update() if on else self.task.end()
         self.go.setEnabled(not on)
         self.skip_button.setEnabled(not on)
         self.later.setText("취소" if on else "나중에")
@@ -1206,7 +1204,6 @@ class UpdateDialog(QDialog):
     def _start(self) -> None:
         self._cancel.clear()
         self._busy(True)
-        self.bar.setRange(0, 0)
         self.note.setText("새 버전을 받는 중…")
         self._work = work = U.work_dir()
         asset, cancelled = self.asset, self._cancel.is_set
@@ -1214,10 +1211,10 @@ class UpdateDialog(QDialog):
                   self._downloaded, self._failed, self._progress)
 
     def _progress(self, state) -> None:
+        if self._cancel.is_set():
+            return  # 취소한 뒤에 늦게 온 알림이 막대를 되살리지 않게 한다
         done, total = state
-        if total:
-            self.bar.setRange(0, 100)
-            self.bar.setValue(int(done * 100 / total))
+        self.task.update(int(done * 100 / total) if total else 0, 100 if total else 0)
         self.note.setText(f"새 버전을 받는 중…  {done / 1e6:.1f} MB" + (f" / {total / 1e6:.1f} MB" if total else ""))
 
     def _downloaded(self, path: Path) -> None:
@@ -1237,6 +1234,10 @@ class UpdateDialog(QDialog):
         self._busy(False)
         self.note.setText(self._how())
         warn(self, "업데이트", message)
+
+    def done(self, result: int) -> None:  # 받기를 마쳤든 취소했든 창이 닫히면 막대도 내린다
+        self.task.end()
+        super().done(result)
 
     def _clean(self) -> None:
         if self._work is not None:

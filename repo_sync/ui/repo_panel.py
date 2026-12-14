@@ -17,6 +17,7 @@ from ..core import journal
 from ..core import sync as S
 from ..core.sync import Outcome
 from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, run_async, warn
+from .transfer_bar import TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
 _CODE_LABEL = {"M": "수정", "A": "추가", "D": "삭제", "R": "이름 변경", "C": "복사",
@@ -254,6 +255,7 @@ class StashDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.addWidget(split)
         lay.addLayout(row)
+        lay.addWidget(TransferBar(self))
         self._fill()
 
     def _fill(self) -> None:
@@ -1100,6 +1102,7 @@ class FileVersionWindow(QDialog):
         lay.addWidget(info)
         lay.addWidget(self.view)
         lay.addLayout(foot)
+        lay.addWidget(TransferBar(self))
 
 
 class DiffWindow(QDialog):
@@ -1120,6 +1123,7 @@ class DiffWindow(QDialog):
         lay.addWidget(label(title, "muted"))
         lay.addWidget(self.view)
         lay.addLayout(foot)
+        lay.addWidget(TransferBar(self))
 
 
 class FileTab(QWidget):

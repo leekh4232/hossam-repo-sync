@@ -156,11 +156,14 @@ def test_errors_have_no_progress_text(world, seen):
 
 @pytest.fixture
 def bar():
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
     from repo_sync.ui.transfer_bar import TransferBar
     app = QApplication.instance() or QApplication([])
-    b = TransferBar()
+    w = QDialog()
+    b = TransferBar(w)
+    QVBoxLayout(w).addWidget(b)
+    w.show()
 
     def settle(cond):
         end = time.time() + 5
@@ -171,7 +174,7 @@ def bar():
 
     b.settle = settle
     yield b
-    b.deleteLater()
+    w.close()
 
 
 def test_bar_shows_percent_then_hides(bar):
@@ -190,6 +193,7 @@ def test_bar_shows_percent_then_hides(bar):
 def test_bar_does_not_mix_repos(bar):
     with P.transfer("one", "Pull") as one, P.transfer("two", "Pull") as two:
         two.feed(b"Receiving objects:  40% (4/10)\r")
+        bar.settle(lambda: not bar.isHidden())
         assert "two" in bar.text.text() and "외 1개" in bar.text.text()
         one.feed(b"Receiving objects:  10% (1/10)\r")
         assert "two" in bar.text.text() and bar.bar.value() == 34
@@ -197,6 +201,24 @@ def test_bar_does_not_mix_repos(bar):
 
 
 def test_bar_skips_instant_transfers(bar):
+    from repo_sync.ui import transfer_bar
     with P.transfer("repo", "원격 확인"):
         pass
-    assert bar.isHidden() and not bar._delay.isActive()
+    assert bar.isHidden() and not transfer_bar._get_hub().delay.isActive()
+
+
+def test_bar_shows_whole_job_and_tells_transfer_in_text(bar):
+    """전체 개수를 아는 작업이면 막대는 전체 진행이고, 전송 중인 저장소와 % 는 글로 보인다."""
+    from repo_sync.ui.transfer_bar import Task
+    job = Task("정기작업")
+    job.update()
+    assert not bar.isHidden() and bar.bar.maximum() == 0  # 전체를 모르면 움직이는 막대
+    job.update(2, 5, "alpha")
+    assert bar.text.text() == "정기작업 3/5  ·  alpha"
+    with P.transfer("alpha", "Push") as t:
+        t.feed(b"Writing objects:  50% (1/2), 1.00 MiB | 2.00 MiB/s\r")
+        assert (bar.bar.value(), bar.bar.maximum()) == (2, 5) and bar.percent.isHidden()
+        assert bar.text.text() == "정기작업 3/5  ·  alpha  ·  Push  ·  올리는 중 55%  1.00 MiB | 2.00 MiB/s"
+        job.end()  # 개수를 아는 작업이 없으면 전송의 % 가 막대가 된다
+        assert (bar.bar.value(), bar.bar.maximum(), bar.percent.text()) == (55, 100, "55%")
+    assert bar.isHidden()

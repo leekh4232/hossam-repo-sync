@@ -54,6 +54,12 @@ def test_app_icon_files(app):
     assert (assets / "icon.icns").read_bytes()[:4] == b"icns"
 
 
+def bars():
+    """화면에 보이는 진행률 막대 전부."""
+    from PySide6.QtWidgets import QProgressBar
+    return [b for b in QApplication.allWidgets() if isinstance(b, QProgressBar) and b.isVisible()]
+
+
 def top(w, i=0):
     return w.explorer.tree.topLevelItem(i)
 
@@ -372,11 +378,12 @@ def test_right_click_action_on_single_repo(window, world, monkeypatch):
     monkeypatch.setattr(main_window, "warn", lambda *a: None)
     remote_change(world, "r.txt", "r\n")
     write(world.mine, "local.txt", "l\n")
-    assert window.progress.isHidden()
+    window.show()
+    assert bars() == []
     window.run_repo_action(world.mine, "commit", "우클릭 커밋")
-    assert not window.progress.isHidden()  # 작업하는 동안 상태 표시줄에 진행 막대가 보인다
+    assert len(bars()) == 1  # 작업하는 동안 진행 막대가 보인다
     wait(lambda: "성공" in window.statusBar().currentMessage())
-    assert window.progress.isHidden()
+    assert bars() == []
     assert g(world.mine, "log", "-1", "--format=%s") == "우클릭 커밋" and top(window).text(1) == "↑1"
     window.run_repo_action(world.mine, "sync", "우클릭 동기화")
     wait(lambda: "pull → push" in window.statusBar().currentMessage())
@@ -638,9 +645,9 @@ def test_settings_dialog_and_scheduled_sync(window, world, monkeypatch):
     window.automation_tick(start + timedelta(minutes=29))
     assert not window._auto_syncing
     window.automation_tick(start + timedelta(minutes=30))
-    assert window._auto_syncing and not window.progress.isHidden()
+    assert window._auto_syncing and len(bars()) == 1
     wait(lambda: "정기작업 끝" in window.statusBar().currentMessage())
-    assert window.progress.isHidden() and window.progress.maximum() == 1  # 저장소 수만큼 채우고 내린다
+    assert bars() == []
     assert (world.mine / "r.txt").exists() and g(world.remote, "log", "-1", "--format=%s", "main").startswith("auto commit")
     assert journal.load()[0].auto and not window._auto_syncing
     wait(lambda: top(window).text(1) == "최신")
@@ -867,6 +874,9 @@ def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypat
     monkeypatch.setattr(U, "pick_asset", lambda release: release.assets[0])
     monkeypatch.setattr(U, "work_dir", lambda: tmp_path)
 
+    shown = []
+    monkeypatch.setattr(dialogs.Task, "update", lambda _s, *a: shown.append(a))
+
     def download(asset, folder, progress, cancelled):
         progress((5, 10))
         return folder / asset.name
@@ -877,7 +887,7 @@ def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypat
     assert d.installable and d.go.text() == "지금 업데이트"
     d.go.click()
     wait(lambda: d.restart)
-    assert started == [(tmp_path / "hossam-repo-sync.app", U.ASSET_NAMES["darwin"])] and d.bar.value() == 50
+    assert started == [(tmp_path / "hossam-repo-sync.app", U.ASSET_NAMES["darwin"])] and shown == [(), (50, 100)]
 
 
 def test_update_dialog_download_failure_keeps_dialog_usable(window, tmp_path, monkeypatch):
@@ -956,3 +966,125 @@ def test_settings_dialog_saves_update_check(window):
     d.update_check.setChecked(False)
     d._save()
     assert schedule.load().update_check is False
+
+
+# ---------------------------------------------------------------- 진행률 막대는 언제나 하나
+
+@pytest.fixture
+def two_repos(window, world):
+    g(world.tmp, "clone", "-q", str(world.remote), str(world.home / "zz"))
+    window.show()
+    yield window
+    window.hide()
+
+
+@pytest.fixture
+def slow_push(monkeypatch):
+    """저장소마다 55% 에서 멈춰 있는 push. step() 을 부르면 하나씩 끝난다."""
+    import threading
+    from repo_sync.core import progress as P
+    gate = threading.Semaphore(0)
+
+    def push(repo, *_a, **_k):
+        with P.transfer(repo.name, "Push") as t:
+            t.feed(b"Writing objects:  50% (1/2), 1.00 MiB | 2.00 MiB/s\r")
+            assert gate.acquire(timeout=20)
+        return S.SyncResult(repo, Outcome.SUCCESS, "")
+
+    monkeypatch.setattr(S, "run_action", push)
+    monkeypatch.setattr(S, "push_repo", push)
+    yield gate.release
+    for _ in range(5):
+        gate.release()
+
+
+def host():
+    """막대가 보이는 창과 그 막대의 (값, 전체). 둘 이상이면 실패한다."""
+    found = bars()
+    assert len(found) == 1, [type(b.window()).__name__ for b in found]
+    return found[0].window(), (found[0].value(), found[0].maximum())
+
+
+def said():
+    from repo_sync.ui.transfer_bar import TransferBar
+    return next(b.text.text() for b in QApplication.allWidgets() if isinstance(b, TransferBar) and b.isVisible())
+
+
+def test_one_bar_in_batch(two_repos, world, slow_push):
+    d = dialogs.SyncDialog(two_repos, world.home, [])
+    d.setModal(True)
+    d.show()
+    d._start()
+    for done, name in enumerate(("mine", "zz")):
+        wait(lambda: bars() and f"{name}  ·  Push  ·  올리는 중 55%" in said())
+        time.sleep(0.3)  # 전송 막대가 늦게 하나 더 뜨지 않는지
+        QApplication.processEvents()
+        assert host() == (d, (done, 2)) and f"일괄 작업 {done + 1}/2" in said()
+        slow_push()
+    wait(lambda: not d._running)
+    assert bars() == []
+    d.close()
+
+
+def test_one_bar_in_scheduled_sync_follows_dialogs(two_repos, world, slow_push):
+    from PySide6.QtCore import QEvent
+    w = two_repos
+    w.run_scheduled_sync()
+    assert host()[0] is w
+    wait(lambda: "mine  ·  Push  ·  올리는 중 55%" in said())
+    time.sleep(0.3)
+    QApplication.processEvents()
+    assert host() == (w, (0, 2)) and "정기작업 1/2" in said()
+    first = dialogs.SettingsDialog(w)
+    second = dialogs.CloneDialog(first, world.home, (False, ""))
+    for d in (first, second):  # 대화 상자 위에 또 대화 상자
+        d.setModal(True)
+        d.show()
+        assert host() == (d, (0, 2)) and "올리는 중 55%" in said()
+    QApplication.sendEvent(second, QEvent(QEvent.Type.WindowDeactivate))  # 다른 앱으로 옮겨 감
+    assert host()[0] is second
+    second.reject()
+    assert host()[0] is first
+    slow_push()
+    wait(lambda: "정기작업 2/2" in said())
+    assert host() == (first, (1, 2))
+    first.reject()
+    assert host() == (w, (1, 2))
+    slow_push()
+    wait(lambda: not w._auto_syncing)
+    assert bars() == []
+
+
+def test_one_bar_in_single_push(two_repos, world, slow_push):
+    two_repos.run_repo_action(world.mine, "push")
+    assert host()[0] is two_repos
+    wait(lambda: host()[1] == (55, 100))
+    time.sleep(0.3)
+    QApplication.processEvents()
+    assert host() == (two_repos, (55, 100)) and "mine  ·  Push  ·  올리는 중" in said()
+    slow_push()
+    wait(lambda: not bars())
+
+
+def test_one_bar_while_quitting(two_repos, monkeypatch, slow_push):
+    from repo_sync.ui import main_window as MW
+    quits = []
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    two_repos.run_scheduled_sync()
+    wait(lambda: "mine  ·  Push" in said())
+    two_repos.quit()
+    assert host() == (two_repos._quit_box, (0, 2)) and "올리는 중 55%" in said()
+    slow_push()
+    slow_push()
+    wait(lambda: quits == [1])
+    assert bars() == []
+
+
+@pytest.mark.skipif(__import__("sys").platform != "darwin", reason="맥에서만 생기는 문제")
+def test_minimized_window_asks_for_front_again(window, monkeypatch):
+    calls = []
+    window.showMinimized()
+    monkeypatch.setattr(window, "activateWindow", lambda: calls.append(window.isMinimized()))
+    window.show_window()
+    wait(lambda: len(calls) == 2)
+    assert calls == [False, False]

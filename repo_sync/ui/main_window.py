@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-                               QMenu, QMessageBox, QProgressBar, QSizePolicy, QSplitter, QSystemTrayIcon, QVBoxLayout,
+                               QMenu, QMessageBox, QSizePolicy, QSplitter, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
 from .. import __version__
@@ -27,7 +27,7 @@ from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, 
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .repo_panel import RepoPanel
-from .transfer_bar import TransferBar
+from .transfer_bar import Task, TransferBar
 
 
 class MainWindow(QMainWindow):
@@ -78,7 +78,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(12)
         lay.addLayout(head)
         lay.addWidget(split, 1)
-        lay.addWidget(TransferBar())
+        lay.addWidget(TransferBar(self))
         self.setCentralWidget(central)
 
         self.explorer.repoChanged.connect(self.panel.set_repo)
@@ -89,13 +89,7 @@ class MainWindow(QMainWindow):
         self.explorer.actionRequested.connect(self.run_repo_action)
         self.explorer.sshKeyRequested.connect(self.choose_repo_ssh_key)
 
-        # 동기화하는 동안에만 보이는 진행 막대
-        self.progress = QProgressBar()
-        self.progress.setFixedWidth(200)
-        self.progress.setTextVisible(False)
-        self.progress.hide()
-        self._repo_actions = 0
-        self.statusBar().addPermanentWidget(self.progress)
+        self._sync_task = Task("정기작업")
         self._sync_stop = threading.Event()
         self.stop_btn = button("정기작업 중단", self.stop_scheduled_sync)
         self.stop_btn.setToolTip("지금 하던 저장소까지만 마치고 정기작업을 멈춤")
@@ -202,10 +196,14 @@ class MainWindow(QMainWindow):
             self.show_window()
 
     def show_window(self) -> None:
+        minimized = self.isMinimized()
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
+        if minimized and sys.platform == "darwin":
+            # 맥은 Dock 에서 펼치는 중인 창의 활성화 요청을 무시하므로, 펼치기 시작한 뒤 한 번 더 요청한다
+            QTimer.singleShot(200, self, lambda: (self.raise_(), self.activateWindow()))
 
     def closeEvent(self, event) -> None:
         if self._quitting:
@@ -314,26 +312,14 @@ class MainWindow(QMainWindow):
         self._sync_stop.clear()
         self._set_syncing(True)
         self.statusBar().showMessage("정기작업을 하는 중…")
-        self._show_progress()
+        self._sync_task.update()
         home, stop = self.home, self._sync_stop
         run_async(lambda progress: S.sync_all(home, progress, stop), self._scheduled_sync_done,
                   lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress)
 
-    def _show_progress(self, done: int = 0, total: int = 0) -> None:
-        """상태 표시줄에 진행 막대를 보인다. total 이 0 이면 얼마나 남았는지 모르는 작업이다."""
-        self.progress.setRange(0, total)
-        self.progress.setValue(done)
-        self.progress.show()
-
-    def _end_progress(self) -> None:
-        if self._auto_syncing or self._repo_actions:
-            self.progress.setRange(0, 0)  # 다른 작업이 아직 돌고 있다
-        else:
-            self.progress.hide()
-
     def _scheduled_sync_progress(self, event) -> None:
         done, total, repo = event
-        self._show_progress(done, max(total, 1))
+        self._sync_task.update(done, total, repo.name if repo else "")
         if self._quit_box is not None:
             self._quit_box.show_progress(done, total, repo)
         if repo is not None and not self._sync_stop.is_set():
@@ -341,7 +327,7 @@ class MainWindow(QMainWindow):
 
     def _scheduled_sync_done(self, results: list[S.SyncResult], error: str = "") -> None:
         self._set_syncing(False)
-        self._end_progress()
+        self._sync_task.end()
         if self._quitting:
             if self._quit_box is not None:
                 self._quit_box.accept()
@@ -488,16 +474,17 @@ class MainWindow(QMainWindow):
 
         job = push if action == "push" else (lambda: S.run_action(repo, action, message))
         self.statusBar().showMessage(f"{repo.name}: {name} 하는 중…")
-        self._repo_actions += 1
-        if not self._auto_syncing:
-            self._show_progress()
-        run_async(job, lambda r: self._repo_action_done(action, message, r),
-                  lambda msg: self._repo_action_done(action, message, S.SyncResult(repo, Outcome.FAILED, msg)))
+        task = Task(name)
+        task.update(detail=repo.name)
+
+        def done(result: S.SyncResult) -> None:
+            task.end()
+            self._repo_action_done(action, message, result)
+
+        run_async(job, done, lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)))
 
     def _repo_action_done(self, action: str, message: str, result: S.SyncResult) -> None:
         repo = result.path
-        self._repo_actions -= 1
-        self._end_progress()
         self.explorer.update_status(G.get_status(repo))
         if self.panel.repo == repo:
             self.panel.reload()
