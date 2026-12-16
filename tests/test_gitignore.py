@@ -1,0 +1,40 @@
+"""저장소 맨 위 .gitignore 를 줄 단위로 고치기. 고치지 않은 줄은 바이트까지 그대로 둔다."""
+from repo_sync.core import gitignore as GI
+
+
+def lines_of(data: bytes):
+    return GI.parse(data)
+
+
+def test_parse_and_dump_keep_bytes():
+    for data in (b"", b"a\n", b"a\r\nb\r\n", b"# c\n\n*.log", b"a\rb\n", "한글\n".encode(), b"\xff\xfe bad\n"):
+        assert GI.dump(GI.parse(data)) == data
+
+
+def test_edit_comment_remove_touch_only_chosen_lines():
+    lines = lines_of(b"# head\r\nnode_modules\r\n\r\n*.log\r\n")
+    assert [line.commented for line in lines] == [True, False, False, False]
+    assert GI.dump(GI.edited(lines, 1, "dist/")) == b"# head\r\ndist/\r\n\r\n*.log\r\n"
+    # 빈 줄과 이미 주석인 줄은 주석을 덧붙이지 않는다
+    assert GI.dump(GI.commented(lines, {0, 1, 2})) == b"# head\r\n# node_modules\r\n\r\n*.log\r\n"
+    assert GI.dump(GI.removed(lines, {0, 3})) == b"node_modules\r\n\r\n"
+    tail = lines_of(b"a\nb")  # 줄바꿈 없이 끝나는 파일
+    assert GI.dump(GI.removed(tail, {1})) == b"a"
+    assert GI.dump(GI.appended(tail, "c")) == b"a\nb\nc\n"
+    assert GI.dump(GI.appended(lines_of(b"x\r\n"), "y")) == b"x\r\ny\r\n"  # 파일의 줄바꿈 방식을 따른다
+    assert GI.dump(GI.appended([], "y")) == b"y\n"
+
+
+def test_add_skips_same_line_and_creates_file(tmp_path):
+    assert GI.read(tmp_path) == []
+    assert GI.add(tmp_path, "/a.txt") and not GI.add(tmp_path, "/a.txt")
+    (tmp_path / ".gitignore").write_bytes(b"x\r\n/b.txt")
+    assert GI.add(tmp_path, "/c.txt") and not GI.add(tmp_path, "/b.txt")
+    assert (tmp_path / ".gitignore").read_bytes() == b"x\r\n/b.txt\r\n/c.txt\r\n"
+
+
+def test_file_pattern_is_repo_relative_with_slashes(tmp_path):
+    assert GI.file_pattern(tmp_path, tmp_path / "sub" / "a.txt") == "/sub/a.txt"
+    assert GI.file_pattern("", "sub\\a.txt") == "/sub/a.txt"  # 윈도우 경로 구분
+    assert GI.file_pattern("", "b[1]*.txt") == "/b\\[1]\\*.txt"
+    assert GI.file_pattern("", "end ") == "/end\\ "

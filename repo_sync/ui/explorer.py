@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLay
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener, remove
-from ..core.git import RepoStatus, repo_of, skip_reason, status_text
+from ..core.git import RepoStatus, ignore_choices, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate
 
@@ -67,6 +67,8 @@ class Explorer(QWidget):
     actionRequested = Signal(object, str)  # 저장소, 작업 종류(sync / pull / commit / push / commit_push)
     sshKeyRequested = Signal(object, bool)  # 저장소, True 지정 / False 해제
     deleteRequested = Signal(object)  # 저장소
+    discardRequested = Signal(object, object)  # 저장소, 파일
+    ignoreRequested = Signal(object, object)  # 저장소, .gitignore 에 더할 줄 목록
 
     def __init__(self):
         super().__init__()
@@ -332,7 +334,10 @@ class Explorer(QWidget):
             self.fileSelected.emit(path)
 
     def _context_menu(self, pos) -> None:
-        """저장소를 오른쪽 클릭하면 그 저장소 하나에 할 작업을, 파일·폴더는 밖에서 여는 메뉴를 보여 준다."""
+        """저장소를 오른쪽 클릭하면 그 저장소 하나에 할 작업을, 파일·폴더는 밖에서 여는 메뉴를 보여 준다.
+
+        저장소 안의 파일이면 변경 버리기와 .gitignore 에 더하기도 보여 준다.
+        """
         item = self.tree.itemAt(pos)
         path = item.data(0, _PATH) if item else None
         if path is None:
@@ -343,6 +348,9 @@ class Explorer(QWidget):
             menu.addSeparator()
         menu.addAction(opener.REVEAL_LABEL).triggered.connect(lambda _checked=False: opener.reveal(path))
         menu.addAction("터미널에서 열기").triggered.connect(lambda _checked=False: opener.open_terminal(path))
+        repo = repo_of(path, list(self.statuses))
+        if repo is not None and path != repo and path.is_file():
+            self._add_file_actions(menu, repo, path)
         if path in self.statuses:
             menu.addSeparator()
             menu.addAction("VS Code로 열기").triggered.connect(lambda _checked=False: self._open_vscode(path))
@@ -351,7 +359,7 @@ class Explorer(QWidget):
             web = menu.addAction("GitHub 페이지 열기")
             web.setEnabled(bool(url))
             web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
-            if remove.can_delete(path):
+            if remove.can_delete(path) or not path.exists():  # 이미 없는 폴더는 목록에서만 뺀다
                 menu.addSeparator()
                 menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
@@ -368,6 +376,34 @@ class Explorer(QWidget):
                                 "둘 중 하나를 설치한 뒤 다시 해 보세요.")
             return
         opener.open_claude(repo)
+
+    def _add_file_actions(self, menu: QMenu, repo: Path, path: Path) -> None:
+        rel = path.relative_to(repo).as_posix()
+        st = self.statuses[repo]
+        menu.addSeparator()
+        discard = menu.addAction("변경 버리기…")
+        discard.setEnabled(any(c.path == rel and c.code != "U" for c in st.unstaged))  # 버릴 변경이 있을 때만
+        discard.triggered.connect(lambda _checked=False: self.discardRequested.emit(repo, path))
+        sub = menu.addMenu(".gitignore에 추가")
+        for text, pattern in ignore_choices(rel):
+            sub.addAction(text).triggered.connect(
+                lambda _checked=False, p=pattern: self.ignoreRequested.emit(repo, [p]))
+
+    def forget_missing(self, path: Path) -> None:
+        """지워진 파일의 줄을 트리에서 뺀다."""
+        if path.exists():
+            return
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item.data(0, _PATH) == path:
+                parent = item.parent()
+                if parent is None:
+                    self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
+                else:
+                    parent.removeChild(item)
+                return
+            stack.extend(item.child(i) for i in range(item.childCount()))
 
     def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
         for key, (text, _needs_message) in ACTIONS.items():

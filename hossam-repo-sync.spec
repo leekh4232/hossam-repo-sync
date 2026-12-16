@@ -23,7 +23,9 @@ if sys.platform == "darwin":
         bundle_identifier="io.github.leekh4232.repo-sync",
         version=version,
         icon="repo_sync/assets/icon.icns",
-        info_plist={"NSHighResolutionCapable": True, "CFBundleDisplayName": "hossam-repo-sync"},
+        # 앱 파일 이름(hossam-repo-sync.app)은 그대로 둔다. 이전 버전의 자동 업데이트가 zip 안에서 이 이름을 찾는다
+        info_plist={"NSHighResolutionCapable": True, "CFBundleName": "Hossam Repo Sync",
+                    "CFBundleDisplayName": "Hossam Repo Sync"},
     )
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="hossam-repo-sync", console=False,

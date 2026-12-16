@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hossam-repo-sync | git 저장소를 한 화면에서 관리하는 프로그램</title>
+<title>Hossam Repo Sync | git 저장소를 한 화면에서 관리하는 프로그램</title>
 <meta name="description" content="홈 폴더 안의 git 저장소를 모두 찾아 한 화면에 보여 주고, 버튼 한 번으로 pull, 커밋, push까지 합니다. macOS와 Windows에서 쓸 수 있습니다.">
 <link rel="canonical" href="https://repo-sync.hossam.kr/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:title" content="hossam-repo-sync">
+<meta property="og:title" content="Hossam Repo Sync">
 <meta property="og:description" content="흩어진 git 저장소를 한 번에 동기화하는 macOS·Windows 프로그램">
 <meta property="og:url" content="https://repo-sync.hossam.kr/">
 <meta property="og:image" content="https://repo-sync.hossam.kr/assets/og.jpg">
@@ -25,7 +25,7 @@
 <a class="skip" href="#main">본문으로 건너뛰기</a>
 
 <header class="container nav">
-  <a class="brand" href="/"><img src="assets/icon-64.png" width="32" height="32" alt="">hossam-repo-sync</a>
+  <a class="brand" href="/"><img src="assets/icon-64.png" width="32" height="32" alt="">Hossam Repo Sync</a>
   <nav aria-label="주 메뉴">
     <ul>
       <li><a href="#screen">화면</a></li>
@@ -87,6 +87,15 @@
     </div>
   </section>
 
+  <section class="container section conflict">
+    <div class="shot"><img src="assets/gitignore.webp" width="1800" height="1112" loading="lazy" alt=".gitignore 탭. 한 줄이 한 행으로 보이고, 행마다 맨 앞에 체크 칸이 있습니다. 아래에 주석 처리와 삭제 버튼이 있습니다."></div>
+    <div>
+      <h2>.gitignore 관리</h2>
+      <p class="sub">저장소 맨 위의 <code>.gitignore</code>를 표로 봅니다. 체크한 줄을 한꺼번에 주석 처리하거나 지우고, 행을 두 번 눌러 고치거나 맨 아래 빈 행에 새 항목을 적습니다.</p>
+      <p class="sub">왼쪽 파일 목록이나 변경된 파일을 오른쪽 클릭하면 「변경 버리기」와 「.gitignore에 추가」가 나옵니다.</p>
+    </div>
+  </section>
+
   <section class="container section">
     <fieldset class="pick">
       <legend class="visually-hidden">GitHub 기능</legend>
@@ -118,6 +127,7 @@
     <dl>
       <div><dt>비밀 파일</dt><dd><code>.env</code>나 <code>*.pem</code> 같은 파일이 새로 보이면 그 저장소는 자동으로 커밋하지 않습니다.</dd></div>
       <div><dt>진행 중인 병합</dt><dd>병합이나 리베이스를 하던 저장소는 건드리지 않고 건너뜁니다.</dd></div>
+      <div><dt>폴더 삭제</dt><dd>폴더는 휴지통으로 옮깁니다. GitHub 저장소를 함께 지울 때 GitHub에 이미 없으면 그 단계만 조용히 건너뜁니다.</dd></div>
       <div><dt>GitHub 로그인</dt><dd>토큰을 저장하지 않습니다. 이미 로그인된 <code>gh</code>를 그대로 씁니다.</dd></div>
     </dl>
   </section>
@@ -154,7 +164,7 @@
 
 <footer class="foot">
   <div class="container">
-    <div><strong>hossam-repo-sync</strong><p>호쌤이 만들었습니다.</p></div>
+    <div><strong>Hossam Repo Sync</strong><p>호쌤이 만들었습니다.</p></div>
     <ul>
       <li><a href="https://github.com/leekh4232/hossam-repo-sync">소스 코드</a></li>
       <li><a href="https://github.com/leekh4232/hossam-repo-sync/releases">릴리스</a></li>

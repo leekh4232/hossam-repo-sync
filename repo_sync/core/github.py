@@ -17,6 +17,10 @@ class GitHubError(Exception):
     pass
 
 
+class RepoNotFound(GitHubError):
+    """GitHub 에 그 저장소가 없다(HTTP 404). 지우려던 경우라면 이미 없는 것이므로 건너뛴다."""
+
+
 def _gh(args: list[str], cwd: str | None = None, input: bytes | None = None,
         timeout: float = NET_TIMEOUT) -> Result:
     return run(["gh", *args], cwd=cwd, input=input, timeout=timeout)
@@ -99,8 +103,9 @@ def check_deletable(slug: str) -> None:
         raise GitHubError(why)
     r = _gh(["api", "-i", f"repos/{slug}"])
     if not r.ok:
-        raise GitHubError(f"GitHub 저장소 {slug} 를 찾지 못했습니다. 이미 지웠거나 볼 권한이 없습니다."
-                          if "HTTP 404" in r.err else r.message)
+        if "HTTP 404" in r.err:
+            raise RepoNotFound(f"GitHub 저장소 {slug} 를 찾지 못했습니다. 이미 지웠거나 볼 권한이 없습니다.")
+        raise GitHubError(r.message)
     head, _, body = r.text.replace("\r\n", "\n").partition("\n\n")
     d = json.loads(body)
     if d["full_name"].lower() != slug.lower():
@@ -120,6 +125,8 @@ def delete_repo(slug: str) -> None:
     if r.code == 124:  # 시간 초과. 요청은 닿았을 수 있다
         raise GitHubError(f"GitHub 저장소 {slug} 가 지워졌는지는 확인하지 못했습니다. GitHub 에서 확인하세요: {r.message}")
     if not r.ok:
+        if "HTTP 404" in r.err:  # 확인한 뒤에 다른 곳에서 먼저 지웠다
+            raise RepoNotFound(f"GitHub 저장소 {slug} 를 찾지 못했습니다.")
         raise GitHubError(f"GitHub 저장소 {slug} 는 지우지 못해 그대로 남아 있습니다: {r.message}")
 
 

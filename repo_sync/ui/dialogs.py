@@ -636,7 +636,7 @@ class SshDialog(QDialog):
         if not pub.is_file():
             warn(self, "SSH 키", "공개 키 파일(.pub)이 없어 등록할 수 없습니다. 공개 키를 복사해 직접 등록하세요.")
             return
-        title = f"hossam-repo-sync ({S.machine_name()})"
+        title = f"Hossam Repo Sync ({S.machine_name()})"
         self._busy("GitHub 에 등록하는 중…")
         run_async(lambda: GH.add_ssh_key(pub, title),
                   lambda _r: self._done("GitHub 계정에 공개 키를 등록했습니다."),
@@ -1099,7 +1099,7 @@ class QuitSyncDialog(QDialog):
     def __init__(self, parent, stop):
         super().__init__(parent)
         self._stop = stop
-        self.setWindowTitle("hossam-repo-sync")
+        self.setWindowTitle("Hossam Repo Sync")
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setMinimumWidth(520)  # 진행 막대의 글이 잘리지 않을 너비
         self.text = label("종료하기 전에 정기작업을 하는 중…")
@@ -1164,7 +1164,7 @@ class UpdateDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
-        lay.addWidget(label(f"hossam-repo-sync {release.version} 이 나왔습니다", "title"))
+        lay.addWidget(label(f"Hossam Repo Sync {release.version} 이 나왔습니다", "title"))
         lay.addWidget(label(f"지금 버전 {current}   →   새 버전 {release.version}", "muted"))
         lay.addWidget(label("릴리스 노트", "section"))
         lay.addWidget(notes, 1)

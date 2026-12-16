@@ -123,21 +123,33 @@ def delete(repo: Path, slug: str | None) -> SyncResult:
 
     되살릴 수 있는 폴더를 먼저 옮긴다. 그래야 중간에 실패해도 되돌릴 수 없는 것을 잃지 않는다.
     GitHub 가 거절할 것이 뻔하면 폴더만 사라지지 않도록, 지울 수 있는지부터 확인한다.
+    GitHub 에 저장소가 없거나 폴더가 이미 없으면 그 일은 건너뛰고 성공으로 본다.
     """
+    done = []
+    gone = False  # GitHub 에서 찾지 못함
     if slug:
         try:
             GH.check_deletable(slug)
+        except GH.RepoNotFound:
+            gone = True
         except GH.GitHubError as e:
             return SyncResult(repo, Outcome.FAILED, f"아무것도 지우지 않았습니다. {e}")
-    try:
-        move_to_trash(repo)
-    except OSError as e:
-        left = "폴더와 GitHub 저장소는 그대로 있습니다." if slug else "폴더는 그대로 있습니다."
-        return SyncResult(repo, Outcome.FAILED, f"{e}\n{left}")
-    if slug:
+    if repo.exists():
+        try:
+            move_to_trash(repo)
+        except OSError as e:
+            left = "폴더와 GitHub 저장소는 그대로 있습니다." if slug and not gone else "폴더는 그대로 있습니다."
+            return SyncResult(repo, Outcome.FAILED, f"{e}\n{left}")
+        done.append("폴더를 휴지통으로 옮김")
+    else:
+        done.append("폴더는 이미 없음")
+    if slug and not gone:
         try:
             GH.delete_repo(slug)
+        except GH.RepoNotFound:
+            gone = True
         except GH.GitHubError as e:
-            return SyncResult(repo, Outcome.FAILED, f"폴더는 휴지통으로 옮겼습니다. {e}")
-    return SyncResult(repo, Outcome.SUCCESS,
-                      "폴더를 휴지통으로 옮김" + (f" · GitHub 저장소 {slug} 삭제" if slug else ""))
+            return SyncResult(repo, Outcome.FAILED, f"{done[0]}. {e}")
+    if slug:
+        done.append(f"GitHub 저장소 {slug} 는 GitHub 에 없어 건너뜀" if gone else f"GitHub 저장소 {slug} 삭제")
+    return SyncResult(repo, Outcome.SUCCESS, " · ".join(done))

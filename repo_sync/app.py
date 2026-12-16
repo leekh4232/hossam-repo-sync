@@ -14,7 +14,7 @@ def _first_home() -> Path | None:
     """처음 실행할 때 홈 폴더를 고르게 한다."""
     default = settings.DEFAULT_HOME
     QMessageBox.information(
-        None, "hossam-repo-sync",
+        None, "Hossam Repo Sync",
         "관리할 git 저장소들이 들어 있는 홈 폴더를 고르세요.\n"
         f"기본값은 {default} 이며, 나중에 「홈 폴더 변경」으로 바꿀 수 있습니다.")
     start = default if default.is_dir() else Path.home()
@@ -26,7 +26,7 @@ def _first_home() -> Path | None:
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("hossam-repo-sync")
+    app.setApplicationName("Hossam Repo Sync")
     if sys.platform == "win32":
         # 작업 표시줄이 파이썬이 아니라 이 프로그램의 아이콘으로 묶어 보여 주게 한다
         import ctypes

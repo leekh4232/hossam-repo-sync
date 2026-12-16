@@ -27,7 +27,7 @@ from .common import app_icon, button, is_busy, label, run_async, warn
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, QuitSyncDialog,
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
-from .repo_panel import RepoPanel
+from .repo_panel import RepoPanel, ask_discard
 from .transfer_bar import Task, TransferBar
 
 
@@ -39,14 +39,14 @@ class MainWindow(QMainWindow):
         self.version = __version__
         self._update_checking = False
         self._scan_id = 0
-        self.setWindowTitle(f"hossam-repo-sync {__version__}")
+        self.setWindowTitle(f"Hossam Repo Sync {__version__}")
         self.resize(1360, 840)
 
         self.home_label = label(name="chip")
         self.home_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(label("hossam-repo-sync", "brand"))
+        head.addWidget(label("Hossam Repo Sync", "brand"))
         head.addSpacing(6)
         head.addWidget(self.home_label, 1)
         for text, tip, slot, kind in (
@@ -90,6 +90,8 @@ class MainWindow(QMainWindow):
         self.explorer.actionRequested.connect(self.run_repo_action)
         self.explorer.sshKeyRequested.connect(self.choose_repo_ssh_key)
         self.explorer.deleteRequested.connect(self.delete_repo)
+        self.explorer.discardRequested.connect(self.discard_file)
+        self.explorer.ignoreRequested.connect(self.ignore_file)
         self._deleting = False
 
         self._sync_task = Task("정기작업")
@@ -182,7 +184,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             menu.addAction("종료", self.quit)
             self.tray = QSystemTrayIcon(app_icon(), self)
-            self.tray.setToolTip("hossam-repo-sync")
+            self.tray.setToolTip("Hossam Repo Sync")
             self.tray.setContextMenu(menu)
             self.tray.activated.connect(self._tray_activated)
             self.tray.show()
@@ -347,7 +349,7 @@ class MainWindow(QMainWindow):
             return
         text = error or f"정기작업에서 손볼 저장소가 있습니다.\n{summary}"
         if self.tray is not None and not self.isVisible():
-            self.tray.showMessage("hossam-repo-sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
+            self.tray.showMessage("Hossam Repo Sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
             return
         QApplication.alert(self)
         box = QMessageBox(QMessageBox.Icon.Warning, "정기작업", text, parent=self)
@@ -502,8 +504,43 @@ class MainWindow(QMainWindow):
         elif result.outcome is not Outcome.SUCCESS:
             warn(self, f"{repo.name}: {result.outcome.value}", result.detail)
 
+    def _file_changed(self, repo: Path, path: Path | None = None) -> None:
+        """파일을 고친 뒤 왼쪽 목록과 오른쪽 패널을 새 상태로 맞춘다."""
+        self.explorer.update_status(G.get_status(repo))
+        if path is not None:
+            self.explorer.forget_missing(path)
+        if self.panel.repo == repo:
+            self.panel.reload()
+
+    def discard_file(self, repo: Path, path: Path) -> None:
+        """왼쪽 파일 탐색기에서 고른 파일의 변경을 버린다. 「변경 버리기」 버튼과 같은 확인을 거친다."""
+        rel = path.relative_to(repo).as_posix()
+        changes = [c for c in G.get_status(repo).unstaged if c.path == rel and c.code != "U"]
+        chosen = ask_discard(self, changes)
+        if chosen:
+            try:
+                G.discard(repo, chosen)
+            except G.GitError as e:
+                warn(self, "변경 버리기", str(e))
+        self._file_changed(repo, path)
+
+    def ignore_file(self, repo: Path, patterns: list[str]) -> None:
+        try:
+            for pattern in patterns:
+                G.add_ignore(repo, pattern)
+        except G.GitError as e:
+            warn(self, ".gitignore에 추가", str(e))
+        self._file_changed(repo)
+
     def delete_repo(self, repo: Path) -> None:
-        """저장소 폴더를 휴지통으로 보낸다. 물음 창에서 고르면 GitHub 저장소도 지운다."""
+        """저장소 폴더를 휴지통으로 보낸다. 물음 창에서 고르면 GitHub 저장소도 지운다.
+
+        폴더가 이미 없으면 묻지 않고 목록에서만 뺀다.
+        """
+        if not repo.exists():
+            self.explorer.drop_repo(repo)
+            self.statusBar().showMessage(f"{repo.name}: 폴더가 이미 없어 목록에서 뺐습니다")
+            return
         title = f"{repo.name}: 폴더 삭제"
         busy = "이 저장소에서 다른 작업(일괄 작업·정기작업, pull·push, 원격 확인 등)을 하는 중입니다.\n끝난 뒤 다시 시도하세요."
         if is_busy(repo):

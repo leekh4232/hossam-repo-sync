@@ -5,23 +5,52 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QDesktopServices, QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QPushButton, QSplitter,
-                               QStackedWidget, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ..core import git as G
 from ..core import github as GH
+from ..core import gitignore
 from ..core import journal
 from ..core import sync as S
 from ..core.sync import Outcome
-from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, run_async, warn
+from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, mono_font, run_async, warn
 from .transfer_bar import TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
 _CODE_LABEL = {"M": "수정", "A": "추가", "D": "삭제", "R": "이름 변경", "C": "복사",
                "T": "종류 변경", "?": "새 파일", "U": "충돌"}
+
+
+def ask_discard(parent, changes: list[G.FileChange]) -> list[G.FileChange]:
+    """버릴 변경을 확인받는다. 사용자가 고른 것만 돌려준다(그만두면 빈 목록)."""
+    new = [c for c in changes if c.code == "?"]
+    old = [c for c in changes if c.code != "?"]
+    yes = QMessageBox.StandardButton.Yes
+    if old and QMessageBox.question(
+            parent, "변경 버리기",
+            f"고른 파일 {len(old)}개의 스테이지하지 않은 변경을 버립니다.\n버린 변경은 되살릴 수 없습니다.") != yes:
+        return []
+    names = "\n".join(c.path for c in new[:10]) + ("\n…" if len(new) > 10 else "")
+    if new and QMessageBox.question(
+            parent, "새 파일 삭제",
+            f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?\n\n{names}") != yes:
+        new = []
+    return old + new
+
+
+def ignore_menu(menu: QMenu, paths: list[str], add) -> None:
+    """메뉴에 「.gitignore에 추가」를 단다. 파일 하나면 무시하는 방법을 고르게 하고, 여럿이면 그 파일들만 더한다."""
+    if len(paths) == 1:
+        sub = menu.addMenu(".gitignore에 추가")
+        for text, pattern in G.ignore_choices(paths[0]):
+            sub.addAction(text).triggered.connect(lambda _checked=False, p=pattern: add([p]))
+    else:
+        menu.addAction(f".gitignore에 추가 ({len(paths)}개 파일)").triggered.connect(
+            lambda _checked=False: add([gitignore.file_pattern("", p) for p in paths]))
 
 
 def _file_item(change: G.FileChange) -> QListWidgetItem:
@@ -43,8 +72,9 @@ class ChangesTab(QWidget):
         self.staged = QListWidget()
         for w in (self.unstaged, self.staged):
             w.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.unstaged.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.unstaged.customContextMenuRequested.connect(self._ignore_menu)
+        for w in (self.unstaged, self.staged):
+            w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            w.customContextMenuRequested.connect(lambda pos, v=w: self._file_menu(v, pos))
         self.unstaged.itemSelectionChanged.connect(lambda: self._show(self.unstaged, self.staged))
         self.staged.itemSelectionChanged.connect(lambda: self._show(self.staged, self.unstaged))
 
@@ -65,7 +95,8 @@ class ChangesTab(QWidget):
         lists.addWidget(column("변경된 파일", self.unstaged,
                                ("스테이지 →", lambda: self._stage(False)),
                                ("모두 스테이지", lambda: self._stage(True)),
-                               ("변경 버리기…", self._ask_discard)))
+                               ("변경 버리기…", self._ask_discard),
+                               (".gitignore에 추가", self._ignore_selected)))
         lists.addWidget(column("스테이지된 파일 (커밋 대상)", self.staged,
                                ("← 언스테이지", lambda: self._unstage(False)),
                                ("모두 언스테이지", lambda: self._unstage(True))))
@@ -152,38 +183,47 @@ class ChangesTab(QWidget):
     def _unstage(self, everything: bool) -> None:
         self._run(G.unstage, self._paths(self.staged, everything))
 
-    def _ignore_menu(self, pos) -> None:
-        """새 파일을 오른쪽 클릭하면 .gitignore 에 더하는 방법을 고르게 한다."""
-        item = self.unstaged.itemAt(pos)
-        change: G.FileChange | None = item.data(_DATA) if item else None
-        if change is None or change.code != "?":
-            return  # 이미 추적 중인 파일은 .gitignore 에 적어도 무시되지 않는다
+    def _file_menu(self, view: QListWidget, pos) -> None:
+        """파일을 오른쪽 클릭하면 변경 버리기와 .gitignore 에 더하기를 보여 준다. 고른 파일 전부가 대상이다."""
+        item = view.itemAt(pos)
+        if item is None:
+            return
+        if not item.isSelected():
+            view.setCurrentItem(item)  # 고른 것 밖을 누르면 그 파일 하나만 고른다
+        changes: list[G.FileChange] = [it.data(_DATA) for it in view.selectedItems()]
+        # 버릴 수 있는 것은 「변경된 파일」에 있는 스테이지하지 않은 변경뿐이다
+        unstaged = {c.path: c for c in (self.unstaged.item(i).data(_DATA) for i in range(self.unstaged.count()))}
+        discardable = [unstaged[c.path] for c in changes if c.path in unstaged and unstaged[c.path].code != "U"]
         menu = QMenu(self)
-        for text, pattern in G.ignore_choices(change.path):
-            menu.addAction(text).triggered.connect(lambda _checked=False, p=pattern: self.ignore(p))
-        menu.exec(self.unstaged.viewport().mapToGlobal(pos))
+        act = menu.addAction("변경 버리기…")
+        act.setEnabled(bool(discardable))
+        act.triggered.connect(lambda _checked=False: self.discard(ask_discard(self, discardable)))
+        ignore_menu(menu, list(dict.fromkeys(c.path for c in changes)), self.ignore)
+        menu.exec(view.viewport().mapToGlobal(pos))
 
-    def ignore(self, pattern: str) -> None:
-        self._run(G.add_ignore, pattern)
+    def ignore(self, patterns: str | list[str]) -> None:
+        for pattern in [patterns] if isinstance(patterns, str) else patterns:
+            try:
+                G.add_ignore(self.repo, pattern)
+            except G.GitError as e:
+                warn(self, ".gitignore에 추가", str(e))
+                break
+        self.changed.emit()
+
+    def _ignore_selected(self) -> None:
+        """「변경된 파일」에서 고른 파일들을 .gitignore 에 더한다."""
+        paths = list(dict.fromkeys(it.data(_DATA).path for it in self.unstaged.selectedItems()))
+        if not paths:
+            warn(self, ".gitignore에 추가", ".gitignore에 더할 파일을 「변경된 파일」에서 먼저 고르세요.")
+            return
+        self.ignore([gitignore.file_pattern("", p) for p in paths])
 
     def _ask_discard(self) -> None:
         changes = [it.data(_DATA) for it in self.unstaged.selectedItems()]
         if not changes:
             warn(self, "변경 버리기", "버릴 파일을 「변경된 파일」에서 먼저 고르세요.")
             return
-        new = [c for c in changes if c.code == "?"]
-        old = [c for c in changes if c.code != "?"]
-        yes = QMessageBox.StandardButton.Yes
-        if old and QMessageBox.question(
-                self, "변경 버리기",
-                f"고른 파일 {len(old)}개의 스테이지하지 않은 변경을 버립니다.\n버린 변경은 되살릴 수 없습니다.") != yes:
-            return
-        names = "\n".join(c.path for c in new[:10]) + ("\n…" if len(new) > 10 else "")
-        if new and QMessageBox.question(
-                self, "새 파일 삭제",
-                f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?\n\n{names}") != yes:
-            new = []
-        self.discard(old + new)
+        self.discard(ask_discard(self, changes))
 
     def discard(self, changes: list[G.FileChange]) -> None:
         if changes:
@@ -226,6 +266,119 @@ class ChangesTab(QWidget):
         self.changed.emit()
         if push:
             self.pushRequested.emit()
+
+
+class GitignoreTab(QWidget):
+    """저장소 맨 위의 .gitignore 를 한 줄에 한 행으로 보여 주고 고친다.
+
+    행을 두 번 누르면 고치고, 맨 아래 빈 행을 두 번 누르면 새 줄을 더한다. 고치지 않은 줄은 그대로 둔다.
+    """
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.repo: Path | None = None
+        self.lines: list[gitignore.Line] = []
+        self._filling = False
+        self.info = label(name="muted")
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["", "항목"])
+        head = self.table.horizontalHeader()
+        head.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        head.setStretchLastSection(True)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.DoubleClicked | QTableWidget.EditTrigger.EditKeyPressed)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setFont(mono_font())
+        self.table.itemChanged.connect(self._item_changed)
+        row = QHBoxLayout()
+        row.addWidget(button("체크한 항목 주석 처리", self.comment_checked))
+        row.addWidget(button("체크한 항목 삭제", self._ask_remove, "danger"))
+        row.addStretch()
+        row.addWidget(label("행을 두 번 눌러 고치고, 맨 아래 빈 행을 두 번 눌러 더합니다", "muted"))
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.info)
+        lay.addWidget(self.table)
+        lay.addLayout(row)
+
+    def load(self, repo: Path, _st: G.RepoStatus | None = None) -> None:
+        self.repo = repo
+        try:
+            self.lines = gitignore.read(repo)
+        except gitignore.GitignoreError as e:
+            self.lines = []
+            self.info.setText(str(e))
+        else:
+            self.info.setText(f"{repo.name}/.gitignore" if gitignore.path_of(repo).exists()
+                              else ".gitignore 가 아직 없습니다. 빈 행을 두 번 눌러 첫 항목을 적으면 만듭니다.")
+        self._filling = True
+        self.table.setRowCount(len(self.lines) + 1)  # 맨 아래 빈 행은 새 항목을 적는 자리
+        for i, line in enumerate(self.lines + [None]):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemFlag.ItemIsEnabled | (Qt.ItemFlag.ItemIsUserCheckable if line else Qt.ItemFlag.NoItemFlags))
+            if line:
+                check.setCheckState(Qt.CheckState.Unchecked)
+            text = QTableWidgetItem(line.text if line else "")
+            if line is None:
+                text.setToolTip("두 번 눌러 새 항목 추가")
+            elif line.commented:
+                text.setForeground(QBrush(GRAY))
+            self.table.setItem(i, 0, check)
+            self.table.setItem(i, 1, text)
+        self._filling = False
+
+    def checked_rows(self) -> set[int]:
+        return {i for i in range(len(self.lines))
+                if self.table.item(i, 0).checkState() == Qt.CheckState.Checked}
+
+    def _save(self, lines: list[gitignore.Line]) -> None:
+        """다른 곳에서 파일이 바뀌지 않았을 때만 쓴다. 바뀌었으면 다시 읽어 보여 준다."""
+        try:
+            if gitignore.read(self.repo) != self.lines:
+                warn(self, ".gitignore", ".gitignore 가 다른 곳에서 바뀌어 다시 읽었습니다. 다시 해 보세요.")
+            else:
+                gitignore.write(self.repo, lines)
+        except gitignore.GitignoreError as e:
+            warn(self, ".gitignore", str(e))
+        self.load(self.repo)
+        self.changed.emit()
+
+    def _item_changed(self, item: QTableWidgetItem) -> None:
+        if self._filling or item.column() != 1:
+            return
+        row, text = item.row(), item.text()
+        if row < len(self.lines):
+            if text == self.lines[row].text:
+                return
+            lines = gitignore.edited(self.lines, row, text)
+        elif text.strip():
+            lines = gitignore.appended(self.lines, text)
+        else:
+            return
+        # 편집기가 글을 넘기는 도중에 표를 다시 그리지 않도록, 그 일이 끝난 뒤에 저장한다
+        QTimer.singleShot(0, lambda: self._save(lines))
+
+    def edit_row(self, row: int, text: str) -> None:
+        """행 하나의 글을 바꾼다(맨 아래 빈 행이면 더한다). 두 번 눌러 고친 것과 같다."""
+        self.table.item(row, 1).setText(text)
+
+    def comment_checked(self) -> None:
+        rows = self.checked_rows()
+        if not rows:
+            warn(self, "주석 처리", "주석 처리할 항목을 먼저 체크하세요.")
+            return
+        self._save(gitignore.commented(self.lines, rows))
+
+    def _ask_remove(self) -> None:
+        rows = self.checked_rows()
+        if not rows:
+            warn(self, "삭제", "삭제할 항목을 먼저 체크하세요.")
+            return
+        if QMessageBox.question(self, "삭제", f"체크한 항목 {len(rows)}개를 .gitignore 에서 지웁니다."
+                                ) == QMessageBox.StandardButton.Yes:
+            self.remove_checked()
+
+    def remove_checked(self) -> None:
+        self._save(gitignore.removed(self.lines, self.checked_rows()))
 
 
 class StashDialog(QDialog):
@@ -1324,6 +1477,7 @@ class RepoPanel(QWidget):
             head.addWidget(w)
 
         self.changes = ChangesTab()
+        self.gitignore = GitignoreTab()
         self.history = HistoryTab()
         self.branches = BranchTab()
         self.pages = PagesTab()
@@ -1331,7 +1485,7 @@ class RepoPanel(QWidget):
         self.actions = ActionsTab()
         self.file = FileTab()
         self.tabs = QTabWidget()
-        for tab, text in ((self.changes, "변경 사항"), (self.history, "히스토리"),
+        for tab, text in ((self.changes, "변경 사항"), (self.gitignore, ".gitignore"), (self.history, "히스토리"),
                            (self.branches, "브랜치"), (self.pages, "GitHub Pages"), (self.releases, "릴리스"), (self.actions, "Actions"),
                            (self.file, "파일 히스토리")):
             self.tabs.addTab(tab, text)
@@ -1341,6 +1495,7 @@ class RepoPanel(QWidget):
         self.branches.changed.connect(self.reload)
         self.branches.conflicted.connect(lambda: self.conflictRequested.emit(self.repo, None, False))
         self.history.changed.connect(self.reload)
+        self.gitignore.changed.connect(self.reload)
         self.file.changed.connect(self.reload)
 
         body = QWidget()

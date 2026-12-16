@@ -6,6 +6,7 @@ import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import gitignore
 from .progress import Transfer, clean, transfer
 from .proc import Result, run
 
@@ -712,7 +713,7 @@ def push_tag(repo: Path | str, name: str) -> None:
 def ignore_choices(path: str) -> list[tuple[str, str]]:
     """새 파일 하나를 무시하는 방법들. (메뉴에 보일 글, .gitignore 에 적을 줄)"""
     name = path.rsplit("/", 1)[-1]
-    out = [(f"이 파일 무시 ({path})", f"/{path}")]
+    out = [(f"이 파일 무시 ({path})", gitignore.file_pattern("", path))]
     if "." in name.strip("."):
         ext = name.rsplit(".", 1)[1]
         out.append((f"이 확장자 모두 무시 (*.{ext})", f"*.{ext}"))
@@ -723,15 +724,8 @@ def ignore_choices(path: str) -> list[tuple[str, str]]:
 
 
 def add_ignore(repo: Path | str, pattern: str) -> None:
-    """저장소 맨 위의 .gitignore 에 한 줄을 더한다. 이미 있으면 두지 않는다."""
-    file = Path(repo) / ".gitignore"
+    """저장소 맨 위의 .gitignore 에 한 줄을 더한다. 이미 있으면 두지 않는다. 다른 줄의 줄바꿈 방식은 그대로 둔다."""
     try:
-        text = file.read_text(encoding="utf-8") if file.exists() else ""
-        if pattern in text.splitlines():
-            return
-        if text and not text.endswith("\n"):
-            text += "\n"
-        file.write_text(text + pattern + "\n", encoding="utf-8")
-    except OSError as e:
+        gitignore.add(repo, pattern)
+    except gitignore.GitignoreError as e:
         raise GitError(str(e)) from e
-

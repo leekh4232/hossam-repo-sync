@@ -75,6 +75,9 @@ QTreeWidget::item, QListWidget::item {{ padding: 6px 4px; }}
 QListWidget::item {{ border-radius: 6px; }}
 QTreeWidget::item:hover, QListWidget::item:hover {{ background: {hover}; }}
 QTreeWidget::item:selected, QListWidget::item:selected {{ background: {selection}; color: {text}; }}
+QTableWidget {{ background: {field}; border: 1px solid {border}; border-radius: 10px; outline: 0;
+                gridline-color: {border}; selection-background-color: {selection}; selection-color: {text}; }}
+QTableWidget::item {{ padding: 4px 6px; }}
 QHeaderView {{ background: transparent; }}
 QHeaderView::section {{ background: transparent; border: none; border-bottom: 1px solid {border};
                         padding: 6px 8px; color: {muted}; font-size: 12px; font-weight: 700; }}

@@ -1265,3 +1265,147 @@ def test_deleting_selected_repo_does_not_jump_to_neighbor(window, world, deletab
     window.delete_repo(world.mine)
     wait(lambda: len(window.explorer.statuses) == 2)
     assert chosen == [None]  # 목록을 다시 그리는 도중에 옆 저장소를 고르지 않는다
+
+
+# ---------------------------------------------------------------- 변경 버리기·.gitignore 메뉴, .gitignore 탭
+
+def _list_menu(tab, view, monkeypatch, row):
+    """변경 사항 목록의 그 행을 오른쪽 클릭했을 때의 메뉴. {글: 동작}"""
+    from repo_sync.ui import repo_panel
+    shown = {}
+
+    class Menu(repo_panel.QMenu):
+        def exec(self, _pos):
+            for a in self.actions():
+                shown[a.text()] = a
+                if a.menu():
+                    shown.update({s.text(): s for s in a.menu().actions()})
+    monkeypatch.setattr(repo_panel, "QMenu", Menu)
+    tab._file_menu(view, view.visualItemRect(view.item(row)).center())
+    return shown
+
+
+def test_changes_menu_and_ignore_button(window, world, monkeypatch):
+    from repo_sync.ui import repo_panel
+    window.show()
+    tab = select_repo(window).changes
+    commit(world.mine, "b.txt", "b\n")
+    write(world.mine, "a.txt", "changed\n")
+    write(world.mine, "b.txt", "staged\n")
+    g(world.mine, "add", "b.txt")
+    write(world.mine, "logs/x.log", "x\n")
+    window.panel.reload()
+    assert [tab.unstaged.item(i).text() for i in range(2)] == ["[수정] a.txt", "[새 파일] logs/x.log"]
+    menu = _list_menu(tab, tab.unstaged, monkeypatch, 1)
+    assert menu["변경 버리기…"].isEnabled() and "이 파일 무시 (logs/x.log)" in menu
+    assert not _list_menu(tab, tab.staged, monkeypatch, 0)["변경 버리기…"].isEnabled()  # 버릴 변경이 없음
+    # 메뉴의 변경 버리기는 버튼과 같은 확인을 거친다
+    asked = []
+    monkeypatch.setattr(repo_panel, "ask_discard", lambda _p, changes: asked.append(changes) or changes)
+    _list_menu(tab, tab.unstaged, monkeypatch, 0)["변경 버리기…"].trigger()
+    assert [c.path for c in asked[0]] == ["a.txt"] and (world.mine / "a.txt").read_text() == "one\n"
+    # 버튼: 「변경된 파일」에서 고른 파일을 저장소 기준 경로로 더한다
+    tab.unstaged.item(0).setSelected(True)
+    tab._ignore_selected()
+    assert (world.mine / ".gitignore").read_text() == "/logs/x.log\n"
+    write(world.mine, "c.txt", "c\n")
+    window.panel.reload()
+    tab.unstaged.selectAll()  # 여럿을 고르면 고른 파일들을 그대로 더한다
+    _list_menu(tab, tab.unstaged, monkeypatch, 0)[".gitignore에 추가 (2개 파일)"].trigger()
+    assert (world.mine / ".gitignore").read_text() == "/logs/x.log\n/.gitignore\n/c.txt\n"
+
+
+def test_explorer_file_menu_discards_and_ignores(window, world, monkeypatch):
+    from repo_sync.ui import main_window as MW
+    write(world.mine, "a.txt", "changed\n")
+    write(world.mine, "new.txt", "n\n")
+    window.refresh()
+    wait(lambda: top(window).text(1) == "변경 2")
+    window.explorer.navigate(world.mine)
+    items = {top(window, i).text(0): top(window, i) for i in range(window.explorer.tree.topLevelItemCount())}
+    shown = _menu(window, monkeypatch, items["a.txt"])
+    assert "변경 버리기…" in shown and ".gitignore에 추가" in shown
+    actions = {}
+    from repo_sync.ui import explorer
+
+    class Menu(explorer.QMenu):
+        def exec(self, _pos):
+            for a in self.actions():
+                actions[a.text()] = a
+                if a.menu():
+                    actions.update({s.text(): s for s in a.menu().actions()})
+    monkeypatch.setattr(explorer, "QMenu", Menu)
+    tree = window.explorer.tree
+    window.explorer._context_menu(tree.visualItemRect(items["new.txt"]).center())
+    actions["이 파일 무시 (new.txt)"].trigger()
+    assert (world.mine / ".gitignore").read_text() == "/new.txt\n"
+    monkeypatch.setattr(MW, "ask_discard", lambda _p, changes: changes)
+    window.explorer._context_menu(tree.visualItemRect(items["a.txt"]).center())
+    actions["변경 버리기…"].trigger()
+    assert (world.mine / "a.txt").read_text() == "one\n"
+    window.explorer._context_menu(tree.visualItemRect(items["a.txt"]).center())
+    assert not actions["변경 버리기…"].isEnabled()  # 이제 버릴 변경이 없다
+
+
+def test_gitignore_tab_grid(window, world, monkeypatch):
+    from repo_sync.ui import repo_panel
+    monkeypatch.setattr(repo_panel, "warn", lambda *a: None)
+    (world.mine / ".gitignore").write_bytes(b"# head\r\nnode_modules\r\n*.log\r\n")
+    panel = select_repo(window)
+    panel.tabs.setCurrentWidget(panel.gitignore)
+    tab = panel.gitignore
+    assert tab.table.rowCount() == 4  # 세 줄 + 새 항목을 적는 빈 행
+    assert [tab.table.item(i, 1).text() for i in range(3)] == ["# head", "node_modules", "*.log"]
+    assert tab.table.item(3, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable == Qt.ItemFlag.NoItemFlags
+    file = world.mine / ".gitignore"
+    # 고치기·더하기 (두 번 눌러 편집한 것과 같다)
+    tab.edit_row(1, "dist/")
+    wait(lambda: file.read_bytes() == b"# head\r\ndist/\r\n*.log\r\n")
+    tab.edit_row(3, ".env")
+    wait(lambda: file.read_bytes() == b"# head\r\ndist/\r\n*.log\r\n.env\r\n")
+    assert tab.table.rowCount() == 5
+    # 체크한 줄 주석 처리, 삭제
+    for row in (0, 1):
+        tab.table.item(row, 0).setCheckState(Qt.CheckState.Checked)
+    tab.comment_checked()
+    assert file.read_bytes() == b"# head\r\n# dist/\r\n*.log\r\n.env\r\n"
+    tab.table.item(2, 0).setCheckState(Qt.CheckState.Checked)
+    tab.remove_checked()
+    assert file.read_bytes() == b"# head\r\n# dist/\r\n.env\r\n"
+    # 다른 곳에서 바뀌었으면 덮어쓰지 않고 다시 읽는다
+    file.write_bytes(b"other\n")
+    tab.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+    tab.remove_checked()
+    assert file.read_bytes() == b"other\n" and tab.table.item(0, 1).text() == "other"
+
+
+def test_gitignore_tab_creates_file(window, world):
+    panel = select_repo(window)
+    panel.tabs.setCurrentWidget(panel.gitignore)
+    assert panel.gitignore.table.rowCount() == 1 and "없습니다" in panel.gitignore.info.text()
+    panel.gitignore.edit_row(0, "*.tmp")
+    wait(lambda: (world.mine / ".gitignore").exists())
+    assert (world.mine / ".gitignore").read_text() == "*.tmp\n"
+
+
+def test_delete_folder_already_gone_only_drops_from_list(window, world, deletable, monkeypatch):
+    import shutil
+    shutil.rmtree(world.mine)
+    assert "폴더 삭제…" in _menu(window, monkeypatch, top(window))
+    window.delete_repo(world.mine)  # 묻지도, 오류를 알리지도 않는다
+    assert not window.explorer.statuses and deletable == []
+
+
+def test_delete_github_missing_is_quiet(window, world, deletable, monkeypatch):
+    def missing(_slug):
+        raise GH.RepoNotFound("없음")
+    monkeypatch.setattr(GH, "check_deletable", missing)
+    _answer("예, GitHub 저장소도 삭제")
+    window.delete_repo(world.mine)
+    wait(lambda: not window.explorer.statuses)
+    assert deletable == [("trash", world.mine)]  # 경고 없이 폴더만 옮긴다
+    assert "건너뜀" in window.statusBar().currentMessage()
+
+
+def test_app_name_is_shown(window):
+    assert window.windowTitle().startswith("Hossam Repo Sync ")

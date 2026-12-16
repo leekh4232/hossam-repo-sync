@@ -180,7 +180,7 @@ def verify(path: Path, asset: Asset) -> None:
             with zipfile.ZipFile(path) as z:
                 ok = f"{_APP_NAME}/{_MAC_BINARY}" in z.namelist()
         if not ok:
-            raise UpdateError("받은 파일이 hossam-repo-sync 앱을 담은 zip 이 아닙니다.")
+            raise UpdateError("받은 파일이 Hossam Repo Sync 앱을 담은 zip 이 아닙니다.")
     elif asset.name.endswith(".exe"):
         with path.open("rb") as f:
             if f.read(2) != b"MZ":

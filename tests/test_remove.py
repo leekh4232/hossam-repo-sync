@@ -131,7 +131,6 @@ def test_delete_both_trashes_folder_first(world, gh, trash, monkeypatch):
 @pytest.mark.parametrize("change, said", [
     (dict(scopes="gist, repo"), "gh auth refresh -h github.com -s delete_repo"),
     (dict(admin=False), "관리자"),
-    (dict(missing=True), "찾지 못"),
     (dict(full_name="me/renamed"), "me/renamed"),  # 이름이 바뀐 저장소는 주소가 다른 곳으로 이어진다
 ])
 def test_nothing_is_deleted_when_github_would_refuse(world, gh, trash, change, said):
@@ -140,6 +139,30 @@ def test_nothing_is_deleted_when_github_would_refuse(world, gh, trash, change, s
     assert result.outcome is Outcome.FAILED
     assert "아무것도 지우지 않았습니다" in result.detail and said in result.detail
     assert world.mine.exists() and gh.deleted == []
+
+
+def test_github_repo_not_found_is_skipped_quietly(world, gh, trash):
+    """GitHub 에 저장소가 없으면 오류 없이 폴더만 휴지통으로 옮긴다."""
+    gh.missing = True
+    result = R.delete(world.mine, SLUG)
+    assert result.outcome is Outcome.SUCCESS and "GitHub 에 없어 건너뜀" in result.detail
+    assert not world.mine.exists() and gh.deleted == []
+
+
+def test_github_repo_gone_during_delete_is_success(world, gh, trash):
+    gh.delete_error = Result(1, b"", "HTTP 404: Not Found (https://api.github.com/repos/me/real-name)")
+    result = R.delete(world.mine, SLUG)
+    assert result.outcome is Outcome.SUCCESS and "건너뜀" in result.detail and not world.mine.exists()
+
+
+def test_folder_already_gone_still_deletes_github(world, gh, monkeypatch):
+    monkeypatch.setattr(R, "move_to_trash", lambda _p: pytest.fail("없는 폴더를 옮기려 함"))
+    gone = world.tmp / "gone"
+    result = R.delete(gone, SLUG)
+    assert result.outcome is Outcome.SUCCESS and "이미 없음" in result.detail
+    assert gh.deleted == [["repo", "delete", f"github.com/{SLUG}", "--yes"]]
+    gh.missing = True
+    assert R.delete(gone, SLUG).outcome is Outcome.SUCCESS and R.delete(gone, None).outcome is Outcome.SUCCESS
 
 
 def test_fine_grained_token_has_no_scope_header(world, gh, trash):
