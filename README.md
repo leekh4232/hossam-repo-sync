@@ -23,8 +23,8 @@ Hossam Repo Sync 는 홈 폴더 안의 git 저장소를 모두 찾아 한 화면
 
 [릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 내려받습니다.
 
-- macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다.
-- Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다.
+- macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다. 처음 켤 때 앱 이름이 `Hossam Repo Sync.app` 으로 바뀝니다.
+- Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다. 처음 켤 때 파일 이름이 `Hossam Repo Sync.exe` 로 바뀝니다.
 
 > [!WARNING]
 > **macOS 에서 처음 열 때 차단됩니다.** Apple 개발자 서명이 없는 프로그램이라, 브라우저로 내려받은 앱은 「손상되었기 때문에 열 수 없습니다」 또는 「확인되지 않은 개발자」 경고와 함께 열리지 않습니다. 아래 순서로 한 번만 풀어 주면 됩니다.
@@ -45,7 +45,15 @@ Hossam Repo Sync 는 홈 폴더 안의 git 저장소를 모두 찾아 한 화면
 
 ### 프로그램 이름
 
-0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 저장소 이름, 릴리스 파일 이름, 설치된 앱·실행 파일 이름(`hossam-repo-sync.app`, `hossam-repo-sync.exe`)은 그대로이므로 자동 업데이트로 그대로 넘어오고, 설정과 작업 기록도 이어집니다.
+0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다.
+
+- macOS: `hossam-repo-sync.app` → `Hossam Repo Sync.app`
+- Windows: `hossam-repo-sync.exe`(또는 받은 그대로의 `hossam-repo-sync-windows-x64.exe`) → `Hossam Repo Sync.exe`
+- 이름을 바꾼 뒤 새 이름으로 다시 켜지고, 「컴퓨터를 켤 때 자동 시작」도 새 경로로 다시 등록합니다.
+- 설정과 등록한 저장소 목록, 작업 기록은 이름과 상관없는 폴더에 있어 그대로 이어집니다.
+- 이름을 바꿀 수 없으면(앱이 있는 폴더에 쓸 권한이 없음, 같은 이름의 앱이 이미 있음, macOS 가 격리 표시가 남은 앱을 임시 위치에서 실행한 경우 등) 옛 이름 그대로 실행합니다.
+- 저장소 이름과 릴리스 파일 이름(`hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`)은 그대로입니다. 이전 버전의 자동 업데이트가 이 이름으로 새 버전을 찾기 때문입니다.
+- Windows 에서 작업 표시줄에 고정했거나 바탕 화면에 만든 바로 가기는 옛 경로를 가리키므로 다시 만들어야 합니다.
 
 ### repo-sync 에서 옮겨 오기
 
@@ -217,8 +225,8 @@ python -m repo_sync
   - 나중에: 창만 닫습니다. 다음에 시작할 때 다시 알립니다.
   - 이 버전 건너뛰기: 그 버전은 시작할 때 다시 알리지 않습니다. 더 새 버전이 나오면 다시 알립니다. 직접 확인하면 건너뛴 버전도 보입니다.
 - 바꾸는 방식: 실행 중인 프로그램은 자기 파일을 바꿀 수 없어서, 따로 띄운 보조 스크립트가 프로그램이 끝나기를 기다렸다가 바꿉니다.
-  - Windows: `hossam-repo-sync.exe` 를 새 파일로 바꾸고 다시 실행합니다.
-  - macOS: zip 을 풀어 `hossam-repo-sync.app` 을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
+  - Windows: 지금 실행 파일을 새 파일로 바꾸고 다시 실행합니다.
+  - macOS: zip 을 풀어 지금 앱을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
   - 바꾸다 실패하면 원래 파일로 되돌리고, 다시 열린 프로그램이 실패한 이유를 알려 줍니다.
   - 「지금 업데이트」로 끝날 때는 「프로그램을 종료할 때 실행」으로 켜 둔 정기작업을 하지 않습니다.
 - 자동으로 바꾸지 않는 경우: 알림 창에 「릴리스 페이지 열기」 버튼만 나옵니다.

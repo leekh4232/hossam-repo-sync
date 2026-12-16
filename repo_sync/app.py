@@ -25,6 +25,11 @@ def _first_home() -> Path | None:
 
 
 def main() -> int:
+    from .core import appname
+
+    # 옛 이름(hossam-repo-sync)으로 설치된 앱이면 새 이름으로 바꾸고 새 경로로 다시 시작한다
+    if appname.migrate(sys.argv):
+        return 0
     app = QApplication(sys.argv)
     app.setApplicationName("Hossam Repo Sync")
     if sys.platform == "win32":
