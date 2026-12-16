@@ -45,7 +45,7 @@ Hossam Repo Sync 는 홈 폴더 안의 git 저장소를 모두 찾아 한 화면
 
 ### 프로그램 이름
 
-0.9.0 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 저장소 이름, 릴리스 파일 이름, 설치된 앱·실행 파일 이름(`hossam-repo-sync.app`, `hossam-repo-sync.exe`)은 그대로이므로 자동 업데이트로 그대로 넘어오고, 설정과 작업 기록도 이어집니다.
+0.9.1 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 저장소 이름, 릴리스 파일 이름, 설치된 앱·실행 파일 이름(`hossam-repo-sync.app`, `hossam-repo-sync.exe`)은 그대로이므로 자동 업데이트로 그대로 넘어오고, 설정과 작업 기록도 이어집니다.
 
 ### repo-sync 에서 옮겨 오기
 

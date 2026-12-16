@@ -1389,8 +1389,7 @@ def test_gitignore_tab_creates_file(window, world):
 
 
 def test_delete_folder_already_gone_only_drops_from_list(window, world, deletable, monkeypatch):
-    import shutil
-    shutil.rmtree(world.mine)
+    world.mine.rename(world.tmp / "moved")  # 윈도우에서는 읽기 전용인 .git/objects 때문에 rmtree 가 막힌다
     assert "폴더 삭제…" in _menu(window, monkeypatch, top(window))
     window.delete_repo(world.mine)  # 묻지도, 오류를 알리지도 않는다
     assert not window.explorer.statuses and deletable == []
