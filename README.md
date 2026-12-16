@@ -45,7 +45,7 @@ Hossam Repo Sync 는 홈 폴더 안의 git 저장소를 모두 찾아 한 화면
 
 ### 프로그램 이름
 
-0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다.
+0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 0.9.3 부터는 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다. 0.8.0·0.9.2 에서 자동 업데이트로 넘어와도 따로 할 일은 없습니다.
 
 - macOS: `hossam-repo-sync.app` → `Hossam Repo Sync.app`
 - Windows: `hossam-repo-sync.exe`(또는 받은 그대로의 `hossam-repo-sync-windows-x64.exe`) → `Hossam Repo Sync.exe`
@@ -53,7 +53,8 @@ Hossam Repo Sync 는 홈 폴더 안의 git 저장소를 모두 찾아 한 화면
 - 설정과 등록한 저장소 목록, 작업 기록은 이름과 상관없는 폴더에 있어 그대로 이어집니다.
 - 이름을 바꿀 수 없으면(앱이 있는 폴더에 쓸 권한이 없음, 같은 이름의 앱이 이미 있음, macOS 가 격리 표시가 남은 앱을 임시 위치에서 실행한 경우 등) 옛 이름 그대로 실행합니다.
 - 저장소 이름과 릴리스 파일 이름(`hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`)은 그대로입니다. 이전 버전의 자동 업데이트가 이 이름으로 새 버전을 찾기 때문입니다.
-- Windows 에서 작업 표시줄에 고정했거나 바탕 화면에 만든 바로 가기는 옛 경로를 가리키므로 다시 만들어야 합니다.
+- Windows 에서 작업 표시줄에 고정했거나 바탕 화면에 만든 바로 가기, macOS Dock 에 고정한 앱은 옛 경로를 가리키므로 다시 만들어야 할 수 있습니다.
+- 알려진 점: Windows 에서 이름을 바꿀 때 쓴 작은 보조 스크립트 폴더(`%TEMP%\hossam-repo-sync-rename-…`)가 지워지지 않고 남습니다. 지워도 됩니다.
 
 ### repo-sync 에서 옮겨 오기
 
