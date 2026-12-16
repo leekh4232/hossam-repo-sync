@@ -343,6 +343,11 @@ class Explorer(QWidget):
         if path is None:
             return
         menu = QMenu(self)
+        if path in self.statuses and not path.exists():
+            # 폴더가 이미 지워진 저장소는 git 을 부를 수 없으니 목록에서 빼는 메뉴만 둔다
+            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            return
         if path in self.statuses:
             self._add_repo_actions(menu, path)
             menu.addSeparator()
@@ -359,7 +364,7 @@ class Explorer(QWidget):
             web = menu.addAction("GitHub 페이지 열기")
             web.setEnabled(bool(url))
             web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
-            if remove.can_delete(path) or not path.exists():  # 이미 없는 폴더는 목록에서만 뺀다
+            if remove.can_delete(path):
                 menu.addSeparator()
                 menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
