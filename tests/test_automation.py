@@ -76,8 +76,8 @@ def test_gitignore_choices_and_add(world):
     assert G.ignore_choices(".env") == [("이 파일 무시 (.env)", "/.env")]
     write(world.mine, "build/out.log", "x\n")
     write(world.mine, ".gitignore", "node_modules")  # 줄바꿈 없이 끝나는 기존 파일
-    G.add_ignore(world.mine, "/build/")
-    G.add_ignore(world.mine, "/build/")  # 두 번 적지 않는다
+    assert G.add_ignore(world.mine, "/build/")
+    assert not G.add_ignore(world.mine, "/build/")  # 두 번 적지 않는다
     assert (world.mine / ".gitignore").read_text() == "node_modules\n/build/\n"
     assert [c.path for c in G.get_status(world.mine).unstaged] == [".gitignore"]
 

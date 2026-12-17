@@ -28,6 +28,23 @@ def test_list_and_status(world, capsys):
     assert (data["repos"][0]["state"], data["repos"][0]["behind"]) == ("pending", 1)
 
 
+def test_status_reports_ignored_tracked_files(world, capsys):
+    """추적 중인데 무시 규칙에 걸린 파일을 JSON 에는 20개까지와 전체 수로, 글에는 셋과 「외 N개」로 알린다. 할 일 판정은 그대로다."""
+    write(world.mine, ".gitignore", "*.tmp\n")
+    for i in range(25):
+        write(world.mine, f"f{i:02}.tmp", "x\n")
+    g(world.mine, "add", "-f", "-A")
+    g(world.mine, "commit", "-q", "-m", "무시할 파일까지 커밋")
+    g(world.mine, "push", "-q")
+    code, out, _ = run_cli(capsys, "status", "mine", "--home", str(world.home), "--json")
+    r = json.loads(out)["repos"][0]
+    assert code == cli.EXIT_OK and r["state"] == "clean"
+    assert r["ignored_tracked"] == [f"f{i:02}.tmp" for i in range(20)] and r["ignored_tracked_count"] == 25
+    code, out, _ = run_cli(capsys, "status", "mine", "--home", str(world.home))
+    assert out.splitlines() == ["mine  최신",
+                                "      추적 중인데 무시 규칙에 걸린 파일 25개: f00.tmp, f01.tmp, f02.tmp 외 22개"]
+
+
 def test_actions_need_target_and_use_the_journal(world, capsys):
     write(world.mine, "a.txt", "edit\n")
     code, _, err = run_cli(capsys, "sync", "--home", str(world.home))

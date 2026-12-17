@@ -27,7 +27,7 @@ from .common import app_icon, button, is_busy, label, run_async, warn
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, McpDialog, QuitSyncDialog,
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
-from .repo_panel import RepoPanel, ask_discard
+from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
 
 
@@ -624,12 +624,8 @@ class MainWindow(QMainWindow):
                 warn(self, "변경 버리기", str(e))
         self._file_changed(repo, path)
 
-    def ignore_file(self, repo: Path, patterns: list[str]) -> None:
-        try:
-            for pattern in patterns:
-                G.add_ignore(repo, pattern)
-        except G.GitError as e:
-            warn(self, ".gitignore에 추가", str(e))
+    def ignore_file(self, repo: Path, patterns: list[str], file: str) -> None:
+        add_ignores(self, repo, patterns, [file])
         self._file_changed(repo)
 
     def delete_repo(self, repo: Path) -> None:

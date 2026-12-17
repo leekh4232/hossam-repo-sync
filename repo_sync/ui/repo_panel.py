@@ -43,14 +43,49 @@ def ask_discard(parent, changes: list[G.FileChange]) -> list[G.FileChange]:
 
 
 def ignore_menu(menu: QMenu, paths: list[str], add) -> None:
-    """메뉴에 「.gitignore에 추가」를 단다. 파일 하나면 무시하는 방법을 고르게 하고, 여럿이면 그 파일들만 더한다."""
+    """메뉴에 「.gitignore에 추가」를 단다. 파일 하나면 무시하는 방법을 고르게 하고, 여럿이면 그 파일들만 더한다.
+
+    고르면 add(더할 줄들, 고른 파일들)을 부른다.
+    """
     if len(paths) == 1:
         sub = menu.addMenu(".gitignore에 추가")
         for text, pattern in G.ignore_choices(paths[0]):
-            sub.addAction(text).triggered.connect(lambda _checked=False, p=pattern: add([p]))
+            sub.addAction(text).triggered.connect(lambda _checked=False, p=pattern: add([p], paths))
     else:
         menu.addAction(f".gitignore에 추가 ({len(paths)}개 파일)").triggered.connect(
-            lambda _checked=False: add([gitignore.file_pattern("", p) for p in paths]))
+            lambda _checked=False: add([gitignore.file_pattern("", p) for p in paths], paths))
+
+
+def add_ignores(parent, repo: Path, patterns: list[str], files: list[str] | tuple[str, ...]) -> None:
+    """.gitignore 에 줄들을 더한다. 같은 줄이 이미 있으면 알리고, 추적 중인 파일이 걸리면 추적 해제도 할지 묻는다.
+
+    물어보는 파일은 이번에 새로 무시 규칙에 걸린 추적 파일과, 고른 파일(files) 가운데 무시 규칙에 걸린 추적 파일이다.
+    """
+    before = set(G.ignored_tracked(repo))
+    existing = []
+    for pattern in patterns:
+        try:
+            if not G.add_ignore(repo, pattern):
+                existing.append(pattern)
+        except G.GitError as e:
+            warn(parent, ".gitignore에 추가", str(e))
+            return
+    if existing:
+        QMessageBox.information(parent, ".gitignore에 추가", "\n".join(existing) + "\n\n이 항목은 이미 .gitignore 에 있습니다.")
+    tracked = [f for f in G.ignored_tracked(repo) if f not in before or f in files]
+    if tracked:
+        ask_untrack(parent, repo, tracked)
+
+
+def ask_untrack(parent, repo: Path, files: list[str]) -> None:
+    """파일들을 추적에서 뺄지 묻고, 체크해 둔 것만 뺀다."""
+    dialog = UntrackDialog(parent, files)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+    try:
+        G.untrack(repo, dialog.files())
+    except G.GitError as e:
+        warn(parent, "추적 그만하기", str(e))
 
 
 def _file_item(change: G.FileChange) -> QListWidgetItem:
@@ -127,7 +162,19 @@ class ChangesTab(QWidget):
         stash.addWidget(button("임시 보관…", self._ask_stash))
         stash.addWidget(self.stash_list_btn)
 
+        # 추적 중인데 무시 규칙에 걸린 파일이 있을 때만 보이는 알림 줄
+        self.ignored: list[str] = []
+        self.ignored_note = label(name="notice")
+        self.ignored_note.setWordWrap(True)
+        self.ignored_box = QWidget()
+        box = QHBoxLayout(self.ignored_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.ignored_note, 1)
+        box.addWidget(button("추적 그만하기…", self.untrack_ignored))
+        self.ignored_box.hide()
+
         lay = QVBoxLayout(self)
+        lay.addWidget(self.ignored_box)
         lay.addLayout(stash)
         lay.addWidget(split)
         lay.addLayout(row)
@@ -146,6 +193,10 @@ class ChangesTab(QWidget):
         for path in st.conflicted:
             self.unstaged.addItem(_file_item(G.FileChange(path, "U")))
         self.diff.clear()
+        self.ignored = st.ignored_tracked
+        self.ignored_box.setVisible(bool(self.ignored))
+        self.ignored_note.setText(G.ignored_tracked_text(self.ignored, len(self.ignored)) +
+                                  "\n이미 추적 중인 파일에는 무시 규칙이 듣지 않아, 바뀔 때마다 변경으로 잡혀 커밋됩니다.")
 
     def _show(self, view: QListWidget, other: QListWidget) -> None:
         items = view.selectedItems()
@@ -201,13 +252,8 @@ class ChangesTab(QWidget):
         ignore_menu(menu, list(dict.fromkeys(c.path for c in changes)), self.ignore)
         menu.exec(view.viewport().mapToGlobal(pos))
 
-    def ignore(self, patterns: str | list[str]) -> None:
-        for pattern in [patterns] if isinstance(patterns, str) else patterns:
-            try:
-                G.add_ignore(self.repo, pattern)
-            except G.GitError as e:
-                warn(self, ".gitignore에 추가", str(e))
-                break
+    def ignore(self, patterns: str | list[str], files: list[str] | tuple[str, ...] = ()) -> None:
+        add_ignores(self, self.repo, [patterns] if isinstance(patterns, str) else patterns, files)
         self.changed.emit()
 
     def _ignore_selected(self) -> None:
@@ -216,7 +262,12 @@ class ChangesTab(QWidget):
         if not paths:
             warn(self, ".gitignore에 추가", ".gitignore에 더할 파일을 「변경된 파일」에서 먼저 고르세요.")
             return
-        self.ignore([gitignore.file_pattern("", p) for p in paths])
+        self.ignore([gitignore.file_pattern("", p) for p in paths], paths)
+
+    def untrack_ignored(self) -> None:
+        """알림 줄의 「추적 그만하기…」: 추적 중인데 무시 규칙에 걸린 파일을 추적에서 뺄지 묻는다."""
+        ask_untrack(self, self.repo, self.ignored)
+        self.changed.emit()
 
     def _ask_discard(self) -> None:
         changes = [it.data(_DATA) for it in self.unstaged.selectedItems()]
@@ -462,6 +513,42 @@ class IgnoreFileDialog(QDialog):
 
     def _update(self, *_args) -> None:
         self.preview.setText(self.pattern())
+
+
+class UntrackDialog(QDialog):
+    """추적 중인데 무시 규칙에 걸린 파일을 추적에서 뺄지 묻는다. 뺄 파일은 체크로 고른다."""
+
+    def __init__(self, parent, files: list[str]):
+        super().__init__(parent)
+        self.setWindowTitle("추적 그만하기")
+        self.resize(560, 420)
+        info = label("무시 규칙(.gitignore 등)에 걸렸지만 git 이 이미 추적하고 있어, 바뀔 때마다 변경으로 잡혀 커밋되는 파일입니다. "
+                     "체크한 파일을 추적에서 빼면(git rm --cached) 이 컴퓨터의 파일은 그대로 남고 「스테이지된 파일」에 삭제로 "
+                     "올라갑니다. 커밋하면 그다음부터는 무시됩니다.")
+        info.setWordWrap(True)
+        warning = label("커밋해 올린 뒤 다른 컴퓨터에서 받으면 그 컴퓨터에서는 이 파일이 지워집니다. "
+                        "그 컴퓨터에 남겨 둘 파일이면 받기 전에 따로 복사해 두세요.", "notice")
+        warning.setWordWrap(True)
+        self.list = QListWidget()
+        for f in files:
+            item = QListWidgetItem(f)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.list.addItem(item)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("추적 그만하기")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(info)
+        lay.addWidget(self.list)
+        lay.addWidget(warning)
+        lay.addWidget(buttons)
+
+    def files(self) -> list[str]:
+        items = [self.list.item(i) for i in range(self.list.count())]
+        return [it.text() for it in items if it.checkState() == Qt.CheckState.Checked]
 
 
 class StashDialog(QDialog):

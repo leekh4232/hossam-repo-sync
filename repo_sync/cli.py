@@ -16,6 +16,7 @@ import argparse
 import json
 import sys
 
+from .core.git import ignored_tracked_text
 from .tools import TOOLS, ToolError, home_folder, list_repos, run, status
 
 COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "mcp", "help")
@@ -80,6 +81,8 @@ def _run(argv: list[str]) -> int:
             state = _STATE_TEXT[r["state"]]
             detail = "" if r["detail"] == state else r["detail"]  # 최신인 저장소는 둘 다 「최신」이라 한 번만 적는다
             lines.append(f"{r['name']:<{width}}  {state}  {detail}".rstrip())
+            if r["ignored_tracked_count"]:
+                lines.append(f"{'':<{width}}  {ignored_tracked_text(r['ignored_tracked'], r['ignored_tracked_count'])}")
         _print(data, a.json, "\n".join(lines) or "(저장소 없음)")
         states = {r["state"] for r in data["repos"]}
         return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK

@@ -59,6 +59,9 @@ def list_repos(home: Path) -> dict:
     return {"home": str(home), "repos": [{"name": _name(home, r), "path": str(r)} for r in find_repos(home)]}
 
 
+_IGNORED_LIMIT = 20  # 결과가 길어지지 않게 이름은 이만큼만 싣고, 전체 수는 따로 준다
+
+
 def _check_dict(home: Path, c: S.Check) -> dict:
     st = c.status
     return {
@@ -67,6 +70,8 @@ def _check_dict(home: Path, c: S.Check) -> dict:
         "changes": st.change_count if st else 0, "ahead": st.ahead if st else 0, "behind": st.behind if st else 0,
         "conflicts": list(st.conflicted) if st else [], "in_progress": st.in_progress if st else None,
         "submodules": c.submodules,
+        "ignored_tracked": st.ignored_tracked[:_IGNORED_LIMIT] if st else [],
+        "ignored_tracked_count": len(st.ignored_tracked) if st else 0,
     }
 
 
@@ -136,6 +141,9 @@ TOOLS = {t["name"]: t for t in (
           "state: clean(최신), pending(할 일 있음), skip(병합 중·충돌·분리된 HEAD·추적 브랜치 없음·비밀 파일로 동기화가 건너뜀), "
           "unknown(상태나 원격 확인 실패). 서브모듈의 할 일(받지 않음, 받을·올릴 커밋, 커밋 안 된 변경, 포인터 바뀜)도 pending 으로 보고 "
           "submodules 에 서브모듈마다 한 줄로 적음. "
+          f"ignored_tracked 에는 이미 추적 중이라 무시 규칙(.gitignore 등)이 듣지 않는 파일을 {_IGNORED_LIMIT}개까지, ignored_tracked_count 에 "
+          "그 수를 적음. 이런 파일은 바뀔 때마다 커밋되므로, 있으면 사용자에게 알리고 Hossam Repo Sync 창의 「추적 그만하기」로 "
+          "정리하도록 안내함. "
           "파일과 커밋은 바꾸지 않음. fetch 가 true 면 원격 추적 정보(origin/*)만 새로 받음(서브모듈 포함)",
           {"repos": _repos("볼 저장소. 빼면 전부"),
            "fetch": {"type": "boolean", "description": "원격을 먼저 확인(git fetch)함. 기본 true. false 면 마지막으로 확인한 원격 기준"}},

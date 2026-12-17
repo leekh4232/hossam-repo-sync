@@ -148,6 +148,7 @@ class RepoStatus:
     ssh_command: str | None = None  # 이 저장소에만 지정된 ssh 명령(core.sshCommand)
     ahead_files: frozenset[str] = frozenset()  # 아직 원격에 없는 커밋이 바꾼 파일
     behind_files: frozenset[str] = frozenset()  # 원격에만 있는 커밋이 바꾼 파일
+    ignored_tracked: list[str] = field(default_factory=list)  # 추적 중인데 무시 규칙에 걸린 파일
 
     @property
     def push_files(self) -> frozenset[str]:
@@ -265,6 +266,7 @@ def get_status(repo: Path | str) -> RepoStatus:
             st.ahead_files = _changed_files(repo, f"{st.upstream}...HEAD")
         if st.behind:
             st.behind_files = _changed_files(repo, f"HEAD...{st.upstream}")
+        st.ignored_tracked = ignored_tracked(repo)
         return st
     except GitError as e:
         return RepoStatus(path=repo, error=str(e))
@@ -723,9 +725,39 @@ def ignore_choices(path: str) -> list[tuple[str, str]]:
     return out
 
 
-def add_ignore(repo: Path | str, pattern: str) -> None:
-    """저장소 맨 위의 .gitignore 에 한 줄을 더한다. 이미 있으면 두지 않는다. 다른 줄의 줄바꿈 방식은 그대로 둔다."""
+def add_ignore(repo: Path | str, pattern: str) -> bool:
+    """저장소 맨 위의 .gitignore 에 한 줄을 더한다. 같은 줄이 이미 있으면 두지 않고 False. 다른 줄의 줄바꿈 방식은 그대로 둔다."""
     try:
-        gitignore.add(repo, pattern)
+        return gitignore.add(repo, pattern)
     except gitignore.GitignoreError as e:
         raise GitError(str(e)) from e
+
+
+def ignored_tracked(repo: Path | str) -> list[str]:
+    """이미 추적 중인데 무시 규칙(.gitignore·.git/info/exclude·전역 제외 파일)에 걸린 파일. 읽지 못하면 빈 목록.
+
+    git 은 추적 중인 파일에는 무시 규칙을 적용하지 않으므로, 이런 파일은 바뀔 때마다 변경으로 잡혀 커밋된다.
+    """
+    r = git_run(repo, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard")
+    # 충돌 중인 파일은 단계마다 한 번씩 나오므로 한 번만 남긴다
+    return list(dict.fromkeys(t for t in r.text.split("\0") if t)) if r.ok else []
+
+
+def ignored_tracked_text(files: list[str], total: int, limit: int = 3) -> str:
+    """명령줄과 변경 사항 탭이 같은 말로 알리는 한 줄. files 는 앞부분만 있어도 되고, total 이 전체 수다."""
+    more = f" 외 {total - limit}개" if total > limit else ""
+    return f"추적 중인데 무시 규칙에 걸린 파일 {total}개: {', '.join(files[:limit])}{more}"
+
+
+def is_tracked(repo: Path | str, file: str) -> bool:
+    return git_run(repo, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", file).ok
+
+
+def untrack(repo: Path | str, files: list[str]) -> None:
+    """파일을 추적에서 뺀다(git rm --cached). 작업 폴더의 파일은 그대로 남고, 삭제로 스테이지된다.
+
+    이름에 [ ] * 같은 글자가 있어도 그 이름 그대로 다룬다. 파일이 많아도 명령 줄 길이에 걸리지 않게 이름은 표준 입력으로 넘긴다.
+    """
+    if files:
+        git(repo, "--literal-pathspecs", "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
+            input="\0".join(files).encode())

@@ -11,12 +11,11 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLay
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener, remove
-from ..core.git import RepoStatus, ignore_choices, repo_of, skip_reason, status_text
+from ..core.git import RepoStatus, ignore_choices, is_tracked, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate
 
 _PATH = Qt.ItemDataRole.UserRole
-_HIDDEN = {".git", ".DS_Store"}
 
 
 def status_badges(st: RepoStatus) -> list[tuple[str, object]]:
@@ -68,7 +67,7 @@ class Explorer(QWidget):
     sshKeyRequested = Signal(object, bool)  # 저장소, True 지정 / False 해제
     deleteRequested = Signal(object)  # 저장소
     discardRequested = Signal(object, object)  # 저장소, 파일
-    ignoreRequested = Signal(object, object)  # 저장소, .gitignore 에 더할 줄 목록
+    ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
 
     def __init__(self):
         super().__init__()
@@ -258,11 +257,23 @@ class Explorer(QWidget):
 
     def _entries(self, folder: Path) -> list[QTreeWidgetItem]:
         try:
-            entries = [e for e in os.scandir(folder) if e.name not in _HIDDEN]
+            entries = [e for e in os.scandir(folder) if self._shown(folder, e.name)]
         except OSError:
             return []
         entries.sort(key=lambda e: (not e.is_dir(), e.name.lower()))
         return [self._make_item(Path(e.path), e.is_dir()) for e in entries]
+
+    def _shown(self, folder: Path, name: str) -> bool:
+        """.git 은 숨긴다. .DS_Store 도 숨기되, git 이 추적하거나 새 파일로 잡은 것은 보인다."""
+        if name == ".git":
+            return False
+        if name != ".DS_Store":
+            return True
+        repo = repo_of(folder, list(self.statuses))
+        if repo is None:
+            return False
+        rel = (folder / name).relative_to(repo).as_posix()
+        return rel in self.statuses[repo].untracked or is_tracked(repo, rel)
 
     def _paint_arrows(self, item: QTreeWidgetItem) -> None:
         """이 항목(저장소·폴더·파일)을 올려야 하면 ↑, 받아야 하면 ↓. 폴더는 안의 파일 하나라도 해당되면 표시한다."""
@@ -392,7 +403,7 @@ class Explorer(QWidget):
         sub = menu.addMenu(".gitignore에 추가")
         for text, pattern in ignore_choices(rel):
             sub.addAction(text).triggered.connect(
-                lambda _checked=False, p=pattern: self.ignoreRequested.emit(repo, [p]))
+                lambda _checked=False, p=pattern: self.ignoreRequested.emit(repo, [p], rel))
 
     def forget_missing(self, path: Path) -> None:
         """지워진 파일의 줄을 트리에서 뺀다."""

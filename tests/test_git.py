@@ -39,6 +39,27 @@ def test_status_clean_and_changes(world):
     assert G.status_text(st) == "변경 3"
 
 
+def test_ignored_tracked_and_untrack(world):
+    """이미 추적 중인 파일은 무시 규칙에 걸려도 계속 추적된다. 맨 위·하위 폴더 .gitignore, .git/info/exclude, 부정 패턴(!)을 따른다."""
+    for name in (".DS_Store", "sub/.DS_Store", "a1.log", "a[1].log", "important.log", "local.cfg", "docs/b.txt"):
+        write(world.mine, name, "x\n")
+    g(world.mine, "add", "-A")
+    g(world.mine, "commit", "-q", "-m", "나중에 무시할 파일")
+    assert G.get_status(world.mine).ignored_tracked == []
+    write(world.mine, ".gitignore", ".DS_Store\n*.log\n!important.log\n")
+    write(world.mine, "docs/.gitignore", "b.txt\n")
+    write(world.mine, ".git/info/exclude", "local.cfg\n")
+    st = G.get_status(world.mine)
+    assert st.ignored_tracked == [".DS_Store", "a1.log", "a[1].log", "docs/b.txt", "local.cfg", "sub/.DS_Store"]
+    # 이름 그대로 뺀다([1] 을 글자 범위로 보지 않아 a1.log 는 그대로). 파일은 남기고 삭제로 스테이지한다
+    G.untrack(world.mine, ["a[1].log", "sub/.DS_Store"])
+    st = G.get_status(world.mine)
+    assert sorted((c.path, c.code) for c in st.staged) == [("a[1].log", "D"), ("sub/.DS_Store", "D")]
+    assert st.ignored_tracked == [".DS_Store", "a1.log", "docs/b.txt", "local.cfg"]
+    assert (world.mine / "a[1].log").exists() and (world.mine / "sub/.DS_Store").exists()
+    assert G.is_tracked(world.mine, "a1.log") and not G.is_tracked(world.mine, "a[1].log")
+
+
 def test_status_ahead_behind(world):
     commit(world.mine, "b.txt", "b\n")
     remote_change(world, "c.txt", "c\n")

@@ -14,7 +14,8 @@ def git_env(tmp_path_factory, monkeypatch):
     cfg.write_text(
         "[user]\n\tname = 테스트\n\temail = test@example.com\n"
         "[init]\n\tdefaultBranch = main\n"
-        "[core]\n\tautocrlf = false\n"
+        # 전역 무시 파일(~/.config/git/ignore)도 쓰지 않게, 없는 파일을 가리킨다
+        f"[core]\n\tautocrlf = false\n\texcludesFile = {(cfg.parent / 'ignore').as_posix()}\n"
         "[protocol \"file\"]\n\tallow = always\n"
         "[commit]\n\tgpgsign = false\n",
         encoding="utf-8",

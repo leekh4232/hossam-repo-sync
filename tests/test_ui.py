@@ -1396,6 +1396,80 @@ def test_explorer_file_menu_discards_and_ignores(window, world, monkeypatch):
     assert not actions["변경 버리기…"].isEnabled()  # 이제 버릴 변경이 없다
 
 
+def test_changes_tab_tells_and_untracks_ignored_tracked(window, world, monkeypatch):
+    """변경 사항 탭은 추적 중인데 무시 규칙에 걸린 파일을 알리고, 「추적 그만하기…」로 체크한 파일만 추적에서 뺀다."""
+    from PySide6.QtWidgets import QDialog
+    from repo_sync.ui import repo_panel
+    tab = select_repo(window).changes
+    assert tab.ignored_box.isHidden()
+    commit(world.mine, ".DS_Store", "x\n")
+    commit(world.mine, "sub/.DS_Store", "y\n")
+    commit(world.mine, ".gitignore", ".DS_Store\n")
+    window.panel.reload()
+    assert not tab.ignored_box.isHidden()
+    assert tab.ignored_note.text().startswith("추적 중인데 무시 규칙에 걸린 파일 2개: .DS_Store, sub/.DS_Store\n")
+    shown = []
+
+    class Pick(repo_panel.UntrackDialog):
+        def exec(self):
+            shown.append(self.files())  # 처음에는 모두 체크되어 있다
+            self.list.item(1).setCheckState(Qt.CheckState.Unchecked)
+            return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(repo_panel, "UntrackDialog", Pick)
+    tab.untrack_ignored()
+    assert shown == [[".DS_Store", "sub/.DS_Store"]]
+    assert [tab.staged.item(i).text() for i in range(tab.staged.count())] == ["[삭제] .DS_Store"]
+    assert tab.ignored == ["sub/.DS_Store"] and (world.mine / ".DS_Store").exists()
+
+
+def test_ignore_tracked_file_asks_to_untrack(window, world, monkeypatch):
+    """「.gitignore에 추가」를 추적 중인 파일에 쓰면 추적 해제도 할지 묻고, 같은 줄이 이미 있으면 알린다."""
+    from PySide6.QtWidgets import QDialog, QMessageBox
+    from repo_sync.ui import repo_panel
+    said, asked = [], []
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: said.append(text))
+
+    class Accept(repo_panel.UntrackDialog):
+        def exec(self):
+            asked.append(self.files())
+            return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(repo_panel, "UntrackDialog", Accept)
+    commit(world.mine, "notes.log", "n\n")
+    commit(world.mine, "x.log", "x\n")
+    commit(world.mine, ".gitignore", "/x.log\n")
+    write(world.mine, "notes.log", "changed\n")
+    write(world.mine, "x.log", "changed\n")
+    window.show()
+    tab = select_repo(window).changes
+    assert [tab.unstaged.item(i).text() for i in range(tab.unstaged.count())] == ["[수정] notes.log", "[수정] x.log"]
+    # 변경 사항 탭의 메뉴: 같은 줄이 이미 있어도 고른 파일이 추적 중이면 묻는다
+    _list_menu(tab, tab.unstaged, monkeypatch, 1)["이 파일 무시 (x.log)"].trigger()
+    assert "이미 .gitignore 에 있습니다" in said[0] and asked == [["x.log"]]
+    assert [tab.staged.item(i).text() for i in range(tab.staged.count())] == ["[삭제] x.log"]
+    # 탐색기 메뉴(창이 받음): 새로 더한 줄에 걸린 추적 파일을 묻는다
+    window.ignore_file(world.mine, ["*.log"], "notes.log")
+    assert asked[1] == ["notes.log"] and len(said) == 1
+    assert (world.mine / ".gitignore").read_text() == "/x.log\n*.log\n"
+    assert sorted(c.path for c in G.get_status(world.mine).staged) == ["notes.log", "x.log"]
+    assert (world.mine / "notes.log").exists() and (world.mine / "x.log").exists()
+
+
+def test_explorer_shows_tracked_or_new_ds_store(window, world):
+    """탐색기는 .DS_Store 를 숨기되, git 이 추적하거나 새 파일로 잡은 것은 보인다."""
+    commit(world.mine, "tracked/.DS_Store", "t\n")
+    commit(world.mine, ".gitignore", "/ignored/.DS_Store\n")
+    write(world.mine, "ignored/.DS_Store", "i\n")
+    write(world.mine, "new/.DS_Store", "n\n")
+    window.refresh()
+    wait(lambda: window.explorer.statuses[world.mine].untracked == ["new/.DS_Store"])
+    ex = window.explorer
+    names = {}
+    for folder in ("tracked", "ignored", "new"):
+        ex.navigate(world.mine / folder)
+        names[folder] = [top(window, i).text(0) for i in range(ex.tree.topLevelItemCount())]
+    assert names == {"tracked": [".DS_Store"], "ignored": [], "new": [".DS_Store"]}
+
+
 def test_gitignore_tab_grid(window, world, monkeypatch):
     from repo_sync.ui import repo_panel
     monkeypatch.setattr(repo_panel, "warn", lambda *a: None)
