@@ -134,11 +134,20 @@
 
   <section class="container section">
     <h2>정기작업</h2>
-    <p class="sub">켜 두면 정한 간격이나 시각에 알아서 동기화하고, 한 일은 모두 기록합니다. 프로그램을 시작하거나 종료할 때는 할지 먼저 묻고, 도중에 중단할 수도 있습니다.</p>
+    <p class="sub">켜 두면 정한 간격이나 시각에 알아서 동기화하고, 한 일은 모두 기록합니다. 프로그램을 시작하거나 종료할 때는 할지 먼저 묻고, 도중에 중단할 수도 있습니다. 모든 저장소가 최신이면 묻지도 하지도 않고 그 회차를 건너뜁니다.</p>
     <div class="auto">
       <figure><div class="shot"><img src="assets/settings.webp" width="1200" height="1095" loading="lazy" alt="환경설정 창. 자동 시작, 새로 고침 간격, 정기작업 시각을 정합니다."></div><figcaption>창을 닫아도 트레이에 남아 정기작업을 이어 갑니다.</figcaption></figure>
       <figure><div class="shot"><img src="assets/journal.webp" width="1600" height="992" loading="lazy" alt="작업 기록 창. 저장소마다 성공, 건너뜀, 충돌과 그 이유가 시각순으로 보입니다."></div><figcaption>저장소마다 결과와 이유가 남아, 손볼 것만 추려 볼 수 있습니다.</figcaption></figure>
     </div>
+  </section>
+
+  <section class="container section rules">
+    <div><h2>명령줄과 AI</h2><p class="sub">창 없이도, AI에게 시켜도 같은 기능을 씁니다.</p></div>
+    <dl>
+      <div><dt>명령줄</dt><dd><code>status</code>, <code>sync</code>, <code>pull</code>, <code>push</code> 같은 명령으로 창과 같은 일을 합니다. <code>--json</code> 결과와 종료 코드로 스크립트에서도 씁니다.</dd></div>
+      <div><dt>AI 연결</dt><dd>Claude Code·Codex에 MCP 서버로 등록하면 AI가 git 명령 대신 이 프로그램으로 저장소를 다룹니다.</dd></div>
+      <div><dt>겹치지 않게</dt><dd>창과 명령이 같은 저장소를 동시에 작업하지 않습니다. 강제 push나 변경 버리기는 명령과 AI에 없습니다.</dd></div>
+    </dl>
   </section>
 
   <section class="container section" id="install">

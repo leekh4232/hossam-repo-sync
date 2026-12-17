@@ -1,0 +1,123 @@
+"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 를 한다.
+
+창과 같은 core 함수와 같은 작업 기록을 쓴다. 묻거나 기다리며 멈추지 않는다. 바꾸는 명령은 저장소 이름이나
+--all 을 꼭 받는다. 창이 같은 저장소를 작업하는 중이면 그 저장소는 기다리지 않고 건너뛴다.
+
+종료 코드
+  0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
+  1  실패한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
+  2  잘못 부름 (없는 명령·옵션·저장소, 홈 폴더 없음)
+  3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
+  4  올리거나 받을 것이 있는 저장소가 있음 (status)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .tools import TOOLS, ToolError, home_folder, list_repos, run, status
+
+COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "mcp", "help")
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
+
+_STATE_TEXT = {"clean": "최신", "pending": "할 일 있음", "skip": "건너뜀", "unknown": "확인 실패"}
+_OUTCOME_TEXT = {"success": "성공", "skipped": "건너뜀", "failed": "실패", "conflict": "충돌"}
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise ToolError(message)
+
+
+def _parser() -> _Parser:
+    common = _Parser(add_help=False)
+    common.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")
+    common.add_argument("--home", help="홈 폴더. 빼면 프로그램에서 고른 홈 폴더")
+    p = _Parser(prog="hossam-repo-sync", description="Hossam Repo Sync 명령줄. 인자 없이 실행하면 창을 엶",
+                epilog="종료 코드: 0 문제 없음, 1 실패, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)")
+    sub = p.add_subparsers(dest="command", metavar="명령")
+    sub.add_parser("list", parents=[common], help="홈 폴더의 저장소 이름과 경로")
+    st = sub.add_parser("status", parents=[common], help="저장소마다 올릴 것·받을 것이 있는지")
+    st.add_argument("repos", nargs="*", metavar="저장소", help="볼 저장소. 빼면 전부")
+    st.add_argument("--no-fetch", action="store_true", help="원격을 확인하지 않고 마지막으로 확인한 원격 기준으로 봄")
+    for name in ("sync", "pull", "commit", "push", "commit-push"):
+        tool = TOOLS[name.replace("-", "_")]
+        a = sub.add_parser(name, parents=[common], help=tool["description"].split(". ")[0])
+        a.add_argument("repos", nargs="*", metavar="저장소", help="작업할 저장소 이름(홈 폴더 기준) 또는 경로")
+        a.add_argument("--all", action="store_true", help="홈 폴더의 모든 저장소")
+        if "message" in tool["inputSchema"]["properties"]:
+            a.add_argument("-m", "--message", help="커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>)")
+    sub.add_parser("mcp", help="Claude Code·Codex 가 연결하는 MCP 서버(표준 입출력)")
+    sub.add_parser("help", help="이 도움말")
+    return p
+
+
+def _print(data: dict, as_json: bool, text: str) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else text)
+
+
+def _run(argv: list[str]) -> int:
+    parser = _parser()
+    a = parser.parse_args(argv)
+    if a.command in (None, "help"):
+        parser.print_help()
+        return EXIT_OK
+    if a.command == "mcp":
+        from .mcp import serve
+        serve()
+        return EXIT_OK
+    home = home_folder(a.home)
+    if a.command == "list":
+        data = list_repos(home)
+        _print(data, a.json, "\n".join(r["name"] for r in data["repos"]) or "(저장소 없음)")
+        return EXIT_OK
+    if a.command == "status":
+        data = status(home, a.repos, not a.no_fetch)
+        width = max((len(r["name"]) for r in data["repos"]), default=0)
+        lines = [f"{r['name']:<{width}}  {_STATE_TEXT[r['state']]}  {r['detail']}" for r in data["repos"]]
+        _print(data, a.json, "\n".join(lines) or "(저장소 없음)")
+        states = {r["state"] for r in data["repos"]}
+        return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK
+
+    def show(r: dict) -> None:  # 사람이 볼 때는 저장소 하나가 끝날 때마다 바로 보여 준다
+        if not a.json:
+            print(f"{r['name']}  {_OUTCOME_TEXT[r['outcome']]}  {r['detail']}", flush=True)
+
+    data = run(home, a.command.replace("-", "_"), a.repos, a.all, getattr(a, "message", None), show)
+    if a.json:
+        _print(data, True, "")
+    elif not data["results"]:
+        print("(저장소 없음)")
+    return (EXIT_FAILED if data["summary"]["failed"] else EXIT_CONFLICT if data["summary"]["conflict"]
+            else EXIT_OK)
+
+
+def _console() -> None:
+    """표준 입출력을 UTF-8 로 맞춘다. 윈도우 콘솔은 기본이 UTF-8 이 아니다.
+
+    윈도우의 창용 실행 파일(.exe)은 터미널에서 실행하면 표준 출력이 없다(None). 그때는 실행한 터미널에 붙어 쓴다.
+    파이프로 부를 때(AI 도구, | Out-String 등)는 처음부터 표준 출력이 있다.
+    """
+    if sys.platform == "win32" and sys.stdout is None:
+        import ctypes
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8")
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8")
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    _console()
+    try:
+        return _run(sys.argv[1:] if argv is None else argv)
+    except ToolError as e:
+        if sys.stderr is not None:
+            print(f"오류: {e}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

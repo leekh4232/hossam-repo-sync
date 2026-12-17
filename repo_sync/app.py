@@ -25,6 +25,11 @@ def _first_home() -> Path | None:
 
 
 def main() -> int:
+    from . import cli
+
+    # 명령(status, sync, mcp …)으로 부르면 창을 띄우지 않고 명령줄로 처리한다. 앱 이름 바꾸기·중복 실행 막기도 거치지 않는다
+    if len(sys.argv) > 1 and sys.argv[1] in (*cli.COMMANDS, "-h", "--help"):
+        return cli.main(sys.argv[1:])
     from .core import appname
 
     # 옛 이름(hossam-repo-sync)으로 설치된 앱이면 새 이름으로 바꾸고 새 경로로 다시 시작한다

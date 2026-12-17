@@ -112,6 +112,7 @@ class MainWindow(QMainWindow):
         self.automation = schedule.load()
         self._last_remote = self._sync_checked = self._last_focus_refresh = datetime.now()
         self._auto_syncing = False
+        self._checking = False  # 정기작업 전에 모든 저장소가 최신인지 확인하는 중
         self._timer = QTimer(self)
         self._timer.setInterval(30_000)
         self._timer.timeout.connect(self.automation_tick)
@@ -231,13 +232,24 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("폴더 삭제를 마친 뒤에 다시 종료하세요.")
             return
         if self.automation.sync_on_quit and not self._auto_syncing:
+            # 모든 저장소가 최신이면 묻지 않고 그대로 끝낸다
             self._asking_quit = True
+            self._check_then(self._quit_checked)
+            return
+        self._finish_quit()
+
+    def _quit_checked(self, needed: bool) -> None:
+        if needed and not self._auto_syncing:
             answer = self._ask("종료하기 전에 정기작업을 할까요?", "실행하고 종료", "실행하지 않고 종료", "취소")
-            self._asking_quit = False
             if answer not in (0, 1):
+                self._asking_quit = False
                 return
             if answer == 0 and not self._auto_syncing:
                 self._start_sync()
+        self._asking_quit = False
+        self._finish_quit()
+
+    def _finish_quit(self) -> None:
         self._quitting = True
         if not self._auto_syncing:
             QApplication.quit()
@@ -265,7 +277,8 @@ class MainWindow(QMainWindow):
 
     def _idle(self) -> bool:
         """자동 작업을 끼워 넣어도 되는지. 대화 상자가 떠 있거나 정기작업 중이면 미룬다."""
-        return not self._auto_syncing and not self._deleting and QApplication.activeModalWidget() is None
+        return (not self._auto_syncing and not self._checking and not self._deleting
+                and QApplication.activeModalWidget() is None)
 
     def _app_state_changed(self, state) -> None:
         now = datetime.now()
@@ -288,16 +301,46 @@ class MainWindow(QMainWindow):
         due = schedule.sync_due(self.automation, self._sync_checked, now)
         self._sync_checked = now if self.automation.sync_mode != "interval" or due else self._sync_checked
         if due:
-            self._last_remote = now  # 동기화가 fetch 까지 한다
-            self.run_scheduled_sync()
+            self._last_remote = now  # 최신인지 확인할 때와 동기화할 때 fetch 까지 한다
+            self._check_then(lambda needed: needed and self.run_scheduled_sync())
         elif schedule.remote_due(self.automation, self._last_remote, now):
             self._last_remote = now
             self.refresh(fetch=True)
 
     def ask_start_sync(self) -> None:
-        """프로그램을 시작할 때의 정기작업. 할지 먼저 묻는다."""
-        if self._ask("프로그램을 시작하면서 정기작업을 할까요?", "실행", "이번에는 건너뛰기") == 0:
-            self.run_scheduled_sync()
+        """프로그램을 시작할 때의 정기작업. 모든 저장소가 최신이면 묻지 않고 건너뛰고, 아니면 할지 먼저 묻는다."""
+        def checked(needed: bool) -> None:
+            if needed and not self._quitting and self._ask(
+                    "프로그램을 시작하면서 정기작업을 할까요?", "실행", "이번에는 건너뛰기") == 0:
+                self.run_scheduled_sync()
+
+        self._check_then(checked)
+
+    def _check_then(self, then) -> None:
+        """정기작업 전에 모든 저장소가 최신(올릴 것도 받을 것도 없음)인지 원격까지 확인한다.
+
+        최신이면 건너뛴 것을 작업 기록에 남기고 then(False), 할 일이 있거나 한 저장소라도 확인에
+        실패하면 then(True) 를 부른다. 사용자가 직접 실행하는 정기작업(트레이의 지금 실행)은 거치지 않는다.
+        """
+        home = self.home
+        self._checking = True
+        self.statusBar().showMessage("정기작업 전에 저장소가 모두 최신인지 확인하는 중…")
+
+        def done(checks: list[S.Check] | None) -> None:
+            self._checking = False
+            if checks is not None and S.nothing_to_sync(checks):
+                S.record_schedule_skipped(home, checks)
+                self.statusBar().showMessage(f"모든 저장소가 최신이라 정기작업을 건너뜀 ({datetime.now():%H:%M})")
+                then(False)
+            else:
+                self.statusBar().clearMessage()
+                then(True)
+
+        self._check_pending(home, done)
+
+    def _check_pending(self, home: Path, done) -> None:
+        """모든 저장소를 백그라운드에서 확인하고 done(확인 결과) 를 부른다. 확인 자체가 실패하면 done(None)."""
+        run_async(lambda: S.check_all(G.find_repos(home)), done, lambda _msg: done(None), target=home)
 
     def run_scheduled_sync(self) -> None:
         if not (self._auto_syncing or self._quitting or self._asking_quit or self._deleting):

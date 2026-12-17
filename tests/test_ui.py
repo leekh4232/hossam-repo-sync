@@ -36,6 +36,8 @@ def window(app, world, monkeypatch):
     monkeypatch.setattr(GH, "availability", lambda: (False, "테스트: gh 없음"))
     monkeypatch.setattr(dialogs, "warn", lambda *a: None)
     w = MainWindow(world.home)
+    # 정기작업 전의 최신 확인을 화면 스레드에서 바로 끝내, 물음 창이 곧바로 뜨게 한다
+    w._check_pending = lambda home, done: done(S.check_all(G.find_repos(home)))
     wait(lambda: len(w.explorer.statuses) == 1 and w.gh_state is not None)
     yield w
     QThreadPool.globalInstance().waitForDone()
@@ -756,6 +758,7 @@ def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
     assert window.stop_btn.isHidden()
     if quitting:
         window.automation = schedule.Automation(sync_on_quit=True)
+        write(world.mine, "q.txt", "q\n")  # 모든 저장소가 최신이면 묻지 않고 끝내므로 할 일을 만든다
         monkeypatch.setattr(window, "_ask", lambda *a: 0)
         window.quit()
         stop = window._quit_box.stop_btn
@@ -777,6 +780,34 @@ def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
         window.run_scheduled_sync()  # 중단한 뒤에도 다시 실행할 수 있다
         assert not window._sync_stop.is_set()
         wait(lambda: not window._auto_syncing)
+
+
+def test_scheduled_sync_skipped_when_all_up_to_date(window, world, monkeypatch):
+    """모든 저장소가 최신이면 시작·종료·예약 정기작업을 묻지도 하지도 않고, 작업 기록에 남긴다."""
+    from datetime import timedelta
+    from repo_sync.core import journal, schedule
+    from repo_sync.ui import main_window as MW
+    quits, asked = [], []
+    monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
+    monkeypatch.setattr(window, "_ask", lambda *a: asked.append(a) or 1)
+    window.ask_start_sync()
+    assert asked == [] and not window._auto_syncing
+    entry = journal.load()[0]
+    assert entry.auto and entry.outcome == "건너뜀" and "최신" in entry.detail
+    window.automation = schedule.Automation(sync_mode="interval", sync_minutes=30, sync_on_quit=True, tray=False)
+    window.automation_tick(window._sync_checked + timedelta(minutes=30))
+    assert asked == [] and not window._auto_syncing and len(journal.load()) == 2
+    # 원격에만 있는 커밋이 있으면 최신이 아니므로 묻는다
+    remote_change(world, "r.txt", "r\n")
+    window.quit()
+    assert len(asked) == 1 and quits == [1]
+    # 원격 확인에 실패한 저장소가 있으면 최신으로 보지 않고 묻는다
+    g(world.mine, "pull", "-q")
+    g(world.mine, "remote", "set-url", "origin", str(world.tmp / "없는 원격.git"))
+    window._quitting = False
+    asked.clear()
+    window.ask_start_sync()
+    assert len(asked) == 1
 
 
 def test_quit_waits_for_running_sync(window, world, monkeypatch):

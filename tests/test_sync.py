@@ -367,3 +367,38 @@ def test_auto_resolve_levels_for_delete_and_binary(world):
     assert r.outcome is Outcome.SUCCESS and r.steps == ["pull(충돌 3개 자동 해결)"]
     assert (world.mine / "bin.dat").read_bytes() == b"their\0s" and not (world.mine / "gone.txt").exists()
     assert (world.mine / "a.txt").read_text() == "theirs\n"
+
+
+def test_check_repo_states(world):
+    """정기작업을 건너뛸지 정하는 확인: 올릴 것·받을 것이 없을 때만 clean 이다."""
+    assert (S.check_repo(world.mine).state, S.check_repo(world.mine).detail) == ("clean", "최신")
+    write(world.mine, "new.txt", "n\n")
+    assert S.check_repo(world.mine).state == "pending"
+    g(world.mine, "add", "-A")
+    g(world.mine, "commit", "-q", "-m", "mine")
+    c = S.check_repo(world.mine)
+    assert c.state == "pending" and "올릴 커밋 1개" in c.detail
+    g(world.mine, "push", "-q")
+    remote_change(world, "r.txt", "r\n")
+    assert S.check_repo(world.mine, fetch=False).state == "clean"  # 원격을 보지 않으면 모름
+    c = S.check_repo(world.mine)
+    assert c.state == "pending" and "받을 커밋 1개" in c.detail
+    g(world.mine, "pull", "-q")
+    g(world.mine, "checkout", "-q", "--detach")
+    assert S.check_repo(world.mine).state == "skip"  # 동기화가 어차피 건너뛰는 저장소
+    g(world.mine, "checkout", "-q", "main")
+    g(world.mine, "remote", "set-url", "origin", str(world.tmp / "없는 원격.git"))
+    assert S.check_repo(world.mine).state == "unknown"  # 원격 확인에 실패하면 최신으로 보지 않는다
+    assert not S.nothing_to_sync([S.check_repo(world.mine)])
+    assert S.nothing_to_sync([]) and S.nothing_to_sync([S.Check(world.mine, "skip", "")])
+
+
+def test_run_action_skips_repo_locked_elsewhere(world):
+    """창과 명령줄이 같은 저장소를 동시에 작업하지 않는다. 잠겨 있으면 기다리지 않고 건너뛴다."""
+    from repo_sync.core import lock
+    write(world.mine, "a.txt", "edit\n")
+    with lock.repo_lock(world.mine):
+        r = S.run_action(world.mine, "sync", MSG)
+        assert r.outcome is Outcome.SKIPPED and "다른 곳" in r.detail
+        assert S.push_repo(world.mine).outcome is Outcome.SKIPPED
+    assert S.run_action(world.mine, "sync", MSG).steps == ["커밋", "push"]

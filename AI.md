@@ -1,0 +1,78 @@
+# Hossam Repo Sync AI 연결
+
+AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·push 를 시킬 때 git 명령 대신 이 프로그램을 쓰게 하는 방법입니다. MCP 서버로 등록하거나, 등록 없이 명령줄을 쓰게 지침에 적습니다. 0.10.0 부터 쓸 수 있습니다.
+
+## 도구
+
+`hossam-repo-sync mcp` 가 표준 입출력으로 도는 MCP 서버입니다. 도구는 명령줄 명령과 같습니다.
+
+| 도구 | 하는 일 | 바꾸는 것 |
+| --- | --- | --- |
+| `list`, `status` | 저장소 목록, 올릴 것·받을 것 | 없음(`status` 는 원격 추적 정보만 받음) |
+| `sync`, `pull`, `commit` | 동기화, 받기, 커밋 | 로컬 저장소 |
+| `push`, `commit_push` | 올리기, 커밋하고 올리기 | 원격 저장소(되돌리기 어려움) |
+
+- 저장소는 `repos`(홈 폴더 기준 이름이나 경로 목록) 또는 `all: true` 로 고릅니다. 바꾸는 도구는 둘 중 하나가 꼭 있어야 합니다.
+- 강제 push, 변경 버리기, 되돌리기, 충돌 취소, 저장소 삭제는 없습니다. 충돌이 나면 저장소를 병합 중으로 멈춰 두고 `conflict` 를 돌려주며, 충돌은 사람이 창에서 풉니다.
+- 창이나 다른 명령이 같은 저장소를 작업하고 있으면 그 저장소는 기다리지 않고 `skipped` 로 넘어갑니다.
+- 결과는 창에서 한 작업과 같은 「작업 기록」에 남습니다.
+
+## 등록
+
+한 번 등록하면 새로 시작한 Claude Code·Codex 에서 `hrs` 도구가 보입니다. 사용자 범위로 등록하므로 모든 프로젝트에서 쓸 수 있습니다.
+
+### macOS
+
+```bash
+claude mcp add --scope user hrs -- "/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync" mcp
+codex mcp add hrs -- "/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync" mcp
+```
+
+앱이 아직 옛 이름(`hossam-repo-sync.app`)이면 프로그램을 한 번 켜서 이름이 바뀐 뒤에 등록합니다.
+
+### Windows
+
+```powershell
+claude mcp add --scope user hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
+codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
+```
+
+`C:\경로` 는 `Hossam Repo Sync.exe` 가 있는 폴더로 바꿉니다.
+
+### 소스로 실행할 때
+
+`pip install -e .` 로 설치했다면 `hrs mcp` 를 등록합니다. 가상 환경을 쓰면 그 안의 `hrs` 전체 경로를 씁니다.
+
+### 확인
+
+- Claude Code 는 새 세션에서 `/mcp`, Codex 는 `codex mcp list` 로 봅니다.
+- 앱을 다른 폴더로 옮겼으면 `claude mcp remove --scope user hrs`, `codex mcp remove hrs` 로 지우고 다시 등록합니다.
+
+## AI 지침 글
+
+아래 글을 스킬이나 전역 지침(CLAUDE.md, AGENTS.md)에 붙여 넣습니다. MCP 를 등록하지 않은 컴퓨터에서는 둘째 절의 명령줄을 씁니다.
+
+```markdown
+## git 저장소 작업 (Hossam Repo Sync)
+
+사용자가 홈 폴더(~/workspace 등) 아래 git 저장소의 상태 확인, 동기화, pull, 커밋, push 를 시키면 git 명령을 직접 치지 않고 Hossam Repo Sync 를 쓴다.
+
+- `hrs` MCP 도구가 있으면 그것을 쓴다. 없으면 명령줄 `hossam-repo-sync <명령> --json` 을 쓴다.
+- 먼저 `status` 로 할 일을 본다. state 가 clean 이면 할 일이 없고, pending 이면 올릴 것이나 받을 것이 있고, skip 이면 병합 중·충돌·추적 브랜치 없음 등으로 동기화가 건너뛰는 저장소이고, unknown 이면 원격 확인에 실패한 것이다.
+- 바꾸는 명령(sync, pull, commit, push, commit_push)은 사용자가 시킨 저장소에만 쓴다. 전체(all, --all)는 사용자가 모든 저장소를 시켰을 때만 쓴다.
+- push 와 sync 는 원격에 커밋을 올려 되돌리기 어렵다. 사용자가 올리라고 하지 않았으면 commit 이나 pull 까지만 한다.
+- 커밋 메시지는 바뀐 내용을 한 줄로 적어 message(-m)로 준다.
+- 결과가 conflict 이면 충돌을 직접 풀지 않고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알린다. failed 이면 detail 을 그대로 전한다. skipped 이면 까닭(detail)을 전한다.
+- 강제 push, 변경 버리기, 되돌리기, 저장소 삭제는 이 프로그램에 없다. 그런 요청은 사용자에게 창에서 직접 하도록 안내하고 git 으로 대신 하지 않는다.
+- 홈 폴더 밖의 저장소이거나 브랜치 만들기·전환처럼 이 프로그램에 없는 일은 평소처럼 git 으로 한다.
+
+명령줄 예
+
+    hossam-repo-sync status --json
+    hossam-repo-sync sync hossam-blog -m "글 추가" --json
+    hossam-repo-sync pull --all --json
+
+종료 코드: 0 문제 없음, 1 실패, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)
+```
+
+명령줄을 쓰게 할 때는 `hossam-repo-sync` 를 실행 파일의 전체 경로로 바꿔 적거나, 그 경로를 PATH 에 넣습니다. macOS 의 경로는 `/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync` 입니다.

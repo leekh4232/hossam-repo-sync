@@ -17,8 +17,8 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from . import journal, schedule
-from .git import (GitError, get_status, git, git_dir, git_run, git_transfer, in_progress,
+from . import journal, lock, schedule
+from .git import (GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer, in_progress,
                   is_binary, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
@@ -277,12 +277,16 @@ def pull_repo(repo: Path | str) -> SyncResult:
 def push_repo(repo: Path | str) -> SyncResult:
     """push 한다. 추적 브랜치가 없으면 origin 에 같은 이름으로 올리고 추적을 건다."""
     repo = Path(repo)
-    st = get_status(repo)
-    if st.branch is None:
-        return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
-    args = [] if st.upstream else ["-u", "origin", st.branch]
-    with transfer(repo.name, "Push") as t:
-        r = git_transfer(t, repo, "push", *args)
+    try:
+        with lock.repo_lock(repo):
+            st = get_status(repo)
+            if st.branch is None:
+                return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
+            args = [] if st.upstream else ["-u", "origin", st.branch]
+            with transfer(repo.name, "Push") as t:
+                r = git_transfer(t, repo, "push", *args)
+    except lock.Busy as e:
+        return SyncResult(repo, Outcome.SKIPPED, str(e))
     if not r.ok:
         return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}")
     return SyncResult(repo, Outcome.SUCCESS, "push 완료", ["push"])
@@ -342,19 +346,24 @@ ACTIONS = {
 
 
 def run_action(repo: Path | str, action: str, message: str, auto: bool = False) -> SyncResult:
-    """작업 하나를 하고 결과를 작업 기록에 남긴다. auto 는 정기작업이 부른 것."""
-    if action == "sync":
-        result = sync_repo(repo, message)
-    elif action == "pull":
-        result = pull_repo(repo)
-    elif action == "commit":
-        result = commit_repo(repo, message)
-    elif action == "push":
-        result = push_only(repo)
-    elif action == "commit_push":
-        result = commit_repo(repo, message, push=True)
-    else:
+    """작업 하나를 하고 결과를 작업 기록에 남긴다. auto 는 정기작업이 부른 것.
+
+    다른 곳(창 또는 명령줄)에서 같은 저장소를 작업하는 중이면 기다리지 않고 건너뛴다.
+    """
+    jobs = {
+        "sync": lambda: sync_repo(repo, message),
+        "pull": lambda: pull_repo(repo),
+        "commit": lambda: commit_repo(repo, message),
+        "push": lambda: push_only(repo),
+        "commit_push": lambda: commit_repo(repo, message, push=True),
+    }
+    if action not in jobs:
         raise ValueError(action)
+    try:
+        with lock.repo_lock(repo):
+            result = jobs[action]()
+    except lock.Busy as e:
+        result = SyncResult(Path(repo), Outcome.SKIPPED, str(e))
     journal.record(ACTIONS[action][0], result, auto)
     return result
 
@@ -380,9 +389,80 @@ def sync_all(home: Path | str, progress=None, stop=None) -> list[SyncResult]:
     return results
 
 
-def fetch_repo(repo: Path | str) -> None:
+def fetch_repo(repo: Path | str) -> bool:
+    """원격을 확인(fetch)한다. 실패하면 False."""
     with transfer(Path(repo).name, "원격 확인") as t:
-        git_transfer(t, repo, "fetch")
+        return git_transfer(t, repo, "fetch").ok
+
+
+# ---------------------------------------------------------------- 할 일 확인
+
+@dataclass
+class Check:
+    """동기화(pull → 커밋 → push)로 할 일이 있는지 본 결과.
+
+    state
+      clean:   올릴 것도 받을 것도 없음
+      pending: 커밋 안 된 변경, 올리지 않은 커밋, 원격에만 있는 커밋 중 하나라도 있음
+      skip:    동기화가 어차피 건너뛰는 저장소(병합 중, 충돌, 분리된 HEAD, 추적 브랜치 없음, 비밀 파일)
+      unknown: 상태를 읽지 못했거나 원격 확인(fetch)에 실패함. 최신인지 알 수 없음
+    """
+    path: Path
+    state: str
+    detail: str
+    status: RepoStatus | None = None
+
+
+def check_repo(repo: Path | str, fetch: bool = True) -> Check:
+    """저장소 하나에 동기화할 것이 있는지 본다. sync_repo 가 건너뛰는 조건을 그대로 따른다.
+
+    fetch 가 참이면 원격을 먼저 확인해 원격에만 있는 커밋까지 센다. 거짓이면 마지막으로 확인한 원격 기준이다.
+    """
+    repo = Path(repo)
+    st = get_status(repo)
+    if st.error:
+        return Check(repo, "unknown", f"상태를 읽지 못함: {st.error}", st)
+    reason = skip_reason(st)
+    if reason:
+        return Check(repo, "skip", reason, st)
+    if fetch:
+        if not fetch_repo(repo):
+            return Check(repo, "unknown", "원격 확인(fetch) 실패", st)
+        st = get_status(repo)
+        if st.error:
+            return Check(repo, "unknown", f"상태를 읽지 못함: {st.error}", st)
+        reason = skip_reason(st)
+        if reason:
+            return Check(repo, "skip", reason, st)
+    secrets = secret_candidates(st.untracked)
+    if secrets:
+        return Check(repo, "skip", "비밀 파일로 보이는 새 파일 있음: " + ", ".join(secrets), st)
+    parts = []
+    if st.change_count:
+        parts.append(f"커밋 안 된 변경 {st.change_count}개")
+    if st.ahead:
+        parts.append(f"올릴 커밋 {st.ahead}개")
+    if st.behind:
+        parts.append(f"받을 커밋 {st.behind}개")
+    return Check(repo, "pending" if parts else "clean", ", ".join(parts) or "최신", st)
+
+
+def check_all(repos: list[Path], fetch: bool = True) -> list[Check]:
+    """여러 저장소를 한꺼번에 확인한다. 순서는 repos 와 같다."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(lambda r: check_repo(r, fetch), repos))
+
+
+def nothing_to_sync(checks: list[Check]) -> bool:
+    """정기작업을 건너뛰어도 되는지. 확인에 실패한 저장소가 하나라도 있으면 거짓."""
+    return all(c.state in ("clean", "skip") for c in checks)
+
+
+def record_schedule_skipped(home: Path | str, checks: list[Check]) -> None:
+    """모든 저장소가 최신이라 정기작업을 건너뛴 것을 작업 기록에 남긴다."""
+    detail = f"모든 저장소가 최신이라 건너뜀 (저장소 {len(checks)}개)"
+    journal.record("정기작업", SyncResult(Path(home), Outcome.SKIPPED, detail), auto=True)
 
 
 # ---------------------------------------------------------------- 충돌 처리
