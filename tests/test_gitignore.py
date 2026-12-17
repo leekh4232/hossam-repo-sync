@@ -38,3 +38,20 @@ def test_file_pattern_is_repo_relative_with_slashes(tmp_path):
     assert GI.file_pattern("", "sub\\a.txt") == "/sub/a.txt"  # 윈도우 경로 구분
     assert GI.file_pattern("", "b[1]*.txt") == "/b\\[1]\\*.txt"
     assert GI.file_pattern("", "end ") == "/end\\ "
+
+
+def test_browse_patterns(tmp_path):
+    rel = GI.relative(tmp_path, tmp_path / "docs" / "build" / "out.log")
+    assert rel == "docs/build/out.log"
+    assert GI.browse_pattern(rel, True, False) == "*.log"
+    assert GI.browse_pattern(rel, True, True) == "/docs/build/*.log"
+    assert GI.browse_pattern(rel, False, False) == "out.log"
+    assert GI.browse_pattern(rel, False, True) == "/docs/build/out.log"
+    assert GI.browse_pattern("a.txt", True, True) == "/*.txt"  # 저장소 맨 위의 파일
+    assert GI.browse_pattern("#x.txt", False, False) == "\\#x.txt"
+    assert GI.browse_pattern("d/!y", False, False) == "\\!y"
+    assert GI.browse_pattern("d/b[1] .txt", False, True) == "/d/b\\[1] .txt"
+    assert GI.extension("d/.env") == "" and GI.extension("Makefile") == "" and GI.extension("a.tar.gz") == "gz"
+    assert GI.folder_pattern("docs/build") == "/docs/build/"
+    assert GI.relative(tmp_path, tmp_path) is None
+    assert GI.relative(tmp_path / "repo", tmp_path / "other" / "a.txt") is None

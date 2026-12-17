@@ -110,3 +110,51 @@ def file_pattern(repo: Path | str, file: Path | str) -> str:
     rel = re.sub(r"([*?\[\\])", r"\\\1", rel.lstrip("/"))
     stripped = rel.rstrip(" ")
     return "/" + stripped + "\\ " * (len(rel) - len(stripped))
+
+
+# ---------------------------------------------------------------- 찾아보기로 고른 파일·폴더
+
+def relative(repo: Path | str, chosen: Path | str) -> str | None:
+    """저장소 기준 `/` 경로. 저장소 밖이거나 저장소 폴더 자체면 None.
+
+    대화상자가 돌려준 경로가 바로가기(심볼릭 링크)를 풀어 쓴 것일 수 있어, 그대로 맞춰 본 뒤 풀어서 한 번 더 맞춘다.
+    """
+    for base, path in ((Path(repo), Path(chosen)), (Path(repo).resolve(), Path(chosen).resolve())):
+        try:
+            rel = path.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        return rel if rel not in ("", ".") else None
+    return None
+
+
+def _escape(text: str) -> str:
+    """이름에 든 와일드카드 글자와 끝 공백을 글자 그대로 맞추도록 \\ 로 막는다."""
+    text = re.sub(r"([*?\[\\])", r"\\\1", text)
+    stripped = text.rstrip(" ")
+    return stripped + "\\ " * (len(text) - len(stripped))
+
+
+def extension(rel: str) -> str:
+    """파일 이름의 확장자(점 뺀 글자). 없으면 빈 글자. `.env` 처럼 점으로 시작만 하는 이름은 확장자가 없다."""
+    name = rel.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[1] if "." in name.strip(".") else ""
+
+
+def browse_pattern(rel: str, every_ext: bool, here_only: bool) -> str:
+    """찾아보기로 고른 파일 하나(저장소 기준 경로 rel)를 무시하는 줄.
+
+    every_ext: 이 확장자를 모두(아니면 이 파일만). here_only: 이 폴더 안에서만(아니면 모든 폴더에서).
+    예: docs/build/out.log → *.log, /docs/build/*.log, out.log, /docs/build/out.log
+    """
+    folder, _, name = rel.rpartition("/")
+    target = "*." + _escape(extension(rel)) if every_ext else _escape(name)
+    if here_only:
+        return "/" + (_escape(folder) + "/" if folder else "") + target
+    # 맨 앞의 # 은 주석, ! 는 제외 규칙으로 읽히므로 \ 로 막는다
+    return "\\" + target if target[0] in "#!" else target
+
+
+def folder_pattern(rel: str) -> str:
+    """찾아보기로 고른 폴더 하나만 가리키는 줄. 예: docs/build → /docs/build/"""
+    return "/" + _escape(rel.strip("/")) + "/"

@@ -5,9 +5,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QDesktopServices, QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                               QPushButton, QSplitter,
+                               QPushButton, QRadioButton, QSplitter,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
@@ -290,7 +290,14 @@ class GitignoreTab(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setFont(mono_font())
         self.table.itemChanged.connect(self._item_changed)
+        browse_menu = QMenu(self)
+        browse_menu.addAction("파일 고르기…").triggered.connect(lambda _checked=False: self.browse_file())
+        browse_menu.addAction("폴더 고르기…").triggered.connect(lambda _checked=False: self.browse_folder())
+        browse = button("찾아보기…")
+        browse.setToolTip("저장소 안의 파일이나 폴더를 골라 .gitignore 에 더합니다")
+        browse.setMenu(browse_menu)
         row = QHBoxLayout()
+        row.addWidget(browse)
         row.addWidget(button("체크한 항목 주석 처리", self.comment_checked))
         row.addWidget(button("체크한 항목 삭제", self._ask_remove, "danger"))
         row.addStretch()
@@ -361,6 +368,35 @@ class GitignoreTab(QWidget):
         """행 하나의 글을 바꾼다(맨 아래 빈 행이면 더한다). 두 번 눌러 고친 것과 같다."""
         self.table.item(row, 1).setText(text)
 
+    def _relative(self, chosen: str) -> str | None:
+        """고른 경로의 저장소 기준 경로. 저장소 밖이면 까닭을 알리고 None."""
+        rel = gitignore.relative(self.repo, chosen)
+        if rel is None:
+            warn(self, "찾아보기", f"{self.repo.name} 저장소 안의 파일이나 폴더만 더할 수 있습니다.\n\n고른 것: {chosen}")
+        return rel
+
+    def add_pattern(self, pattern: str) -> None:
+        """맨 끝에 한 줄을 더한다. 같은 줄이 이미 있으면 알리고 두지 않는다."""
+        if any(line.text.strip() == pattern for line in self.lines):
+            QMessageBox.information(self, ".gitignore", f"{pattern}\n\n이 항목은 이미 .gitignore 에 있습니다.")
+            return
+        self._save(gitignore.appended(self.lines, pattern))
+
+    def browse_file(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(self, ".gitignore에 더할 파일", str(self.repo))
+        rel = self._relative(chosen) if chosen else None
+        if rel is None:
+            return
+        dialog = IgnoreFileDialog(self, rel)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.add_pattern(dialog.pattern())
+
+    def browse_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, ".gitignore에 더할 폴더", str(self.repo))
+        rel = self._relative(chosen) if chosen else None
+        if rel is not None:
+            self.add_pattern(gitignore.folder_pattern(rel))
+
     def comment_checked(self) -> None:
         rows = self.checked_rows()
         if not rows:
@@ -379,6 +415,53 @@ class GitignoreTab(QWidget):
 
     def remove_checked(self) -> None:
         self._save(gitignore.removed(self.lines, self.checked_rows()))
+
+
+class IgnoreFileDialog(QDialog):
+    """찾아보기로 고른 파일을 어떻게 무시할지 묻는다. 대상(확장자 모두·이 파일만)과 적용 위치(모든 폴더·이 폴더만)."""
+
+    def __init__(self, parent, rel: str):
+        super().__init__(parent)
+        self.rel = rel
+        self.setWindowTitle(".gitignore에 추가")
+        folder, _, name = rel.rpartition("/")
+        ext = gitignore.extension(rel)
+        self.every_ext = QRadioButton(f"이 확장자를 모두 (*.{ext})" if ext else "이 확장자를 모두 (확장자 없음)")
+        self.every_ext.setEnabled(bool(ext))
+        self.just_file = QRadioButton(f"딱 이 파일만 ({name})")
+        self.just_file.setChecked(True)
+        self.everywhere = QRadioButton("모든 폴더에서 이 이름 패턴")
+        self.here_only = QRadioButton(f"이 폴더 안에서만 ({folder or '저장소 맨 위'})")
+        self.here_only.setChecked(True)
+        self.preview = QLabel()
+        self.preview.setFont(mono_font())
+        self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form = QFormLayout()
+        form.addRow("고른 파일", QLabel(rel))
+        for title, a, b in (("대상", self.every_ext, self.just_file), ("적용 위치", self.everywhere, self.here_only)):
+            group = QButtonGroup(self)
+            box = QVBoxLayout()
+            for radio in (a, b):
+                group.addButton(radio)
+                box.addWidget(radio)
+                radio.toggled.connect(self._update)
+            form.addRow(title, box)
+        form.addRow(".gitignore에 더할 줄", self.preview)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("추가")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(buttons)
+        self._update()
+
+    def pattern(self) -> str:
+        return gitignore.browse_pattern(self.rel, self.every_ext.isChecked(), self.here_only.isChecked())
+
+    def _update(self, *_args) -> None:
+        self.preview.setText(self.pattern())
 
 
 class StashDialog(QDialog):
