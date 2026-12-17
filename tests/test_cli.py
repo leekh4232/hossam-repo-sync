@@ -74,3 +74,36 @@ def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
 def test_tools_never_offer_destructive_actions():
     assert not {"force", "discard", "reset", "abort", "delete"} & {
         k for t in tools.TOOLS.values() for k in t["inputSchema"]["properties"]}
+
+
+def test_mcp_restarts_with_new_app_and_hands_over_the_request(monkeypatch, capsys):
+    """앱이 같은 경로에서 바뀌면, 받은 요청을 넘기며 새 판으로 다시 실행한다(윈도우 제외)."""
+    calls = []
+    monkeypatch.setattr(mcp, "_preload", lambda: None)
+    monkeypatch.setattr(mcp, "replaced", lambda: True)
+    monkeypatch.setattr(mcp.sys, "platform", "darwin")
+    monkeypatch.setattr(mcp.os, "access", lambda path, mode: True)
+    monkeypatch.setattr(mcp.os, "execve", lambda exe, argv, env: calls.append((argv[1:], env[mcp._PENDING])))
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO(line))
+    mcp.serve()  # 시험에서는 execve 가 돌아오므로 이어서 답한다
+    assert calls == [(["mcp"], line)]
+    monkeypatch.setattr(mcp.sys, "platform", "win32")
+    calls.clear()
+    monkeypatch.setattr("sys.stdin", io.StringIO(line))
+    mcp.serve()
+    assert calls == []  # 윈도우는 다시 실행하지 않고 옛 판으로 계속 답한다
+
+
+def test_mcp_new_process_answers_the_handed_over_request(monkeypatch, capsys):
+    monkeypatch.setenv(mcp._PENDING, json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}) + "\n")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    mcp.serve()
+    assert json.loads(capsys.readouterr().out)["id"] == 7
+
+
+def test_mcp_explains_errors_after_the_app_was_replaced(monkeypatch):
+    monkeypatch.setattr(mcp, "replaced", lambda: True)
+    monkeypatch.setattr(mcp, "call", lambda name, args: (_ for _ in ()).throw(ImportError("bad local file header")))
+    result = mcp._answer("tools/call", {"name": "status"})
+    assert result["isError"] and result["content"][0]["text"].startswith(mcp.REPLACED)

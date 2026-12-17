@@ -325,6 +325,11 @@ try {{
     }}
     # 한 파일로 묶은 실행 파일은 뒷정리가 끝날 때까지 잠겨 있으므로 풀릴 때까지 다시 해 본다
     Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    # 지난 업데이트 전부터 떠 있는 프로그램(AI 도구가 띄운 MCP 서버 등)이 옛 파일을 잡고 있으면 지우지 못한다.
+    # 그때는 다른 이름으로 옮기고, 지난번에 그렇게 남은 파일은 이번에 지워 본다
+    Get-ChildItem -LiteralPath (Split-Path -Parent $exe) -Filter ((Split-Path -Leaf $exe) + '.old-*') -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $old) {{ $old = "$exe.old-" + (Get-Date -Format 'yyyyMMddHHmmss') }}
     $moved = $false
     for ($i = 0; $i -lt 60 -and -not $moved; $i++) {{
         try {{
@@ -334,7 +339,7 @@ try {{
             Start-Sleep -Milliseconds 500
         }}
     }}
-    if (-not $moved) {{ throw '프로그램이 끝나지 않아 실행 파일을 바꾸지 못했습니다.' }}
+    if (-not $moved) {{ throw '프로그램이 끝나지 않아 실행 파일을 바꾸지 못했습니다. AI 도구(Claude Code·Codex)가 띄운 Hossam Repo Sync MCP 서버가 떠 있으면 그 대화를 닫고 다시 업데이트하세요.' }}
     try {{
         Move-Item -LiteralPath $new -Destination $exe -ErrorAction Stop
     }} catch {{

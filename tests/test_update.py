@@ -241,6 +241,7 @@ def test_windows_script_waits_replaces_restores_and_relaunches(tmp_path):
                                   "Move-Item -LiteralPath $old -Destination $exe", "Set-Content -LiteralPath $err",
                                   "Start-Process -FilePath $exe")]
     assert order == sorted(order)
+    assert "$old = \"$exe.old-\"" in s  # 옛 판으로 떠 있는 프로그램이 옛 파일을 잡고 있으면 다른 이름으로 옮긴다
     assert "Start-Process" not in U.windows_script(Path("a.exe"), Path("b.exe"), 1, Path("e"), relaunch=False)
 
 

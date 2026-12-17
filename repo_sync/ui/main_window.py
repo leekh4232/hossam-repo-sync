@@ -24,7 +24,7 @@ from ..core import sync as S
 from ..core import update as U
 from ..core.sync import Outcome
 from .common import app_icon, button, is_busy, label, run_async, warn
-from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, QuitSyncDialog,
+from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, McpDialog, QuitSyncDialog,
                       SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .repo_panel import RepoPanel, ask_discard
@@ -56,6 +56,8 @@ class MainWindow(QMainWindow):
             ("환경설정", "자동 시작·트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리, 업데이트 설정",
              self.open_settings, ""),
             ("SSH 키", "SSH 키(인증서)를 만들거나 사용할 키를 지정", self.open_ssh, ""),
+            ("MCP 등록", "이 컴퓨터의 AI 도구(Claude Code·Codex)가 이 앱을 MCP 서버(hrs)로 쓰게 등록하거나 등록을 풂",
+             self.open_mcp, ""),
             ("홈 폴더 변경", "관리할 홈 폴더를 바꿈", self.choose_home, ""),
             ("새로 고침", "홈 폴더를 다시 훑고, 모든 저장소를 fetch 해 원격과의 앞섬·뒤처짐도 새로 계산",
              lambda: self.refresh(fetch=True), ""),
@@ -430,6 +432,9 @@ class MainWindow(QMainWindow):
 
     def open_journal(self) -> None:
         JournalDialog(self, self.home).exec()
+
+    def open_mcp(self) -> None:
+        McpDialog(self).exec()
 
     def open_settings(self) -> None:
         if SettingsDialog(self).exec():

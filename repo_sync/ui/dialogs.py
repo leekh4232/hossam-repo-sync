@@ -18,6 +18,7 @@ from ..core import create as C
 from ..core import git as G
 from ..core import github as GH
 from ..core import journal
+from ..core import mcp_setup as M
 from ..core import schedule
 from ..core import ssh as SSH
 from ..core import sync as S
@@ -1091,6 +1092,115 @@ class SettingsDialog(QDialog):
                 return
         schedule.save(self.value())
         self.accept()
+
+
+class McpDialog(QDialog):
+    """MCP 등록: 이 컴퓨터의 AI 도구(Claude Code·Codex, Orca 가 따로 둔 설정 포함)에 hrs 를 등록하거나 등록을 푼다."""
+
+    _COLORS = {M.REGISTERED: GREEN, M.DIFFERENT: ORANGE, M.MISSING: GRAY, M.UNREADABLE: RED, M.ABSENT: GRAY}
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("MCP 등록")
+        self.resize(860, 460)
+        self.command = M.app_command()
+        self.targets: list[M.Target] = []
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["대상", "상태", "설정 폴더", "지금 등록된 명령"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setUniformRowHeights(True)
+        for col, width in enumerate([230, 100, 260]):
+            self.tree.setColumnWidth(col, width)
+        self.tree.setItemDelegateForColumn(1, BadgeDelegate(self.tree))
+        how = label(f"AI 도구가 이 앱의 MCP 서버(이름 {M.NAME})를 쓰게 등록합니다. "
+                    "명령은 지금 실행 중인 이 앱의 실행 파일과 인자 mcp 입니다. 등록할 대상을 체크하세요.", "muted")
+        how.setWordWrap(True)
+        self.app = label(name="chip")
+        self.app.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.status = label(name="muted")
+        self.status.setWordWrap(True)
+        self.add_btn = button("체크한 대상에 등록", self._register, "primary")
+        self.remove_btn = button("체크한 대상의 등록 풀기", self._unregister)
+        row = QHBoxLayout()
+        row.addWidget(button("다시 확인", self._fill))
+        row.addStretch()
+        row.addWidget(self.remove_btn)
+        row.addWidget(self.add_btn)
+        row.addWidget(button("닫기", self.accept))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        lay.addWidget(how)
+        lay.addWidget(self.app)
+        lay.addWidget(self.tree, 1)
+        lay.addWidget(self.status)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        self.tree.clear()
+        if self.command is None:
+            self.app.setText("설치한 앱으로 실행할 때만 등록할 수 있습니다 (소스로 실행 중이거나 macOS 의 임시 위치에서 실행 중)")
+        else:
+            self.app.setText(f"등록할 명령: {self.command} mcp")
+        self.targets = M.find_targets(self.command)
+        for t in self.targets:
+            item = QTreeWidgetItem([t.title, t.state, str(t.folder), t.detail])
+            item.setData(1, BADGES, [(t.state, self._COLORS.get(t.state, GRAY))])
+            for col in (0, 2, 3):
+                item.setToolTip(col, item.text(col))
+            if t.usable and self.command is not None:
+                item.setCheckState(0, Qt.CheckState.Unchecked)
+            else:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.tree.addTopLevelItem(item)
+        if not self.targets:
+            self.status.setText("등록할 수 있는 AI 도구를 찾지 못했습니다.")
+
+    def _checked(self) -> list[M.Target]:
+        return [t for i, t in enumerate(self.targets)
+                if self.tree.topLevelItem(i).checkState(0) == Qt.CheckState.Checked]
+
+    def _run(self, what: str, job) -> None:
+        targets = self._checked()
+        if not targets:
+            self.status.setText("먼저 대상을 체크하세요.")
+            return
+
+        def work() -> list[tuple[str, str]]:
+            failed = []
+            for t in targets:
+                try:
+                    job(t)
+                except RuntimeError as e:
+                    failed.append((t.title, str(e)))
+            return failed
+
+        self.add_btn.setEnabled(False)
+        self.remove_btn.setEnabled(False)
+        self.status.setText(f"{what} 중…")
+        run_async(work, lambda failed: self._done(what, len(targets), failed),
+                  lambda message: self._done(what, len(targets), [("", message)]))
+
+    def _register(self) -> None:
+        command = self.command
+        self._run("등록", lambda t: M.register(t, command))
+
+    def _unregister(self) -> None:
+        self._run("등록 풀기", M.unregister)
+
+    def _done(self, what: str, total: int, failed: list[tuple[str, str]]) -> None:
+        self.add_btn.setEnabled(True)
+        self.remove_btn.setEnabled(True)
+        self._fill()
+        ok = total - len(failed)
+        text = f"{what}: {ok}곳 성공"
+        if ok:
+            text += ". 이미 열려 있는 AI 대화는 새로 시작해야 반영됩니다"
+        self.status.setText(text)
+        if failed:
+            warn(self, "MCP 등록", f"{what}하지 못한 대상이 있습니다.\n\n"
+                 + "\n\n".join(f"{name}: {why}" if name else why for name, why in failed))
 
 
 class QuitSyncDialog(QDialog):

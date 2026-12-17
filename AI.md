@@ -21,6 +21,8 @@ AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·p
 
 한 번 등록하면 새로 시작한 Claude Code·Codex 에서 `hrs` 도구가 보입니다. 사용자 범위로 등록하므로 모든 프로젝트에서 쓸 수 있습니다.
 
+0.13.0 부터는 프로그램 위쪽의 「MCP 등록」 단추로 등록하거나 등록을 풀 수 있습니다. Orca 가 따로 둔 Claude Code 프로필·Codex 계정 설정 폴더도 대상으로 찾습니다. 아래 명령은 단추를 쓰지 않을 때 씁니다.
+
 ### macOS
 
 ```bash
@@ -47,6 +49,7 @@ codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
 
 - Claude Code 는 새 세션에서 `/mcp`, Codex 는 `codex mcp list` 로 봅니다.
 - 앱을 다른 폴더로 옮겼으면 `claude mcp remove --scope user hrs`, `codex mcp remove hrs` 로 지우고 다시 등록합니다.
+- 앱을 업데이트한 뒤에도 떠 있던 MCP 서버는 계속 답합니다(0.13.0 부터). 0.12.0 이하에서 띄운 서버가 오류를 내면 AI 대화를 새로 시작하거나 Claude Code 의 `/mcp` 에서 hrs 를 다시 연결합니다.
 
 ## AI 지침 글
 
