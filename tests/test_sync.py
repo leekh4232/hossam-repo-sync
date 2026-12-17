@@ -379,6 +379,7 @@ def test_check_repo_states(world):
     c = S.check_repo(world.mine)
     assert c.state == "pending" and "올릴 커밋 1개" in c.detail
     g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
     remote_change(world, "r.txt", "r\n")
     assert S.check_repo(world.mine, fetch=False).state == "clean"  # 원격을 보지 않으면 모름
     c = S.check_repo(world.mine)
