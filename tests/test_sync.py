@@ -247,6 +247,43 @@ def test_stale_submodule_pointer_is_not_committed(world):
     assert g(world.mine, "show", "HEAD:a.txt") == "edit"
 
 
+def test_check_ignores_submodule_changes_sync_would_not_commit(world):
+    """동기화가 커밋하지 않는 서브모듈 변경(안쪽 파일만 바뀜, 뒤처진 포인터)은 할 일로 세지 않는다.
+
+    세면 할 일이 없는데도 정기작업을 묻고, 실행하면 「변경 없음」으로 끝난다.
+    """
+    lib = world.tmp / "lib"
+    subprocess.run(["git", "init", "-q", str(lib)], check=True)
+    commit(lib, "l.txt", "1\n", "lib1")
+    commit(lib, "l.txt", "2\n", "lib2")
+    g(world.mine, "submodule", "add", "-q", str(lib), "lib")
+    g(world.mine, "commit", "-q", "-m", "add lib")
+    g(world.mine, "push", "-q")
+    write(world.mine / "lib", "l.txt", "dirty\n")  # 안쪽 파일만 바뀜
+    assert G.get_status(world.mine).inner_submodules == ["lib"]
+    assert S.check_repo(world.mine).state == "clean"
+    assert S.sync_repo(world.mine, MSG).detail == "변경 없음"
+    g(world.mine / "lib", "checkout", "-q", "--", ".")
+    g(world.mine / "lib", "checkout", "-q", "HEAD~1")  # 기록된 커밋보다 뒤처진 포인터
+    assert S.check_repo(world.mine).state == "clean"
+    write(world.mine, "a.txt", "edit\n")
+    c = S.check_repo(world.mine)
+    assert c.state == "pending" and c.detail == "커밋 안 된 변경 1개"
+
+
+def test_pending_summary_names_repos(world):
+    """정기작업을 묻는 까닭: 할 일이 있는 저장소와 확인에 실패한 저장소를 몇 개만 적고 나머지는 「외 N개」로 줄인다."""
+    pending = [S.Check(world.home / f"r{i}", "pending", "커밋 안 된 변경 1개") for i in range(5)]
+    failed = [S.Check(world.home / "x", "unknown", "원격 확인(fetch) 실패")]
+    clean = [S.Check(world.home / "c", "clean", "최신")]
+    text = S.pending_summary(pending + failed + clean)
+    assert text.splitlines() == ["할 일 있음: r0(커밋 안 된 변경 1개), r1(커밋 안 된 변경 1개), "
+                                 "r2(커밋 안 된 변경 1개) 외 2개",
+                                 "확인 실패: x(원격 확인(fetch) 실패)"]
+    assert S.pending_summary(clean) == ""
+    assert S.all_clean(clean) and not S.all_clean([]) and not S.all_clean(clean + [S.Check(world.mine, "skip", "")])
+
+
 def test_action_commit_only(world):
     remote_change(world, "r.txt", "r\n")
     write(world.mine, "local.txt", "l\n")

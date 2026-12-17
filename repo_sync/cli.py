@@ -75,7 +75,11 @@ def _run(argv: list[str]) -> int:
     if a.command == "status":
         data = status(home, a.repos, not a.no_fetch)
         width = max((len(r["name"]) for r in data["repos"]), default=0)
-        lines = [f"{r['name']:<{width}}  {_STATE_TEXT[r['state']]}  {r['detail']}" for r in data["repos"]]
+        lines = []
+        for r in data["repos"]:
+            state = _STATE_TEXT[r["state"]]
+            detail = "" if r["detail"] == state else r["detail"]  # 최신인 저장소는 둘 다 「최신」이라 한 번만 적는다
+            lines.append(f"{r['name']:<{width}}  {state}  {detail}".rstrip())
         _print(data, a.json, "\n".join(lines) or "(저장소 없음)")
         states = {r["state"] for r in data["repos"]}
         return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK

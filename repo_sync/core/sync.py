@@ -413,6 +413,22 @@ class Check:
     status: RepoStatus | None = None
 
 
+def _committable_count(repo: Path, st: RepoStatus) -> int:
+    """동기화가 실제로 커밋할 변경 수. commit_all 이 커밋하지 않는 서브모듈 변경은 빼고 센다.
+
+    안쪽 파일만 바뀐 서브모듈과 뒤처진 서브모듈은 상태에는 변경으로 보이지만 동기화하면 「변경 없음」으로 끝난다.
+    이것을 할 일로 세면 할 일이 없는데도 정기작업을 묻게 된다.
+    """
+    if not st.change_count:
+        return 0
+    skipped = set(st.inner_submodules)
+    try:
+        skipped |= set(stale_submodules(repo))
+    except GitError:
+        pass  # 못 읽으면 그대로 센다. 할 일이 없는데 묻는 쪽이 할 일을 놓치는 쪽보다 낫다
+    return len({c.path for c in st.staged + st.unstaged} - skipped)
+
+
 def check_repo(repo: Path | str, fetch: bool = True) -> Check:
     """저장소 하나에 동기화할 것이 있는지 본다. sync_repo 가 건너뛰는 조건을 그대로 따른다.
 
@@ -438,8 +454,9 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
     if secrets:
         return Check(repo, "skip", "비밀 파일로 보이는 새 파일 있음: " + ", ".join(secrets), st)
     parts = []
-    if st.change_count:
-        parts.append(f"커밋 안 된 변경 {st.change_count}개")
+    changes = _committable_count(repo, st)
+    if changes:
+        parts.append(f"커밋 안 된 변경 {changes}개")
     if st.ahead:
         parts.append(f"올릴 커밋 {st.ahead}개")
     if st.behind:
@@ -457,6 +474,23 @@ def check_all(repos: list[Path], fetch: bool = True) -> list[Check]:
 def nothing_to_sync(checks: list[Check]) -> bool:
     """정기작업을 건너뛰어도 되는지. 확인에 실패한 저장소가 하나라도 있으면 거짓."""
     return all(c.state in ("clean", "skip") for c in checks)
+
+
+def all_clean(checks: list[Check]) -> bool:
+    """확인한 저장소가 모두 최신인지(일괄 작업 단추). 건너뛸 저장소나 확인에 실패한 저장소가 있으면 거짓."""
+    return bool(checks) and all(c.state == "clean" for c in checks)
+
+
+def pending_summary(checks: list[Check], limit: int = 3) -> str:
+    """할 일이 있거나 확인에 실패한 저장소를 한두 줄로 줄인다. 정기작업을 묻는 창에 왜 묻는지 보여 준다."""
+    lines = []
+    for state, title in (("pending", "할 일 있음"), ("unknown", "확인 실패")):
+        hits = [c for c in checks if c.state == state]
+        if hits:
+            names = ", ".join(f"{c.path.name}({c.detail})" for c in hits[:limit])
+            more = f" 외 {len(hits) - limit}개" if len(hits) > limit else ""
+            lines.append(f"{title}: {names}{more}")
+    return "\n".join(lines)
 
 
 def record_schedule_skipped(home: Path | str, checks: list[Check]) -> None:

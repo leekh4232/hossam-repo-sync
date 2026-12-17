@@ -18,7 +18,7 @@ def test_list_and_status(world, capsys):
     code, out, _ = run_cli(capsys, "list", "--home", str(world.home), "--json")
     assert code == 0 and json.loads(out)["repos"] == [{"name": "mine", "path": str(world.mine)}]
     code, out, _ = run_cli(capsys, "status", "--home", str(world.home))
-    assert code == cli.EXIT_OK and "mine" in out and "최신" in out
+    assert code == cli.EXIT_OK and out.split() == ["mine", "최신"]  # 「최신」을 두 번 적지 않는다
     remote_change(world, "r.txt", "r\n")
     code, out, _ = run_cli(capsys, "status", "--home", str(world.home), "--no-fetch", "--json")
     assert code == cli.EXIT_OK and json.loads(out)["fetched"] is False  # 원격을 보지 않으면 모름

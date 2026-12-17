@@ -801,13 +801,31 @@ def test_scheduled_sync_skipped_when_all_up_to_date(window, world, monkeypatch):
     remote_change(world, "r.txt", "r\n")
     window.quit()
     assert len(asked) == 1 and quits == [1]
-    # 원격 확인에 실패한 저장소가 있으면 최신으로 보지 않고 묻는다
+    # 원격 확인에 실패한 저장소가 있으면 한 번 더 확인하고, 그래도 실패하면 최신으로 보지 않고 까닭과 함께 묻는다
     g(world.mine, "pull", "-q")
     g(world.mine, "remote", "set-url", "origin", str(world.tmp / "없는 원격.git"))
+    monkeypatch.setattr(window, "RETRY_WAIT_MS", 0)
     window._quitting = False
     asked.clear()
     window.ask_start_sync()
-    assert len(asked) == 1
+    assert asked == [] and window._checking  # 곧바로 묻지 않고 다시 확인한다
+    wait(lambda: len(asked) == 1)
+    assert "확인 실패: mine" in asked[0][1] and not window._checking
+
+
+def test_batch_button_says_all_up_to_date(window, world, monkeypatch):
+    """일괄 작업 단추: 대상 저장소가 모두 최신이면 창을 열지 않고 알리고, 할 일이 있으면 창을 연다."""
+    from repo_sync.ui import main_window as MW
+    said, opened = [], []
+    monkeypatch.setattr(MW.QMessageBox, "information", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(window, "_open_sync_dialog", lambda checked: opened.append(checked))
+    window.open_sync()
+    wait(lambda: said or opened)
+    assert said == ["모든 저장소가 최신이므로 수행할 작업이 없습니다."] and opened == []
+    remote_change(world, "r.txt", "r\n")  # 원격에만 있는 커밋
+    window.open_sync()
+    wait(lambda: opened)
+    assert said == ["모든 저장소가 최신이므로 수행할 작업이 없습니다."] and opened == [[]]
 
 
 def test_quit_waits_for_running_sync(window, world, monkeypatch):

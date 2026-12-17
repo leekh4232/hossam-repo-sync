@@ -32,6 +32,8 @@ from .transfer_bar import Task, TransferBar
 
 
 class MainWindow(QMainWindow):
+    RETRY_WAIT_MS = 30_000  # 정기작업 전 원격 확인에 실패했을 때 다시 확인하기까지 기다리는 시간
+
     def __init__(self, home: Path):
         super().__init__()
         self.home = home
@@ -113,6 +115,8 @@ class MainWindow(QMainWindow):
         self._last_remote = self._sync_checked = self._last_focus_refresh = datetime.now()
         self._auto_syncing = False
         self._checking = False  # 정기작업 전에 모든 저장소가 최신인지 확인하는 중
+        self._check_reason = ""  # 정기작업을 묻는 까닭(할 일이 있거나 확인에 실패한 저장소)
+        self._batch_checking = False  # 일괄 작업 창을 열기 전에 저장소가 모두 최신인지 확인하는 중
         self._timer = QTimer(self)
         self._timer.setInterval(30_000)
         self._timer.timeout.connect(self.automation_tick)
@@ -240,7 +244,8 @@ class MainWindow(QMainWindow):
 
     def _quit_checked(self, needed: bool) -> None:
         if needed and not self._auto_syncing:
-            answer = self._ask("종료하기 전에 정기작업을 할까요?", "실행하고 종료", "실행하지 않고 종료", "취소")
+            answer = self._ask("종료하기 전에 정기작업을 할까요?", self._check_reason,
+                               "실행하고 종료", "실행하지 않고 종료", "취소")
             if answer not in (0, 1):
                 self._asking_quit = False
                 return
@@ -257,11 +262,15 @@ class MainWindow(QMainWindow):
         self._quit_box = QuitSyncDialog(self if self.isVisible() else None, self._sync_stop)
         self._quit_box.show()
 
-    def _ask(self, question: str, *choices: str) -> int:
-        """정기작업을 할지 묻고 고른 버튼의 순번을 돌려준다. Esc 나 창 닫기는 마지막 버튼을 고른 것으로 친다."""
+    def _ask(self, question: str, reason: str, *choices: str) -> int:
+        """정기작업을 할지 묻고 고른 버튼의 순번을 돌려준다. Esc 나 창 닫기는 마지막 버튼을 고른 것으로 친다.
+
+        reason 은 왜 묻는지(할 일이 있거나 확인에 실패한 저장소). 비어 있으면 보여 주지 않는다.
+        """
         box = QMessageBox(QMessageBox.Icon.NoIcon, "정기작업", question,
                           parent=self if self.isVisible() else None)
-        box.setInformativeText("모든 저장소를 pull → 커밋 → push 합니다. 하는 도중에 중단할 수 있습니다.")
+        info = "모든 저장소를 pull → 커밋 → push 합니다. 하는 도중에 중단할 수 있습니다."
+        box.setInformativeText(f"{reason}\n\n{info}" if reason else info)
         roles = [QMessageBox.ButtonRole.AcceptRole] + [QMessageBox.ButtonRole.DestructiveRole] * (len(choices) - 2)
         buttons = [box.addButton(text, role)
                    for text, role in zip(choices, roles + [QMessageBox.ButtonRole.RejectRole])]
@@ -277,7 +286,7 @@ class MainWindow(QMainWindow):
 
     def _idle(self) -> bool:
         """자동 작업을 끼워 넣어도 되는지. 대화 상자가 떠 있거나 정기작업 중이면 미룬다."""
-        return (not self._auto_syncing and not self._checking and not self._deleting
+        return (not self._auto_syncing and not self._checking and not self._batch_checking and not self._deleting
                 and QApplication.activeModalWidget() is None)
 
     def _app_state_changed(self, state) -> None:
@@ -302,7 +311,7 @@ class MainWindow(QMainWindow):
         self._sync_checked = now if self.automation.sync_mode != "interval" or due else self._sync_checked
         if due:
             self._last_remote = now  # 최신인지 확인할 때와 동기화할 때 fetch 까지 한다
-            self._check_then(lambda needed: needed and self.run_scheduled_sync())
+            self._check_then(lambda needed: needed and self.run_scheduled_sync(), retry=True)
         elif schedule.remote_due(self.automation, self._last_remote, now):
             self._last_remote = now
             self.refresh(fetch=True)
@@ -310,31 +319,48 @@ class MainWindow(QMainWindow):
     def ask_start_sync(self) -> None:
         """프로그램을 시작할 때의 정기작업. 모든 저장소가 최신이면 묻지 않고 건너뛰고, 아니면 할지 먼저 묻는다."""
         def checked(needed: bool) -> None:
-            if needed and not self._quitting and self._ask(
-                    "프로그램을 시작하면서 정기작업을 할까요?", "실행", "이번에는 건너뛰기") == 0:
+            # 다시 확인하느라 늦게 끝났을 때 종료를 묻는 창과 겹치지 않게 한다
+            if needed and not self._quitting and not self._asking_quit and self._ask(
+                    "프로그램을 시작하면서 정기작업을 할까요?", self._check_reason, "실행", "이번에는 건너뛰기") == 0:
                 self.run_scheduled_sync()
 
-        self._check_then(checked)
+        self._check_then(checked, retry=True)
 
-    def _check_then(self, then) -> None:
+    def _check_then(self, then, retry: bool = False) -> None:
         """정기작업 전에 모든 저장소가 최신(올릴 것도 받을 것도 없음)인지 원격까지 확인한다.
 
         최신이면 건너뛴 것을 작업 기록에 남기고 then(False), 할 일이 있거나 한 저장소라도 확인에
-        실패하면 then(True) 를 부른다. 사용자가 직접 실행하는 정기작업(트레이의 지금 실행)은 거치지 않는다.
+        실패하면 then(True) 를 부른다. 그 까닭은 self._check_reason 에 둔다.
+        사용자가 직접 실행하는 정기작업(트레이의 지금 실행)은 거치지 않는다.
+
+        retry 가 참이면, 할 일은 없는데 확인에 실패한 저장소가 있을 때 RETRY_WAIT_MS 뒤에 한 번 더 확인한다.
+        로그인 직후 네트워크가 아직 없거나 다른 원격 확인과 겹쳐 잠깐 실패한 것일 수 있기 때문이다.
+        다시 확인해도 실패하면 최신으로 보지 않고 then(True) 를 부른다(문제를 숨기지 않는다).
+        종료할 때는 기다리게 하지 않으려고 다시 확인하지 않는다.
         """
         home = self.home
         self._checking = True
+        self._check_reason = ""
         self.statusBar().showMessage("정기작업 전에 저장소가 모두 최신인지 확인하는 중…")
 
-        def done(checks: list[S.Check] | None) -> None:
-            self._checking = False
+        def done(checks: list[S.Check] | None, retried: bool = False) -> None:
             if checks is not None and S.nothing_to_sync(checks):
+                self._checking = False
                 S.record_schedule_skipped(home, checks)
                 self.statusBar().showMessage(f"모든 저장소가 최신이라 정기작업을 건너뜀 ({datetime.now():%H:%M})")
                 then(False)
-            else:
-                self.statusBar().clearMessage()
-                then(True)
+                return
+            failed_only = checks is None or not any(c.state == "pending" for c in checks)
+            if retry and failed_only and not retried:
+                self.statusBar().showMessage(
+                    f"원격 확인에 실패한 저장소가 있어 {self.RETRY_WAIT_MS // 1000}초 뒤에 한 번 더 확인합니다…")
+                QTimer.singleShot(self.RETRY_WAIT_MS, self,
+                                  lambda: self._check_pending(home, lambda again: done(again, True)))
+                return
+            self._checking = False
+            self._check_reason = S.pending_summary(checks) if checks is not None else "저장소를 확인하지 못했습니다."
+            self.statusBar().clearMessage()
+            then(True)
 
         self._check_pending(home, done)
 
@@ -467,7 +493,33 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ 대화 상자
 
     def open_sync(self) -> None:
-        SyncDialog(self, self.home, self.explorer.checked_repos()).exec()
+        """일괄 작업 창을 연다. 먼저 대상 저장소를 원격까지 확인해, 모두 최신이면 창 대신 그렇다고 알린다.
+
+        대상은 창과 같다: 체크한 저장소가 있으면 그것, 없으면 모든 저장소.
+        정기작업이나 정기작업 전 확인이 돌고 있으면 확인하지 않고 예전처럼 창을 바로 연다.
+        """
+        if self._batch_checking:
+            return  # 확인하는 중. 끝나면 알리거나 창을 연다
+        checked = self.explorer.checked_repos()
+        if self._auto_syncing or self._checking:
+            self._open_sync_dialog(checked)
+            return
+        home = self.home
+        self._batch_checking = True
+        self.statusBar().showMessage("일괄 작업 전에 저장소가 모두 최신인지 원격까지 확인하는 중…")
+
+        def done(checks: list[S.Check] | None) -> None:
+            self._batch_checking = False
+            self.statusBar().clearMessage()
+            if checks is not None and S.all_clean(checks):
+                QMessageBox.information(self, "일괄 작업", "모든 저장소가 최신이므로 수행할 작업이 없습니다.")
+                return
+            self._open_sync_dialog(checked)
+
+        run_async(lambda: S.check_all(checked or G.find_repos(home)), done, lambda _msg: done(None), target=home)
+
+    def _open_sync_dialog(self, checked: list[Path]) -> None:
+        SyncDialog(self, self.home, checked).exec()
         self.refresh()
         self.panel.reload()
 
