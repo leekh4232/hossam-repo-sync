@@ -66,6 +66,7 @@ def _check_dict(home: Path, c: S.Check) -> dict:
         "branch": st.branch if st else None, "upstream": st.upstream if st else None,
         "changes": st.change_count if st else 0, "ahead": st.ahead if st else 0, "behind": st.behind if st else 0,
         "conflicts": list(st.conflicted) if st else [], "in_progress": st.in_progress if st else None,
+        "submodules": c.submodules,
     }
 
 
@@ -133,21 +134,27 @@ TOOLS = {t["name"]: t for t in (
     _tool("status", "저장소마다 올릴 것(커밋 안 된 변경, 올리지 않은 커밋)과 받을 것(원격에만 있는 커밋)이 있는지 봄. "
           "사용자가 저장소 상태·동기화 필요 여부를 물을 때, 그리고 작업 도구를 쓰기 전에 씀. "
           "state: clean(최신), pending(할 일 있음), skip(병합 중·충돌·분리된 HEAD·추적 브랜치 없음·비밀 파일로 동기화가 건너뜀), "
-          "unknown(상태나 원격 확인 실패). 파일과 커밋은 바꾸지 않음. fetch 가 true 면 원격 추적 정보(origin/*)만 새로 받음",
+          "unknown(상태나 원격 확인 실패). 서브모듈의 할 일(받지 않음, 받을·올릴 커밋, 커밋 안 된 변경, 포인터 바뀜)도 pending 으로 보고 "
+          "submodules 에 서브모듈마다 한 줄로 적음. "
+          "파일과 커밋은 바꾸지 않음. fetch 가 true 면 원격 추적 정보(origin/*)만 새로 받음(서브모듈 포함)",
           {"repos": _repos("볼 저장소. 빼면 전부"),
            "fetch": {"type": "boolean", "description": "원격을 먼저 확인(git fetch)함. 기본 true. false 면 마지막으로 확인한 원격 기준"}},
           read_only=True),
     _tool("sync", "동기화: pull → 커밋 안 된 변경을 모두 커밋(git add -A) → push. 사용자가 저장소를 동기화·맞추기·올리고 받기를 시킬 때 씀. "
+          "서브모듈이 있으면 서브모듈도 받아 원격 가지의 최신으로 올리고, 서브모듈 안의 변경은 서브모듈 저장소에 커밋·push 한 뒤 "
+          "상위 저장소의 포인터를 커밋·push 함. "
           "커밋과 push 는 원격에 남아 되돌리기 어려움. 비밀 파일(.env, *.pem 등)로 보이는 새 파일이 있으면 그 저장소는 커밋하지 않고 건너뜀. "
           + _AFTER, {"repos": _repos("동기화할 저장소"), "all": _ALL, "message": _MESSAGE}),
-    _tool("pull", "원격 변경만 받아 병합함(fetch 뒤 merge). 커밋 안 된 변경은 건드리지 않고, 겹쳐서 병합이 안 되면 실패로 알림. "
+    _tool("pull", "원격 변경만 받아 병합함(fetch 뒤 merge). 서브모듈도 받아(비어 있으면 채움) 원격 가지의 최신으로 올림. "
+          "커밋 안 된 변경은 건드리지 않고, 겹쳐서 병합이 안 되면 실패로 알림. "
           "사용자가 받기·내려받기·pull 을 시킬 때 씀. " + _AFTER, {"repos": _repos("받을 저장소"), "all": _ALL}),
-    _tool("commit", "커밋 안 된 변경을 모두 커밋함(git add -A). pull·push 는 하지 않음. 로컬에만 남고 push 전까지는 원격에 영향 없음. "
+    _tool("commit", "커밋 안 된 변경을 모두 커밋함(git add -A). 서브모듈 안의 변경은 서브모듈 저장소에 먼저 커밋함. pull·push 는 하지 않음. 로컬에만 남고 push 전까지는 원격에 영향 없음. "
           "비밀 파일로 보이는 새 파일이 있으면 건너뜀", {"repos": _repos("커밋할 저장소"), "all": _ALL, "message": _MESSAGE}),
-    _tool("push", "이미 만든 커밋만 push 함. 커밋 안 된 변경은 올리지 않음. 추적 브랜치가 없는 저장소는 건너뜀. "
+    _tool("push", "이미 만든 커밋만 push 함. 서브모듈에 올릴 커밋이 있으면 서브모듈을 먼저 push 함. "
+          "커밋 안 된 변경은 올리지 않음. 추적 브랜치가 없는 저장소는 건너뜀. "
           "강제 push 는 하지 않으므로 원격이 앞서 있으면 실패하고, 그때는 pull 이나 sync 를 먼저 함. 원격에 올라간 커밋은 되돌리기 어려움",
           {"repos": _repos("올릴 저장소"), "all": _ALL}),
-    _tool("commit_push", "커밋 안 된 변경을 모두 커밋하고 push 함. pull 은 하지 않으므로 원격이 앞서 있으면 push 가 실패함. "
+    _tool("commit_push", "커밋 안 된 변경을 모두 커밋하고 push 함. 서브모듈은 sync 처럼 먼저 커밋·push 함. pull 은 하지 않으므로 원격이 앞서 있으면 push 가 실패함. "
           "보통은 sync 를 씀. 원격에 올라간 커밋은 되돌리기 어려움",
           {"repos": _repos("커밋하고 올릴 저장소"), "all": _ALL, "message": _MESSAGE}),
 )}

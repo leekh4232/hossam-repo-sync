@@ -148,8 +148,6 @@ class RepoStatus:
     ssh_command: str | None = None  # 이 저장소에만 지정된 ssh 명령(core.sshCommand)
     ahead_files: frozenset[str] = frozenset()  # 아직 원격에 없는 커밋이 바꾼 파일
     behind_files: frozenset[str] = frozenset()  # 원격에만 있는 커밋이 바꾼 파일
-    # 가리키는 커밋은 그대로이고 안쪽 파일만 바뀐 서브모듈. git add -A 로는 커밋할 것이 생기지 않는다
-    inner_submodules: list[str] = field(default_factory=list)
 
     @property
     def push_files(self) -> frozenset[str]:
@@ -241,9 +239,6 @@ def parse_status(repo: Path, text: str) -> RepoStatus:
                 st.staged.append(FileChange(path, x, orig))
             if y != ".":
                 st.unstaged.append(FileChange(path, y))
-            sub = parts[2]  # N... 은 일반 파일, S<커밋><안쪽 변경><안쪽 새 파일> 은 서브모듈
-            if sub[0] == "S" and sub[1] == "." and x == ".":
-                st.inner_submodules.append(path)
         elif t[0] == "u":
             st.conflicted.append(t.split(" ", 10)[10])
         elif t[0] == "?":

@@ -247,11 +247,8 @@ def test_stale_submodule_pointer_is_not_committed(world):
     assert g(world.mine, "show", "HEAD:a.txt") == "edit"
 
 
-def test_check_ignores_submodule_changes_sync_would_not_commit(world):
-    """동기화가 커밋하지 않는 서브모듈 변경(안쪽 파일만 바뀜, 뒤처진 포인터)은 할 일로 세지 않는다.
-
-    세면 할 일이 없는데도 정기작업을 묻고, 실행하면 「변경 없음」으로 끝난다.
-    """
+def test_check_counts_submodule_work(world):
+    """서브모듈의 할 일(안쪽 변경, 뒤처진 포인터, 받을 커밋)은 동기화가 하므로 할 일로 세고, 동기화 뒤에는 최신이 된다."""
     lib = world.tmp / "lib"
     subprocess.run(["git", "init", "-q", str(lib)], check=True)
     commit(lib, "l.txt", "1\n", "lib1")
@@ -259,16 +256,84 @@ def test_check_ignores_submodule_changes_sync_would_not_commit(world):
     g(world.mine, "submodule", "add", "-q", str(lib), "lib")
     g(world.mine, "commit", "-q", "-m", "add lib")
     g(world.mine, "push", "-q")
-    write(world.mine / "lib", "l.txt", "dirty\n")  # 안쪽 파일만 바뀜
-    assert G.get_status(world.mine).inner_submodules == ["lib"]
     assert S.check_repo(world.mine).state == "clean"
-    assert S.sync_repo(world.mine, MSG).detail == "변경 없음"
+    write(world.mine / "lib", "l.txt", "dirty\n")  # 안쪽 파일만 바뀜
+    c = S.check_repo(world.mine)
+    assert c.state == "pending" and c.submodules == ["서브모듈 lib(커밋 안 된 변경 1개)"]
     g(world.mine / "lib", "checkout", "-q", "--", ".")
     g(world.mine / "lib", "checkout", "-q", "HEAD~1")  # 기록된 커밋보다 뒤처진 포인터
-    assert S.check_repo(world.mine).state == "clean"
-    write(world.mine, "a.txt", "edit\n")
     c = S.check_repo(world.mine)
-    assert c.state == "pending" and c.detail == "커밋 안 된 변경 1개"
+    assert c.state == "pending" and c.submodules == ["서브모듈 lib(가리키는 커밋보다 뒤처짐, 받을 커밋 1개)"]
+    r = S.sync_repo(world.mine, MSG)
+    assert r.outcome is Outcome.SUCCESS and "서브모듈 lib 가지(main) 연결" in r.steps
+    assert g(world.mine / "lib", "branch", "--show-current") == "main"
+    assert S.check_repo(world.mine).state == "clean"
+
+
+def _add_lib(world):
+    """원격(bare) lib.git 을 mine 의 서브모듈 lib 로 넣고 올린다. lib 에 커밋하는 다른 컴퓨터 역할 폴더를 돌려준다."""
+    remote = world.tmp / "lib.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    work = world.tmp / "libwork"
+    g(world.tmp, "clone", "-q", str(remote), str(work))
+    commit(work, "l.txt", "1\n", "lib1")
+    g(work, "push", "-q", "-u", "origin", "main")
+    g(world.mine, "submodule", "add", "-q", str(remote), "lib")
+    g(world.mine, "commit", "-q", "-m", "add lib")
+    g(world.mine, "push", "-q")
+    world.lib_remote = remote
+    return work
+
+
+def test_pull_fills_empty_submodule_on_branch_at_latest(world):
+    """다른 컴퓨터가 서브모듈이 든 커밋을 받으면 빈 폴더를 채우고, 가지(main)에 올려 원격 최신까지 받는다."""
+    work = _add_lib(world)
+    g(world.other, "pull", "-q")  # git 만으로 받으면 lib 은 빈 폴더
+    assert not any((world.other / "lib").iterdir())
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    c = S.check_repo(world.other)
+    assert c.state == "pending" and c.submodules == ["서브모듈 lib(받지 않음)"]
+    r = S.pull_repo(world.other)
+    assert r.outcome is Outcome.SUCCESS and r.steps[0] == "서브모듈 lib 받기"
+    assert (world.other / "lib" / "l.txt").read_text() == "2\n"
+    assert g(world.other / "lib", "branch", "--show-current") == "main"
+    assert g(world.other / "lib", "rev-parse", "HEAD") == g(work, "rev-parse", "HEAD")
+
+
+def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
+    """서브모듈 폴더에 무시된 파일이 남아 받을 수 없으면 지우지 않고 실패로 알린다."""
+    _add_lib(world)
+    g(world.other, "pull", "-q")
+    write(world.other / "lib", "node_modules/x.js", "x\n")
+    r = S.pull_repo(world.other)
+    assert r.outcome is Outcome.FAILED and "서브모듈 lib 받기 실패" in r.detail and "남은 파일" in r.detail
+    assert (world.other / "lib" / "node_modules" / "x.js").exists()
+
+
+def test_sync_pushes_submodule_before_parent(world):
+    """서브모듈 안의 변경은 서브모듈 저장소에 커밋·push 한 뒤 상위 저장소의 포인터를 커밋·push 한다."""
+    _add_lib(world)
+    write(world.mine / "lib", "l.txt", "mine\n")
+    r = S.sync_repo(world.mine, MSG)
+    assert r.outcome is Outcome.SUCCESS
+    assert r.steps == ["서브모듈 lib 커밋", "서브모듈 lib push", "커밋", "push"]
+    pushed = g(world.lib_remote, "rev-parse", "main")
+    assert g(world.mine / "lib", "rev-parse", "HEAD") == pushed
+    assert g(world.remote, "rev-parse", "main:lib") == pushed
+    assert S.check_repo(world.mine).state == "clean"
+
+
+def test_submodule_push_failure_keeps_parent_unpushed(world):
+    """서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않고 실패로 알린다."""
+    _add_lib(world)
+    g(world.mine / "lib", "remote", "set-url", "--push", "origin", str(world.tmp / "nowhere.git"))
+    write(world.mine / "lib", "l.txt", "mine\n")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.sync_repo(world.mine, MSG)
+    assert r.outcome is Outcome.FAILED and r.detail.startswith("서브모듈 lib push 실패")
+    assert g(world.remote, "rev-parse", "main") == before
+    assert "커밋" not in r.steps
 
 
 def test_pending_summary_names_repos(world):

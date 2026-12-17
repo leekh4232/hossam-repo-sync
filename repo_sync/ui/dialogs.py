@@ -40,9 +40,12 @@ class ConflictDialog(QDialog):
     def __init__(self, parent, repo: Path, message: str | None, push: bool):
         super().__init__(parent)
         self.repo, self.message = repo, message
+        # 서브모듈에서 난 충돌이면 파일은 그 서브모듈에서 고르고, 마무리(continue_after_conflict)는 repo 로 한다
+        self.work = S.conflict_repo(repo)
         self.result: S.SyncResult | None = None
         self.aborted = False
-        self.setWindowTitle(f"충돌 해결 — {repo.name}")
+        where = repo.name if self.work == repo else f"{repo.name} / 서브모듈 {S.sub_name(repo, self.work)}"
+        self.setWindowTitle(f"충돌 해결 — {where}")
         self.resize(1200, 720)
 
         self.files = QListWidget()
@@ -109,7 +112,7 @@ class ConflictDialog(QDialog):
 
     def _reload(self, select: int | None = None) -> None:
         row = self.files.currentRow() if select is None else select
-        entries = S.conflict_files(self.repo)
+        entries = S.conflict_files(self.work)
         self.files.blockSignals(True)
         self.files.clear()
         for f in entries:
@@ -135,7 +138,7 @@ class ConflictDialog(QDialog):
         file = self._current()
         editable = False
         for view, side in ((self.ours, "ours"), (self.theirs, "theirs"), (self.merged, "result")):
-            text, ok = S.decode_for_view(S.read_side(self.repo, file, side)) if file else ("", False)
+            text, ok = S.decode_for_view(S.read_side(self.work, file, side)) if file else ("", False)
             view.setPlainText(text)
             if side == "result":
                 editable = ok
@@ -146,7 +149,7 @@ class ConflictDialog(QDialog):
 
     def _apply(self, fn, *args) -> None:
         try:
-            fn(self.repo, self._current(), *args)
+            fn(self.work, self._current(), *args)
         except G.GitError as e:
             warn(self, "git 오류", str(e))
         self._reload()
@@ -194,7 +197,7 @@ class ConflictDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            S.abort_sync(self.repo)
+            S.abort_sync(self.work)
         except G.GitError as e:
             warn(self, "되돌리기 실패", str(e))
             return

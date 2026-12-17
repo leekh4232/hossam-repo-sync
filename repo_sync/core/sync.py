@@ -17,9 +17,9 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from . import journal, lock, schedule
-from .git import (GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer, in_progress,
-                  is_binary, skip_reason)
+from . import journal, lock, schedule, submodule
+from .git import (TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
+                  head_pushed, in_progress, is_binary, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
 
@@ -143,13 +143,177 @@ def commit_all(repo: Path | str, message: str) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- 서브모듈
+#
+# 받을 때: 상위 저장소를 병합한 뒤 서브모듈마다 받지 않았으면 받고(submodule update --init), fetch 하고,
+#   분리된 HEAD 이면 따라갈 가지에 올리고, 상위 저장소가 가리키는 커밋과 원격 가지의 최신 커밋을 병합한다.
+#   그래서 서브모듈은 늘 가지 위에 있고 원격의 최신을 담는다. 포인터가 바뀌면 상위 저장소의 변경이 된다.
+# 올릴 때: 안쪽 서브모듈부터 변경을 커밋하고 올릴 커밋을 push 한 뒤에 상위 저장소를 커밋·push 한다.
+#   서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않는다.
+
+
+def sub_name(top: Path, folder: Path) -> str:
+    """맨 위 저장소 기준의 서브모듈 경로. 결과 글과 충돌 파일 이름에 쓴다."""
+    return folder.relative_to(top).as_posix()
+
+
+def submodule_blocker(top: Path, repo: Path, secrets: bool) -> SyncResult | None:
+    """서브모듈 때문에 작업을 시작하지 않을 까닭. 없으면 None. 안쪽 서브모듈까지 본다.
+
+    병합 충돌로 멈춘 서브모듈이 있으면 CONFLICT, 그 밖의 진행 중 작업·충돌 파일·비밀 파일(secrets 가 참일 때)은 SKIPPED.
+    """
+    for sub in submodule.listing(repo):
+        if not sub.initialized:
+            continue
+        name = sub_name(top, sub.dir)
+        st = get_status(sub.dir)
+        if st.error:
+            return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: {st.error}")
+        if st.in_progress == "merge":
+            files = unmerged_files(sub.dir)
+            return SyncResult(top, Outcome.CONFLICT, f"서브모듈 {name}: 충돌 파일 {len(files)}개", [],
+                              [f"{name}/{f}" for f in files])
+        if st.in_progress or st.conflicted:
+            return SyncResult(top, Outcome.SKIPPED, f"서브모듈 {name}: {skip_reason(st)}")
+        found = secret_candidates(st.untracked) if secrets else []
+        if found:
+            return SyncResult(top, Outcome.SKIPPED,
+                              f"서브모듈 {name}: 비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(found))
+        stopped = submodule_blocker(top, sub.dir, secrets)
+        if stopped:
+            return stopped
+    return None
+
+
+def _from_submodule(top: Path, name: str, r: SyncResult, steps: list[str]) -> SyncResult:
+    """서브모듈에서 멈춘 결과를 맨 위 저장소의 결과로 바꾼다."""
+    return SyncResult(top, r.outcome, f"서브모듈 {name}: {r.detail}", steps, [f"{name}/{c}" for c in r.conflicts])
+
+
+def _pull_submodules(top: Path, repo: Path, message: str | None, steps: list[str],
+                     t: Transfer) -> SyncResult | None:
+    """repo 의 서브모듈을 받고 원격 가지의 최신으로 올린다. 안쪽 서브모듈까지 차례로. 문제없이 끝나면 None."""
+    for sub in submodule.listing(repo):
+        name = sub_name(top, sub.dir)
+        if not sub.initialized:
+            r = git_run(repo, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
+            if not r.ok:
+                hint = ""
+                if sub.dir.is_dir() and any(sub.dir.iterdir()):
+                    hint = ("폴더에 남은 파일(무시된 파일 등)이 있어 받을 수 없음. "
+                            "파일은 지우거나 옮기지 않았으니 직접 정리한 뒤 다시 하세요. ")
+                return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {hint}{r.message}", steps)
+            steps.append(f"서브모듈 {name} 받기")
+        stopped = (_pull_submodule(top, repo, sub, name, message, steps, t)
+                   or _pull_submodules(top, sub.dir, message, steps, t))
+        if stopped:
+            return stopped
+    return None
+
+
+def _pull_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str, message: str | None,
+                    steps: list[str], t: Transfer) -> SyncResult | None:
+    """받아 둔 서브모듈 하나를 fetch 하고, 가지에 올리고, 기록된 커밋과 원격 최신을 병합한다."""
+    r = git_transfer(t, sub.dir, "fetch")
+    if not r.ok:
+        return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} fetch 실패: {r.message}", steps)
+    st = get_status(sub.dir)
+    if st.error:
+        return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: {st.error}", steps)
+    before = head_sha(sub.dir)
+    keep = [sub.recorded]  # 병합 뒤에도 담고 있어야 할 커밋
+    if st.branch is None:
+        branch, err = submodule.attach_target(sub, parent, learn=True)
+        if err:
+            return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 가지 연결 실패: {err}", steps)
+        steps.append(f"서브모듈 {name} 가지({branch}) 연결")
+        keep.insert(0, before)  # 원래 있던 가지가 뒤처져 있었어도 보던 커밋을 잃지 않게
+        st = get_status(sub.dir)
+    if st.upstream is None:
+        return None  # 원격 가지를 추적하지 않는 가지: 어디서 받을지 모르므로 건드리지 않는다
+    if not git_run(sub.dir, "cat-file", "-e", f"{sub.recorded}^{{commit}}").ok:
+        return SyncResult(top, Outcome.FAILED,
+                          f"서브모듈 {name}: 상위 저장소가 가리키는 커밋({sub.recorded[:7]})이 서브모듈 원격에 없음", steps)
+    sub_steps: list[str] = []
+    for target in keep:
+        if not git_run(sub.dir, "merge-base", "--is-ancestor", target, "HEAD").ok:
+            stopped = _pull(sub.dir, message, sub_steps, t, target)
+            if stopped:
+                return _from_submodule(top, name, stopped, steps)
+    if _count(sub.dir, "HEAD..@{u}") > 0:
+        stopped = _pull(sub.dir, message, sub_steps, t)
+        if stopped:
+            return _from_submodule(top, name, stopped, steps)
+    if head_sha(sub.dir) != before:
+        steps.extend(f"서브모듈 {name} {s}" for s in dict.fromkeys(sub_steps))
+    return None
+
+
+def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
+                       steps: list[str]) -> SyncResult | None:
+    """repo 의 서브모듈에서 커밋 안 된 변경을 커밋(message 가 있을 때)하고, push 가 참이면 올릴 커밋을 push 한다.
+
+    안쪽 서브모듈부터 한다. 문제없이 끝나면 None. 올릴 것이 없는 서브모듈은 push 하지 않는다.
+    """
+    for sub in submodule.listing(repo):
+        if not sub.initialized:
+            continue
+        stopped = _commit_submodules(top, sub.dir, message, push, steps)
+        if stopped:
+            return stopped
+        name = sub_name(top, sub.dir)
+        st = get_status(sub.dir)
+        if st.error:
+            return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: {st.error}", steps)
+        if not git_run(sub.dir, "merge-base", "--is-ancestor", sub.recorded, "HEAD").ok:
+            continue  # 상위 저장소가 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
+        commit = message is not None and st.dirty
+        if st.branch is None:
+            if not commit and (not push or head_pushed(sub.dir)):
+                continue  # 원격에 있는 커밋을 보고만 있다. 할 일 없음
+            _branch, err = submodule.attach_target(sub, repo)
+            if err:
+                return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 가지 연결 실패: {err}", steps)
+            st = get_status(sub.dir)
+        if push and st.upstream is None:
+            if not commit and head_pushed(sub.dir):
+                continue
+            return SyncResult(top, Outcome.FAILED,
+                              f"서브모듈 {name}: 원격 가지를 추적하지 않아 올릴 수 없음. 상위 저장소는 커밋·push 하지 않음", steps)
+        if commit and commit_all(sub.dir, message):
+            steps.append(f"서브모듈 {name} 커밋")
+        if push and _count(sub.dir, "@{u}..HEAD") > 0:
+            with transfer(f"{top.name}/{name}", "Push") as t:
+                r = git_transfer(t, sub.dir, "push")
+            if not r.ok:
+                return SyncResult(top, Outcome.FAILED,
+                                  f"서브모듈 {name} push 실패: {r.message} (상위 저장소는 커밋·push 하지 않음)", steps)
+            steps.append(f"서브모듈 {name} push")
+    return None
+
+
+def _merging(repo: Path) -> Path | None:
+    if in_progress(repo) == "merge":
+        return repo
+    for sub in submodule.listing(repo):
+        found = _merging(sub.dir) if sub.initialized else None
+        if found:
+            return found
+    return None
+
+
+def conflict_repo(repo: Path | str) -> Path:
+    """충돌을 풀 저장소. repo 가 병합 중이 아니고 서브모듈 하나가 병합 충돌로 멈춰 있으면 그 서브모듈 폴더."""
+    return _merging(Path(repo)) or Path(repo)
+
+
 # ---------------------------------------------------------------- pull
 
-def _merge_upstream(repo: Path | str, t: Transfer) -> tuple[str, str]:
-    """추적 브랜치를 병합한다. ('ok' | 'conflict' | 'refused', 메시지)"""
+def _merge_upstream(repo: Path | str, t: Transfer, target: str | None = None) -> tuple[str, str]:
+    """추적 브랜치(target 을 주면 그 커밋)를 병합한다. ('ok' | 'conflict' | 'refused', 메시지)"""
     # 충돌 표시에 @{u} 대신 origin/main 같은 이름이 찍히도록 이름을 풀어서 넘긴다
-    upstream = git(repo, "rev-parse", "--abbrev-ref", "@{u}").strip()
-    r = git_transfer(t, repo, "merge", "--no-edit", upstream)
+    target = target or git(repo, "rev-parse", "--abbrev-ref", "@{u}").strip()
+    r = git_transfer(t, repo, "merge", "--no-edit", target)
     if r.ok:
         return "ok", ""
     if in_progress(repo) == "merge":
@@ -180,18 +344,19 @@ def merge_branch(repo: Path | str, name: str) -> SyncResult:
         return SyncResult(repo, Outcome.FAILED, str(e))
 
 
-def _pull(repo: Path, message: str | None, steps: list[str], t: Transfer) -> SyncResult | None:
-    """fetch 가 끝난 저장소에 원격 변경을 병합한다. 문제없이 끝나면 None.
+def _pull(repo: Path, message: str | None, steps: list[str], t: Transfer,
+          target: str | None = None) -> SyncResult | None:
+    """fetch 가 끝난 저장소에 원격 변경(target 을 주면 그 커밋)을 병합한다. 문제없이 끝나면 None.
 
     message 가 있으면, 커밋 안 된 변경이 원격 변경과 겹쳐 병합이 거부될 때
     그 변경을 먼저 커밋한 뒤 다시 병합한다.
     """
     state = {"pre_head": head_sha(repo), "auto_commit": False, "files": [], "choices": {}}
-    kind, msg = _merge_upstream(repo, t)
+    kind, msg = _merge_upstream(repo, t, target)
     if kind == "refused" and message is not None and commit_all(repo, message):
         state["auto_commit"] = True
         steps.append("커밋")
-        kind, msg = _merge_upstream(repo, t)
+        kind, msg = _merge_upstream(repo, t, target)
     if kind == "ok":
         steps.append("pull")
         return None
@@ -215,15 +380,26 @@ def _pull(repo: Path, message: str | None, steps: list[str], t: Transfer) -> Syn
 
 
 def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncResult | None:
-    """원격 변경을 받아 병합한다. 문제없이 끝나면 None. 받기와 병합을 하나의 Pull 진행률로 잇는다."""
+    """원격 변경을 받아 병합하고 서브모듈도 받아 최신으로 올린다. 문제없이 끝나면 None.
+
+    받기와 병합을 하나의 Pull 진행률로 잇는다. 상위 저장소에 받을 커밋이 없어도 서브모듈은 받는다.
+    """
     with transfer(repo.name, "Pull") as t:
         r = git_transfer(t, repo, "fetch")
         if not r.ok:
             return SyncResult(repo, Outcome.FAILED, f"fetch 실패: {r.message}")
-        return _pull(repo, message, steps, t) if _count(repo, "HEAD..@{u}") > 0 else None
+        if _count(repo, "HEAD..@{u}") > 0:
+            stopped = _pull(repo, message, steps, t)
+            if stopped:
+                return stopped
+        return _pull_submodules(repo, repo, message, steps, t)
 
 
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
+    # 서브모듈을 먼저 올린다. 상위 저장소가 원격에 없는 서브모듈 커밋을 가리키지 않게
+    stopped = _commit_submodules(repo, repo, message, True, steps)
+    if stopped:
+        return stopped
     if message is not None and commit_all(repo, message):
         steps.append("커밋")
     if _count(repo, "@{u}..HEAD") > 0:
@@ -250,7 +426,7 @@ def sync_repo(repo: Path | str, message: str) -> SyncResult:
         if secrets:
             return SyncResult(repo, Outcome.SKIPPED,
                               "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(secrets))
-        stopped = _fetch_and_pull(repo, message, steps)
+        stopped = submodule_blocker(repo, repo, secrets=True) or _fetch_and_pull(repo, message, steps)
         if stopped:
             return stopped
         return _commit_and_push(repo, message, steps)
@@ -266,7 +442,7 @@ def pull_repo(repo: Path | str) -> SyncResult:
         reason = skip_reason(get_status(repo))
         if reason:
             return SyncResult(repo, Outcome.SKIPPED, reason)
-        stopped = _fetch_and_pull(repo, None, steps)
+        stopped = submodule_blocker(repo, repo, secrets=False) or _fetch_and_pull(repo, None, steps)
         if stopped:
             return stopped
         return SyncResult(repo, Outcome.SUCCESS, "pull 완료" if steps else "이미 최신", steps)
@@ -277,19 +453,27 @@ def pull_repo(repo: Path | str) -> SyncResult:
 def push_repo(repo: Path | str) -> SyncResult:
     """push 한다. 추적 브랜치가 없으면 origin 에 같은 이름으로 올리고 추적을 건다."""
     repo = Path(repo)
+    steps: list[str] = []
     try:
         with lock.repo_lock(repo):
             st = get_status(repo)
             if st.branch is None:
                 return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
+            stopped = (submodule_blocker(repo, repo, secrets=False)
+                       or _commit_submodules(repo, repo, None, True, steps))
+            if stopped:
+                return stopped
             args = [] if st.upstream else ["-u", "origin", st.branch]
             with transfer(repo.name, "Push") as t:
                 r = git_transfer(t, repo, "push", *args)
     except lock.Busy as e:
         return SyncResult(repo, Outcome.SKIPPED, str(e))
+    except GitError as e:
+        return SyncResult(repo, Outcome.FAILED, str(e), steps)
     if not r.ok:
-        return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}")
-    return SyncResult(repo, Outcome.SUCCESS, "push 완료", ["push"])
+        return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}", steps)
+    steps.append("push")
+    return SyncResult(repo, Outcome.SUCCESS, " → ".join(steps) if len(steps) > 1 else "push 완료", steps)
 
 
 def commit_repo(repo: Path | str, message: str, push: bool = False) -> SyncResult:
@@ -308,8 +492,14 @@ def commit_repo(repo: Path | str, message: str, push: bool = False) -> SyncResul
         if secrets:
             return SyncResult(repo, Outcome.SKIPPED,
                               "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(secrets))
+        stopped = submodule_blocker(repo, repo, secrets=True)
+        if stopped:
+            return stopped
         if push:
             return _commit_and_push(repo, message, steps)
+        stopped = _commit_submodules(repo, repo, message, False, steps)
+        if stopped:
+            return stopped
         if commit_all(repo, message):
             steps.append("커밋")
         return SyncResult(repo, Outcome.SUCCESS, " → ".join(steps) or "변경 없음", steps)
@@ -327,7 +517,7 @@ def push_only(repo: Path | str) -> SyncResult:
         reason = skip_reason(st)
         if reason:
             return SyncResult(repo, Outcome.SKIPPED, reason)
-        result = _commit_and_push(repo, None, [])
+        result = submodule_blocker(repo, repo, secrets=False) or _commit_and_push(repo, None, [])
         if result.outcome is Outcome.SUCCESS and not result.steps:
             result.detail = "올릴 커밋 없음"
         return result
@@ -404,29 +594,73 @@ class Check:
     state
       clean:   올릴 것도 받을 것도 없음
       pending: 커밋 안 된 변경, 올리지 않은 커밋, 원격에만 있는 커밋 중 하나라도 있음
-      skip:    동기화가 어차피 건너뛰는 저장소(병합 중, 충돌, 분리된 HEAD, 추적 브랜치 없음, 비밀 파일)
-      unknown: 상태를 읽지 못했거나 원격 확인(fetch)에 실패함. 최신인지 알 수 없음
+      skip:    동기화가 어차피 건너뛰는 저장소(병합 중, 충돌, 분리된 HEAD, 추적 브랜치 없음, 비밀 파일).
+               서브모듈이 병합 중·충돌·비밀 파일이어도 skip
+      unknown: 상태를 읽지 못했거나 원격 확인(fetch)에 실패함. 서브모듈의 원격 확인 실패도 같음. 최신인지 알 수 없음
+    submodules 는 할 일이 있는 서브모듈마다 「서브모듈 경로(할 일)」 한 줄. detail 에도 들어간다.
     """
     path: Path
     state: str
     detail: str
     status: RepoStatus | None = None
+    submodules: list[str] = field(default_factory=list)
 
 
-def _committable_count(repo: Path, st: RepoStatus) -> int:
-    """동기화가 실제로 커밋할 변경 수. commit_all 이 커밋하지 않는 서브모듈 변경은 빼고 센다.
+class _FetchFailed(Exception):
+    pass
 
-    안쪽 파일만 바뀐 서브모듈과 뒤처진 서브모듈은 상태에는 변경으로 보이지만 동기화하면 「변경 없음」으로 끝난다.
-    이것을 할 일로 세면 할 일이 없는데도 정기작업을 묻게 된다.
+
+def _own_changes(repo: Path, st: RepoStatus) -> int:
+    """저장소 자신의 커밋 안 된 변경 수. 작업 폴더에서만 달라진 서브모듈 포인터는 빼고 센다.
+
+    서브모듈 쪽 변경(안쪽 파일, 바뀌거나 뒤처진 포인터)은 _submodule_todo 가 서브모듈마다 따로 센다.
     """
-    if not st.change_count:
-        return 0
-    skipped = set(st.inner_submodules)
-    try:
-        skipped |= set(stale_submodules(repo))
-    except GitError:
-        pass  # 못 읽으면 그대로 센다. 할 일이 없는데 묻는 쪽이 할 일을 놓치는 쪽보다 낫다
-    return len({c.path for c in st.staged + st.unstaged} - skipped)
+    gitlinks = {sub.path for sub in submodule.listing(repo)}
+    unstaged = {c.path for c in st.unstaged} - gitlinks
+    return len({c.path for c in st.staged} | unstaged | set(st.conflicted))
+
+
+def _submodule_todo(top: Path, repo: Path, fetch: bool) -> list[str]:
+    """동기화가 서브모듈에서 할 일. 안쪽 서브모듈까지. fetch 가 참이면 서브모듈마다 원격을 먼저 확인한다.
+
+    동기화가 하는 일(받기, 원격 최신으로 올리기, 커밋, push, 포인터 커밋)과 같은 기준으로 센다.
+    """
+    out = []
+    for sub in submodule.listing(repo):
+        name = sub_name(top, sub.dir)
+        if not sub.initialized:
+            out.append(f"서브모듈 {name}(받지 않음)")
+            continue
+        if fetch and not fetch_repo(sub.dir):
+            raise _FetchFailed(name)
+        st = get_status(sub.dir)
+        if st.error:
+            raise GitError(f"서브모듈 {name}: {st.error}")
+        ahead, behind = st.ahead, st.behind
+        if st.branch is None:  # 동기화가 따라갈 가지에 올린 뒤 받을 것·올릴 것
+            branch = submodule.target_branch(sub, repo)
+            remote = f"refs/remotes/origin/{branch}"
+            if branch and git_run(sub.dir, "rev-parse", "-q", "--verify", remote).ok:
+                behind = _count(sub.dir, f"HEAD..{remote}")
+            ahead = int(git(sub.dir, "rev-list", "--count", "HEAD", "--not", "--remotes").strip())
+        parts = []
+        if head_sha(sub.dir) != sub.recorded:
+            stale = git_run(sub.dir, "merge-base", "--is-ancestor", "HEAD", sub.recorded).ok
+            if not stale:
+                parts.append("포인터 바뀜")
+            elif st.upstream or st.branch is None:  # 추적하지 않는 가지는 동기화가 받지 않으므로 할 일이 아니다
+                parts.append("가리키는 커밋보다 뒤처짐")
+        changes = _own_changes(sub.dir, st)
+        if changes:
+            parts.append(f"커밋 안 된 변경 {changes}개")
+        if ahead:
+            parts.append(f"올릴 커밋 {ahead}개")
+        if behind:
+            parts.append(f"받을 커밋 {behind}개")
+        if parts:
+            out.append(f"서브모듈 {name}({', '.join(parts)})")
+        out += _submodule_todo(top, sub.dir, fetch)
+    return out
 
 
 def check_repo(repo: Path | str, fetch: bool = True) -> Check:
@@ -453,15 +687,25 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
     secrets = secret_candidates(st.untracked)
     if secrets:
         return Check(repo, "skip", "비밀 파일로 보이는 새 파일 있음: " + ", ".join(secrets), st)
+    try:
+        blocked = submodule_blocker(repo, repo, secrets=True)
+        if blocked:
+            return Check(repo, "unknown" if blocked.outcome is Outcome.FAILED else "skip", blocked.detail, st)
+        subs = _submodule_todo(repo, repo, fetch)
+        changes = _own_changes(repo, st)
+    except _FetchFailed as e:
+        return Check(repo, "unknown", f"서브모듈 {e} 원격 확인(fetch) 실패", st)
+    except GitError as e:
+        return Check(repo, "unknown", f"상태를 읽지 못함: {e}", st)
     parts = []
-    changes = _committable_count(repo, st)
     if changes:
         parts.append(f"커밋 안 된 변경 {changes}개")
     if st.ahead:
         parts.append(f"올릴 커밋 {st.ahead}개")
     if st.behind:
         parts.append(f"받을 커밋 {st.behind}개")
-    return Check(repo, "pending" if parts else "clean", ", ".join(parts) or "최신", st)
+    parts += subs
+    return Check(repo, "pending" if parts else "clean", ", ".join(parts) or "최신", st, subs)
 
 
 def check_all(repos: list[Path], fetch: bool = True) -> list[Check]:
@@ -642,13 +886,16 @@ def continue_after_conflict(repo: Path | str, message: str | None, push: bool = 
     repo = Path(repo)
     steps = ["pull(충돌 해결)"]
     try:
-        left = unmerged_files(repo)
+        work = conflict_repo(repo)  # 서브모듈에서 난 충돌이면 그 서브모듈
+        if work != repo:
+            steps = [f"서브모듈 {sub_name(repo, work)} pull(충돌 해결)"]
+        left = unmerged_files(work)
         if left:
             return SyncResult(repo, Outcome.CONFLICT, f"아직 고르지 않은 충돌 파일 {len(left)}개",
                               conflicts=left)
-        if in_progress(repo) == "merge":
-            git(repo, "commit", "-q", "--no-edit")
-        _clear_state(repo)
+        if in_progress(work) == "merge":
+            git(work, "commit", "-q", "--no-edit")
+        _clear_state(work)
         if not push:
             return SyncResult(repo, Outcome.SUCCESS, "병합 완료", steps)
         return _commit_and_push(repo, message, steps)
