@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .core import settings
 from .core import sync as S
+from .core.batch import run_many
 from .core.git import find_repos
 
 
@@ -90,21 +91,19 @@ def _result_dict(home: Path, r: S.SyncResult) -> dict:
 
 def run(home: Path, action: str, names: list[str] | None = None, all_repos: bool = False,
         message: str | None = None, on_result=None) -> dict:
-    """저장소마다 작업 하나를 차례로 한다. 결과는 창의 작업과 똑같이 작업 기록에 남는다.
+    """저장소마다 작업 하나를 한다. 서로 상관없는 저장소는 동시에 한다(core.batch). 결과는 저장소 순서이고,
+    창의 작업과 똑같이 작업 기록에 남는다.
 
     action 은 core.sync.ACTIONS 의 열쇠(sync, pull, commit, push, commit_push).
-    on_result(dict) 를 주면 저장소 하나가 끝날 때마다 부른다(명령줄이 바로바로 보여 줄 때).
+    on_result(dict) 를 주면 저장소 하나가 끝날 때마다(끝난 순서로) 부른다(명령줄이 바로바로 보여 줄 때).
     """
     needs_message = S.ACTIONS[action][1]
     repos = pick(home, names or [], all_repos)
     if needs_message:
         message = (message or "").strip() or S.default_commit_message()
-    results = []
-    for repo in repos:
-        d = _result_dict(home, S.run_action(repo, action, message or ""))
-        results.append(d)
-        if on_result:
-            on_result(d)
+    shown = (lambda r: on_result(_result_dict(home, r))) if on_result else None
+    done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
+    results = [_result_dict(home, r) for r in done]
     summary = {o: sum(r["outcome"] == o for r in results) for o in ("success", "skipped", "failed", "conflict")}
     return {"action": action, "message": message if needs_message else None,
             "summary": summary, "results": results}
@@ -130,7 +129,8 @@ def _tool(name: str, description: str, props: dict, read_only: bool = False) -> 
     }
 
 
-_AFTER = ("저장소마다 차례로 하며, 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
+_AFTER = ("서로 상관없는 저장소는 동시에 하고(같은 저장소의 워크트리·같은 원격·서브모듈로 얽힌 저장소는 차례로), "
+          "결과는 저장소 순서로 돌려줌. 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
           "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림")
 
 TOOLS = {t["name"]: t for t in (

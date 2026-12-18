@@ -22,6 +22,7 @@ from ..core import settings
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
+from ..core.batch import PARALLEL
 from ..core.sync import Outcome
 from .common import app_icon, button, is_busy, label, run_async, warn
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, McpDialog, QuitSyncDialog,
@@ -101,7 +102,7 @@ class MainWindow(QMainWindow):
         self._sync_task = Task("정기작업")
         self._sync_stop = threading.Event()
         self.stop_btn = button("정기작업 중단", self.stop_scheduled_sync)
-        self.stop_btn.setToolTip("지금 하던 저장소까지만 마치고 정기작업을 멈춤")
+        self.stop_btn.setToolTip("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 정기작업을 멈춤")
         self.stop_btn.hide()
         self.statusBar().addPermanentWidget(self.stop_btn)
         check = button(f"v{__version__} · 업데이트 확인", lambda: self.check_update(manual=True))
@@ -157,7 +158,7 @@ class MainWindow(QMainWindow):
 
         def work():
             repos = G.find_repos(home)
-            with ThreadPoolExecutor(max_workers=8) as pool:
+            with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
                 if fetch:
                     list(pool.map(S.fetch_repo, repos))
                 return list(pool.map(G.get_status, repos))
@@ -377,7 +378,7 @@ class MainWindow(QMainWindow):
     def stop_scheduled_sync(self) -> None:
         self._sync_stop.set()
         self.stop_btn.setEnabled(False)
-        self.statusBar().showMessage("지금 하던 저장소까지만 마치고 정기작업을 멈춥니다…")
+        self.statusBar().showMessage("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 정기작업을 멈춥니다…")
 
     def _set_syncing(self, on: bool) -> None:
         self._auto_syncing = on
@@ -402,7 +403,7 @@ class MainWindow(QMainWindow):
         if self._quit_box is not None:
             self._quit_box.show_progress(done, total, repo)
         if repo is not None and not self._sync_stop.is_set():
-            self.statusBar().showMessage(f"정기작업을 하는 중… {done + 1}/{total} · {repo.name}")
+            self.statusBar().showMessage(f"정기작업을 하는 중… {done}/{total} 끝 · {repo.name}")
 
     def _scheduled_sync_done(self, results: list[S.SyncResult], error: str = "") -> None:
         self._set_syncing(False)

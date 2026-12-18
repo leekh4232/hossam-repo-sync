@@ -18,6 +18,7 @@ from enum import Enum
 from pathlib import Path
 
 from . import journal, lock, schedule, submodule
+from .batch import PARALLEL, run_many
 from .git import (TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
                   head_pushed, in_progress, is_binary, skip_reason)
 from .proc import run
@@ -561,19 +562,24 @@ def run_action(repo: Path | str, action: str, message: str, auto: bool = False) 
 def sync_all(home: Path | str, progress=None, stop=None) -> list[SyncResult]:
     """홈 폴더의 모든 저장소를 동기화한다(정기작업). 커밋 메시지는 기본값을 쓴다.
 
-    progress((끝낸 수, 전체 수, 이제 할 저장소)) 로 진행 상황을 알린다. 다 끝나면 저장소 자리는 None.
-    stop(threading.Event) 이 켜지면 하던 저장소까지만 마치고 멈춘다.
+    서로 상관없는 저장소는 동시에 한다(core.batch).
+    progress((끝낸 수, 전체 수, 이제 시작한 저장소)) 로 진행 상황을 알린다. 다 끝나면 저장소 자리는 None.
+    stop(threading.Event) 이 켜지면 새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 멈춘다.
     """
     from .git import find_repos
     message = default_commit_message()
     repos = find_repos(home)
-    results = []
-    for repo in repos:
-        if stop is not None and stop.is_set():
-            break
+    finished = 0
+
+    def started(repo: Path) -> None:
         if progress:
-            progress((len(results), len(repos), repo))
-        results.append(run_action(repo, "sync", message, auto=True))
+            progress((finished, len(repos), repo))
+
+    def ended(_result: SyncResult) -> None:
+        nonlocal finished
+        finished += 1
+
+    results = run_many(repos, lambda repo: run_action(repo, "sync", message, auto=True), started, ended, stop)
     if progress:
         progress((len(results), len(repos), None))
     return results
@@ -711,7 +717,7 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
 def check_all(repos: list[Path], fetch: bool = True) -> list[Check]:
     """여러 저장소를 한꺼번에 확인한다. 순서는 repos 와 같다."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
         return list(pool.map(lambda r: check_repo(r, fetch), repos))
 
 

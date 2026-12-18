@@ -23,6 +23,7 @@ from ..core import schedule
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
+from ..core.batch import run_many
 from ..core.sync import Outcome
 from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button, label,
                      run_async, warn)
@@ -272,7 +273,7 @@ class SyncDialog(QDialog):
         lay.addWidget(TransferBar(self))
 
     _HINTS = {
-        "sync": "저장소마다 pull → 커밋 → push 순서로 진행합니다. 충돌은 환경설정의 자동 처리 수준 밖이면 멈춥니다.",
+        "sync": "저장소마다 pull → 커밋 → push 순서로 진행합니다(서로 상관없는 저장소는 동시에). 충돌은 환경설정의 자동 처리 수준 밖이면 멈춥니다.",
         "pull": "원격 변경만 받습니다. 커밋하지 않은 변경은 건드리지 않고, 충돌은 환경설정의 자동 처리 수준 밖이면 멈춥니다.",
         "commit": "저장소마다 변경을 모두 커밋합니다. pull 과 push 는 하지 않습니다.",
         "push": "이미 만든 커밋만 올립니다. 커밋하지 않은 변경은 건드리지 않습니다.",
@@ -306,11 +307,8 @@ class SyncDialog(QDialog):
             if only is not None:
                 repos = [r for r in repos if r in only]
             progress(("total", len(repos)))
-            for repo in repos:
-                if stop.is_set():
-                    break
-                progress(("start", repo))
-                progress(("result", S.run_action(repo, action, message)))
+            run_many(repos, lambda repo: S.run_action(repo, action, message),
+                     lambda repo: progress(("start", repo)), lambda r: progress(("result", r)), stop)
 
         run_async(work, lambda _r: self._done(), lambda msg: self._done(msg), self._progress)
 
@@ -325,7 +323,7 @@ class SyncDialog(QDialog):
     def _request_stop(self) -> None:
         self._stop.set()
         self.stop_btn.setEnabled(False)
-        self.summary.setText("지금 하던 저장소까지만 마치고 멈춥니다…")
+        self.summary.setText("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 멈춥니다…")
 
     def _progress(self, event) -> None:
         kind, value = event
@@ -1229,12 +1227,12 @@ class QuitSyncDialog(QDialog):
 
     def show_progress(self, done: int, total: int, repo: Path | None) -> None:
         if repo is not None and not self._stop.is_set():
-            self.text.setText(f"종료하기 전에 정기작업을 하는 중… {done + 1}/{total} · {repo.name}")
+            self.text.setText(f"종료하기 전에 정기작업을 하는 중… {done}/{total} 끝 · {repo.name}")
 
     def _request_stop(self) -> None:
         self._stop.set()
         self.stop_btn.setEnabled(False)
-        self.text.setText("지금 하던 저장소까지만 마치고 종료합니다…")
+        self.text.setText("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 종료합니다…")
 
     def reject(self) -> None:  # Esc 나 창 닫기로는 닫지 않는다. 멈추는 것은 버튼으로만 한다
         pass
