@@ -302,13 +302,34 @@ def test_pull_fills_empty_submodule_on_branch_at_latest(world):
 
 
 def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
-    """서브모듈 폴더에 무시된 파일이 남아 받을 수 없으면 지우지 않고 실패로 알린다."""
+    """받지 않은 서브모듈 폴더에 파일이 남아 있으면 지우지 않고, 상위 저장소만 받은 부분 성공으로 알린다.
+
+    submodule.recurse 가 켜져 있어도 상위 저장소의 fetch 는 실패하지 않는다(hossam-blog 의 _slidev-themes 사례).
+    """
     _add_lib(world)
     g(world.other, "pull", "-q")
-    write(world.other / "lib", "node_modules/x.js", "x\n")
+    g(world.other, "config", "submodule.recurse", "true")
+    write(world.other / "lib", "theme/.DS_Store", "x\n")
+    remote_change(world, "r.txt", "r\n")
+    write(world.other, "local.txt", "l\n")
+    r = S.sync_repo(world.other, MSG)
+    assert r.outcome is Outcome.PARTIAL and r.steps == ["pull"]
+    assert "서브모듈 lib" in r.detail and "theme/.DS_Store" in r.detail and "커밋·push 는 하지 않음" in r.detail
+    assert (world.other / "r.txt").exists() and (world.other / "lib" / "theme" / ".DS_Store").exists()
+    assert G.get_status(world.other).untracked == ["local.txt"]  # 커밋하지 않음
+
+
+def test_pull_keeps_local_changes_in_submodule(world):
+    """서브모듈의 커밋 안 된 변경이 받을 변경과 겹치면 덮어쓰지 않고 그 서브모듈만 건너뛰어 부분 성공으로 알린다."""
+    work = _add_lib(world)
+    g(world.other, "pull", "-q")
+    assert S.pull_repo(world.other).outcome is Outcome.SUCCESS
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    write(world.other / "lib", "l.txt", "mine\n")
     r = S.pull_repo(world.other)
-    assert r.outcome is Outcome.FAILED and "서브모듈 lib 받기 실패" in r.detail and "남은 파일" in r.detail
-    assert (world.other / "lib" / "node_modules" / "x.js").exists()
+    assert r.outcome is Outcome.PARTIAL and "서브모듈 lib" in r.detail
+    assert (world.other / "lib" / "l.txt").read_text() == "mine\n"
 
 
 def test_sync_pushes_submodule_before_parent(world):

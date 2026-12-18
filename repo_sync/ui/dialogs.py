@@ -30,7 +30,7 @@ from .transfer_bar import Task, TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
 _OUTCOME_COLOR = {Outcome.SUCCESS: GREEN, Outcome.SKIPPED: GRAY, Outcome.FAILED: RED,
-                  Outcome.CONFLICT: ORANGE}
+                  Outcome.CONFLICT: ORANGE, Outcome.PARTIAL: ORANGE}
 _CHOICE_LABEL = {"ours": "내 것", "theirs": "원격 것", "manual": "직접 편집", "auto": "자동 해결"}
 
 

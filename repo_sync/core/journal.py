@@ -17,7 +17,7 @@ class Entry:
     time: str  # 2026-12-08 21:30:05
     repo: str
     action: str
-    outcome: str  # 성공 / 건너뜀 / 실패 / 충돌
+    outcome: str  # 성공 / 건너뜀 / 실패 / 충돌 / 부분 성공
     detail: str
     auto: bool = False  # 정기작업가 한 일
 
