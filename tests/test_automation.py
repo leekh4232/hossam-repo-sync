@@ -66,6 +66,7 @@ def test_sync_all_syncs_every_repo_and_marks_auto(world):
     assert events == [(0, 1, world.mine), (1, 1, None)]  # 저장소를 시작할 때마다, 그리고 다 끝났을 때
     assert g(world.remote, "log", "-1", "--format=%s", "main").startswith("auto commit")
     assert [(e.action, e.auto) for e in journal.load()] == [("동기화 (pull → 커밋 → push)", True)]
+    assert S.sync_all(world.home, only=set()) == []  # only 에 없는 저장소는 하지 않는다
 
 
 def test_gitignore_choices_and_add(world):

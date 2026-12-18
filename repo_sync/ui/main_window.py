@@ -120,6 +120,7 @@ class MainWindow(QMainWindow):
         self._auto_syncing = False
         self._checking = False  # 정기작업 전에 모든 저장소가 최신인지 확인하는 중
         self._check_reason = ""  # 정기작업을 묻는 까닭(할 일이 있거나 확인에 실패한 저장소)
+        self._check_todo: tuple[set[Path], float] | None = None  # 정기작업 전 확인에서 최신이 아니던 저장소, 그 결과를 믿을 기한
         self._batch_checking = False  # 일괄 작업 창을 열기 전에 저장소가 모두 최신인지 확인하는 중
         self._timer = QTimer(self)
         self._timer.setInterval(30_000)
@@ -185,7 +186,8 @@ class MainWindow(QMainWindow):
         if want and self.tray is None:
             menu = QMenu(self)
             menu.addAction("창 열기", self.show_window)
-            self._tray_sync = menu.addAction("지금 정기작업 실행", self.run_scheduled_sync)
+            # 메뉴의 triggered 가 넘기는 checked 값이 only 자리에 들어가지 않게 감싼다(늘 모든 저장소)
+            self._tray_sync = menu.addAction("지금 정기작업 실행", lambda: self.run_scheduled_sync())
             self._tray_stop = menu.addAction("정기작업 중단", self.stop_scheduled_sync)
             self._tray_sync.setVisible(not self._auto_syncing)
             self._tray_stop.setVisible(self._auto_syncing)
@@ -254,7 +256,7 @@ class MainWindow(QMainWindow):
                 self._asking_quit = False
                 return
             if answer == 0 and not self._auto_syncing:
-                self._start_sync()
+                self._start_sync(self._check_targets())
         self._asking_quit = False
         self._finish_quit()
 
@@ -315,7 +317,7 @@ class MainWindow(QMainWindow):
         self._sync_checked = now if self.automation.sync_mode != "interval" or due else self._sync_checked
         if due:
             self._last_remote = now  # 최신인지 확인할 때와 동기화할 때 fetch 까지 한다
-            self._check_then(lambda needed: needed and self.run_scheduled_sync(), retry=True)
+            self._check_then(lambda needed: needed and self.run_scheduled_sync(self._check_targets()), retry=True)
         elif schedule.remote_due(self.automation, self._last_remote, now):
             self._last_remote = now
             self.refresh(fetch=True)
@@ -326,7 +328,7 @@ class MainWindow(QMainWindow):
             # 다시 확인하느라 늦게 끝났을 때 종료를 묻는 창과 겹치지 않게 한다
             if needed and not self._quitting and not self._asking_quit and self._ask(
                     "프로그램을 시작하면서 정기작업을 할까요?", self._check_reason, "실행", "이번에는 건너뛰기") == 0:
-                self.run_scheduled_sync()
+                self.run_scheduled_sync(self._check_targets())
 
         self._check_then(checked, retry=True)
 
@@ -341,10 +343,15 @@ class MainWindow(QMainWindow):
         로그인 직후 네트워크가 아직 없거나 다른 원격 확인과 겹쳐 잠깐 실패한 것일 수 있기 때문이다.
         다시 확인해도 실패하면 최신으로 보지 않고 then(True) 를 부른다(문제를 숨기지 않는다).
         종료할 때는 기다리게 하지 않으려고 다시 확인하지 않는다.
+
+        할 일이 있으면 최신이 아니던 저장소를 self._check_todo 에 두어, 뒤따르는 정기작업이 최신인 저장소는
+        원격 확인도 하지 않고 빼게 한다(_check_targets).
         """
         home = self.home
         self._checking = True
         self._check_reason = ""
+        self._check_todo = None
+        fresh_until = self._fresh_until()
         self.statusBar().showMessage("정기작업 전에 저장소가 모두 최신인지 확인하는 중…")
 
         def done(checks: list[S.Check] | None, retried: bool = False) -> None:
@@ -363,6 +370,8 @@ class MainWindow(QMainWindow):
                 return
             self._checking = False
             self._check_reason = S.pending_summary(checks) if checks is not None else "저장소를 확인하지 못했습니다."
+            if checks is not None:
+                self._check_todo = ({c.path for c in checks if c.state != "clean"}, fresh_until)
             self.statusBar().clearMessage()
             then(True)
 
@@ -372,9 +381,19 @@ class MainWindow(QMainWindow):
         """모든 저장소를 백그라운드에서 확인하고 done(확인 결과) 를 부른다. 확인 자체가 실패하면 done(None)."""
         run_async(lambda: S.check_all(G.find_repos(home)), done, lambda _msg: done(None), target=home)
 
-    def run_scheduled_sync(self) -> None:
+    def _fresh_until(self) -> float:
+        """지금 시작하는 원격 확인의 결과를 다시 쓸 수 있는 기한(time.monotonic 기준). 원격 확인 간격(끔이면 기본값)만큼."""
+        minutes = self.automation.remote_minutes or schedule.Automation().remote_minutes
+        return time.monotonic() + minutes * 60
+
+    def _check_targets(self) -> set[Path] | None:
+        """정기작업 전 확인에서 최신이 아니던 저장소. 확인 결과가 없거나 기한이 지났으면 None(모든 저장소)."""
+        todo, self._check_todo = self._check_todo, None
+        return todo[0] if todo and time.monotonic() < todo[1] else None
+
+    def run_scheduled_sync(self, only: set[Path] | None = None) -> None:
         if not (self._auto_syncing or self._quitting or self._asking_quit or self._deleting):
-            self._start_sync()
+            self._start_sync(only)
 
     def stop_scheduled_sync(self) -> None:
         self._sync_stop.set()
@@ -389,13 +408,13 @@ class MainWindow(QMainWindow):
             self._tray_sync.setVisible(not on)
             self._tray_stop.setVisible(on)
 
-    def _start_sync(self) -> None:
+    def _start_sync(self, only: set[Path] | None = None) -> None:
         self._sync_stop.clear()
         self._set_syncing(True)
         self.statusBar().showMessage("정기작업을 하는 중…")
         self._sync_task.update()
         home, stop = self.home, self._sync_stop
-        run_async(lambda progress: S.sync_all(home, progress, stop), self._scheduled_sync_done,
+        run_async(lambda progress: S.sync_all(home, progress, stop, only), self._scheduled_sync_done,
                   lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress, target=home)
 
     def _scheduled_sync_progress(self, event) -> None:
@@ -515,9 +534,7 @@ class MainWindow(QMainWindow):
         home = self.home
         self._batch_checking = True
         self.statusBar().showMessage("일괄 작업 전에 저장소가 모두 최신인지 원격까지 확인하는 중…")
-        # 확인 결과를 창이 다시 쓸 수 있는 기한. 원격 확인 간격(끔이면 기본값)만큼, 확인을 시작한 때부터 센다
-        minutes = self.automation.remote_minutes or schedule.Automation().remote_minutes
-        fresh_until = time.monotonic() + minutes * 60
+        fresh_until = self._fresh_until()  # 확인 결과를 창이 다시 쓸 수 있는 기한. 확인을 시작한 때부터 센다
 
         def done(checks: list[S.Check] | None) -> None:
             self._batch_checking = False

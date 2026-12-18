@@ -630,16 +630,17 @@ def run_action(repo: Path | str, action: str, message: str, auto: bool = False) 
     return result
 
 
-def sync_all(home: Path | str, progress=None, stop=None) -> list[SyncResult]:
+def sync_all(home: Path | str, progress=None, stop=None, only: set[Path] | None = None) -> list[SyncResult]:
     """홈 폴더의 모든 저장소를 동기화한다(정기작업). 커밋 메시지는 기본값을 쓴다.
 
+    only 가 있으면 그 안에 든 저장소만 한다(정기작업 전 확인에서 최신이 아니던 저장소).
     서로 상관없는 저장소는 동시에 한다(core.batch).
     progress((끝낸 수, 전체 수, 이제 시작한 저장소)) 로 진행 상황을 알린다. 다 끝나면 저장소 자리는 None.
     stop(threading.Event) 이 켜지면 새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 멈춘다.
     """
     from .git import find_repos
     message = default_commit_message()
-    repos = find_repos(home)
+    repos = [r for r in find_repos(home) if only is None or r in only]
     finished = 0
 
     def started(repo: Path) -> None:
