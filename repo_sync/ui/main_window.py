@@ -417,7 +417,7 @@ class MainWindow(QMainWindow):
         counts = {o: sum(r.outcome is o for r in results) for o in Outcome}
         summary = " · ".join(f"{o.value} {counts[o]}" for o in Outcome)
         self.statusBar().showMessage(f"정기작업 {'중단함' if self._sync_stop.is_set() else '끝'} — {summary}")
-        if not (error or counts[Outcome.CONFLICT] or counts[Outcome.FAILED]):
+        if not (error or counts[Outcome.CONFLICT] or counts[Outcome.FAILED] or counts[Outcome.PARTIAL]):
             return
         text = error or f"정기작업에서 손볼 저장소가 있습니다.\n{summary}"
         if self.tray is not None and not self.isVisible():

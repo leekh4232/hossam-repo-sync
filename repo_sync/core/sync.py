@@ -31,12 +31,17 @@ _SECRET_PATTERNS = [".env", ".env.*", "credentials.json", "token.json", "*.pem",
                     "id_rsa", "id_ed25519", "*.p12", "*.pfx"]
 _SECRET_ALLOWED = [".env.example", ".env.sample", ".env.template"]
 
+# 운영체제가 폴더에 저절로 만드는 파일. 받지 않은 서브모듈 폴더에 이것과 빈 폴더만 남았으면 지우고 받는다
+_OS_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}
+_JUNK_STEP = "OS 부산물"  # 부산물을 지운 단계 글에 들어가는 말. pull 결과 글에 그 단계를 옮겨 적을 때 찾는다
+
 
 class Outcome(Enum):
     SUCCESS = "성공"
     SKIPPED = "건너뜀"
     FAILED = "실패"
     CONFLICT = "충돌"
+    PARTIAL = "부분 성공"  # 상위 저장소는 받았으나 서브모듈 일부를 받지 못함
 
 
 @dataclass
@@ -149,6 +154,10 @@ def commit_all(repo: Path | str, message: str) -> bool:
 # 받을 때: 상위 저장소를 병합한 뒤 서브모듈마다 받지 않았으면 받고(submodule update --init), fetch 하고,
 #   분리된 HEAD 이면 따라갈 가지에 올리고, 상위 저장소가 가리키는 커밋과 원격 가지의 최신 커밋을 병합한다.
 #   그래서 서브모듈은 늘 가지 위에 있고 원격의 최신을 담는다. 포인터가 바뀌면 상위 저장소의 변경이 된다.
+#   서브모듈 하나를 받지 못하면(커밋 안 된 변경과 겹침, 받지 않은 폴더에 남은 파일 등) 그 서브모듈은 손대지 않고
+#   나머지를 이어 받은 뒤 결과를 부분 성공으로 알린다. 동기화는 그때 커밋·push 하지 않는다.
+#   fetch 는 --no-recurse-submodules 로 한다. submodule.recurse 설정이 켜져 있으면 git 이 서브모듈까지 받으려다
+#   받지 않은 서브모듈 폴더에 파일이 남아 있을 때 fetch 전체를 실패로 끝내기 때문이다. 서브모듈은 여기서 하나씩 받는다.
 # 올릴 때: 안쪽 서브모듈부터 변경을 커밋하고 올릴 커밋을 push 한 뒤에 상위 저장소를 커밋·push 한다.
 #   서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않는다.
 
@@ -193,29 +202,83 @@ def _from_submodule(top: Path, name: str, r: SyncResult, steps: list[str]) -> Sy
 
 def _pull_submodules(top: Path, repo: Path, message: str | None, steps: list[str],
                      t: Transfer) -> SyncResult | None:
-    """repo 의 서브모듈을 받고 원격 가지의 최신으로 올린다. 안쪽 서브모듈까지 차례로. 문제없이 끝나면 None."""
+    """repo 의 서브모듈을 받고 원격 가지의 최신으로 올린다. 안쪽 서브모듈까지 차례로. 문제없이 끝나면 None.
+
+    충돌이 나면 바로 멈추고 CONFLICT 를 돌려준다. 그 밖의 문제는 그 서브모듈(과 안쪽)만 두고 나머지를 이어 받은 뒤
+    문제를 모은 FAILED 를 돌려준다.
+    """
+    problems = []
     for sub in submodule.listing(repo):
         name = sub_name(top, sub.dir)
-        if not sub.initialized:
-            r = git_run(repo, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
-            if not r.ok:
-                hint = ""
-                if sub.dir.is_dir() and any(sub.dir.iterdir()):
-                    hint = ("폴더에 남은 파일(무시된 파일 등)이 있어 받을 수 없음. "
-                            "파일은 지우거나 옮기지 않았으니 직접 정리한 뒤 다시 하세요. ")
-                return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {hint}{r.message}", steps)
-            steps.append(f"서브모듈 {name} 받기")
-        stopped = (_pull_submodule(top, repo, sub, name, message, steps, t)
+        stopped = (_init_submodule(top, repo, sub, name, steps)
+                   or _pull_submodule(top, repo, sub, name, message, steps, t)
                    or _pull_submodules(top, sub.dir, message, steps, t))
-        if stopped:
+        if stopped and stopped.outcome is Outcome.CONFLICT:
             return stopped
+        if stopped:
+            problems.append(stopped.detail)
+    return SyncResult(top, Outcome.FAILED, "; ".join(problems), steps) if problems else None
+
+
+def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str,
+                    steps: list[str]) -> SyncResult | None:
+    """받지 않은 서브모듈을 받는다. 폴더에 파일이 남아 있으면 git 이 받지 못한다.
+
+    남은 것이 OS 부산물(_OS_JUNK)과 빈 폴더뿐이면 그것만 지우고 받는다. 다른 파일이 하나라도 있으면 아무것도 지우지 않고 알린다.
+    """
+    if sub.initialized:
+        return None
+    junk = _clear_os_junk(sub.dir)
+    if junk:
+        steps.append(f"서브모듈 {name} 폴더의 {_JUNK_STEP} {junk}개 지움")
+    left = _leftovers(sub.dir)
+    if left:
+        shown = ", ".join(left[:3]) + (f" 외 {len(left) - 3}개" if len(left) > 3 else "")
+        return SyncResult(top, Outcome.FAILED,
+                          f"서브모듈 {name}: 받지 않은 폴더에 파일이 남아 있어 받지 않음({shown}). "
+                          "지우지 않았으니 직접 정리한 뒤 다시 하세요", steps)
+    r = git_run(parent, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
+    if not r.ok:
+        return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {r.message}", steps)
+    steps.append(f"서브모듈 {name} 받기")
     return None
+
+
+def _clear_os_junk(folder: Path) -> int:
+    """폴더에 OS 부산물과 빈 폴더만 있으면 모두 지우고 지운 파일 수를 돌려준다. 다른 파일이 있으면 아무것도 지우지 않고 0."""
+    if not folder.is_dir():
+        return 0
+    entries = list(folder.rglob("*"))
+    files = [p for p in entries if p.is_symlink() or not p.is_dir()]  # 바로가기(심볼릭 링크)는 부산물이 아니다
+    if not entries or any(p.name not in _OS_JUNK for p in files):
+        return 0
+    try:
+        for f in files:
+            f.unlink()
+        for d in sorted((p for p in entries if p not in files), key=lambda p: len(p.parts), reverse=True):
+            d.rmdir()  # 안쪽부터. 그사이 새 파일이 생겨 비어 있지 않으면 멈추고, 남은 것은 _leftovers 가 알린다
+    except OSError:
+        pass
+    return len(files)
+
+
+def _junk_notes(steps: list[str]) -> str:
+    """OS 부산물을 지운 단계를 결과 글 끝에 붙일 꼴로. 없으면 빈 글."""
+    return "".join(f" ({s})" for s in steps if _JUNK_STEP in s)
+
+
+def _leftovers(folder: Path) -> list[str]:
+    """폴더 안에 남은 파일(숨김 파일 포함, 폴더 기준 경로). 파일 없이 빈 폴더만 있으면 그 폴더 이름."""
+    if not folder.is_dir():
+        return []
+    files = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if not p.is_dir())
+    return files or sorted(p.name for p in folder.iterdir())
 
 
 def _pull_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str, message: str | None,
                     steps: list[str], t: Transfer) -> SyncResult | None:
     """받아 둔 서브모듈 하나를 fetch 하고, 가지에 올리고, 기록된 커밋과 원격 최신을 병합한다."""
-    r = git_transfer(t, sub.dir, "fetch")
+    r = git_transfer(t, sub.dir, "fetch", "--no-recurse-submodules")
     if not r.ok:
         return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} fetch 실패: {r.message}", steps)
     st = get_status(sub.dir)
@@ -384,16 +447,23 @@ def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncRe
     """원격 변경을 받아 병합하고 서브모듈도 받아 최신으로 올린다. 문제없이 끝나면 None.
 
     받기와 병합을 하나의 Pull 진행률로 잇는다. 상위 저장소에 받을 커밋이 없어도 서브모듈은 받는다.
+    서브모듈 일부를 받지 못하면 PARTIAL 을 돌려준다(서브모듈 충돌은 CONFLICT).
     """
     with transfer(repo.name, "Pull") as t:
-        r = git_transfer(t, repo, "fetch")
+        r = git_transfer(t, repo, "fetch", "--no-recurse-submodules")
         if not r.ok:
             return SyncResult(repo, Outcome.FAILED, f"fetch 실패: {r.message}")
         if _count(repo, "HEAD..@{u}") > 0:
             stopped = _pull(repo, message, steps, t)
             if stopped:
                 return stopped
-        return _pull_submodules(repo, repo, message, steps, t)
+        stopped = _pull_submodules(repo, repo, message, steps, t)
+    if stopped is None or stopped.outcome is Outcome.CONFLICT:
+        return stopped
+    tail = ". 커밋·push 는 하지 않음" if message is not None else ""
+    return SyncResult(repo, Outcome.PARTIAL,
+                      f"상위 저장소는 받았으나 서브모듈은 다 받지 못함 — {stopped.detail}{tail}{_junk_notes(steps)}",
+                      steps)
 
 
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
@@ -446,7 +516,8 @@ def pull_repo(repo: Path | str) -> SyncResult:
         stopped = submodule_blocker(repo, repo, secrets=False) or _fetch_and_pull(repo, None, steps)
         if stopped:
             return stopped
-        return SyncResult(repo, Outcome.SUCCESS, "pull 완료" if steps else "이미 최신", steps)
+        done = "pull 완료" if steps else "이미 최신"
+        return SyncResult(repo, Outcome.SUCCESS, done + _junk_notes(steps), steps)
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
 
@@ -588,7 +659,7 @@ def sync_all(home: Path | str, progress=None, stop=None) -> list[SyncResult]:
 def fetch_repo(repo: Path | str) -> bool:
     """원격을 확인(fetch)한다. 실패하면 False."""
     with transfer(Path(repo).name, "원격 확인") as t:
-        return git_transfer(t, repo, "fetch").ok
+        return git_transfer(t, repo, "fetch", "--no-recurse-submodules").ok
 
 
 # ---------------------------------------------------------------- 할 일 확인

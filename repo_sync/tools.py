@@ -104,7 +104,8 @@ def run(home: Path, action: str, names: list[str] | None = None, all_repos: bool
     shown = (lambda r: on_result(_result_dict(home, r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
     results = [_result_dict(home, r) for r in done]
-    summary = {o: sum(r["outcome"] == o for r in results) for o in ("success", "skipped", "failed", "conflict")}
+    summary = {o: sum(r["outcome"] == o for r in results)
+               for o in ("success", "skipped", "failed", "conflict", "partial")}
     return {"action": action, "message": message if needs_message else None,
             "summary": summary, "results": results}
 
@@ -131,7 +132,10 @@ def _tool(name: str, description: str, props: dict, read_only: bool = False) -> 
 
 _AFTER = ("서로 상관없는 저장소는 동시에 하고(같은 저장소의 워크트리·같은 원격·서브모듈로 얽힌 저장소는 차례로), "
           "결과는 저장소 순서로 돌려줌. 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
-          "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림")
+          "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림. "
+          "상위 저장소는 받았으나 서브모듈 일부를 받지 못하면(서브모듈의 커밋 안 된 변경과 겹침, 받지 않은 서브모듈 폴더에 남은 파일 등) "
+          "그 서브모듈은 손대지 않고 partial 을 돌려주며 동기화는 커밋·push 하지 않음. 받지 않은 서브모듈 폴더에 OS 부산물(.DS_Store, Thumbs.db, desktop.ini)과 "
+          "빈 폴더만 있으면 그것만 지우고 받으며 detail 에 적음. detail 을 사용자에게 그대로 전함")
 
 TOOLS = {t["name"]: t for t in (
     _tool("list", "홈 폴더 아래의 git 저장소 이름과 경로를 봄. 저장소 이름을 모를 때 먼저 씀. 아무것도 바꾸지 않음", {},
@@ -154,7 +158,7 @@ TOOLS = {t["name"]: t for t in (
           "커밋과 push 는 원격에 남아 되돌리기 어려움. 비밀 파일(.env, *.pem 등)로 보이는 새 파일이 있으면 그 저장소는 커밋하지 않고 건너뜀. "
           + _AFTER, {"repos": _repos("동기화할 저장소"), "all": _ALL, "message": _MESSAGE}),
     _tool("pull", "원격 변경만 받아 병합함(fetch 뒤 merge). 서브모듈도 받아(비어 있으면 채움) 원격 가지의 최신으로 올림. "
-          "커밋 안 된 변경은 건드리지 않고, 겹쳐서 병합이 안 되면 실패로 알림. "
+          "커밋 안 된 변경은 건드리지 않고, 겹쳐서 병합이 안 되면 실패(서브모듈이면 partial)로 알림. "
           "사용자가 받기·내려받기·pull 을 시킬 때 씀. " + _AFTER, {"repos": _repos("받을 저장소"), "all": _ALL}),
     _tool("commit", "커밋 안 된 변경을 모두 커밋함(git add -A). 서브모듈 안의 변경은 서브모듈 저장소에 먼저 커밋함. pull·push 는 하지 않음. 로컬에만 남고 push 전까지는 원격에 영향 없음. "
           "비밀 파일로 보이는 새 파일이 있으면 건너뜀", {"repos": _repos("커밋할 저장소"), "all": _ALL, "message": _MESSAGE}),
