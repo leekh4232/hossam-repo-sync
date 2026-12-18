@@ -71,6 +71,7 @@ class Explorer(QWidget):
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
     unregisterRequested = Signal(object)  # 저장소. 관리 대상에서만 빼고 파일은 그대로 둔다
+    foldersDropped = Signal(object)  # list[Path], Finder·탐색기에서 끌어다 놓은 폴더
 
     def __init__(self):
         super().__init__()
@@ -137,6 +138,8 @@ class Explorer(QWidget):
         self.tree.itemChanged.connect(self._item_changed)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._context_menu)
+        # 목록 자체는 끌어 놓기를 받지 않으므로 그 위에 놓은 것도 이 창이 받는다
+        self.setAcceptDrops(True)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
@@ -457,7 +460,7 @@ class Explorer(QWidget):
         if self.config.groups:
             groups.addSeparator()
         groups.addAction("새 그룹 만들어 넣기…").triggered.connect(lambda _checked=False: self._new_group(repo))
-        menu.addAction("관리 대상에서 빼기…").triggered.connect(
+        menu.addAction("등록 해제…").triggered.connect(
             lambda _checked=False: self.unregisterRequested.emit(repo))
         menu.addSeparator()
         menu.addAction("이 저장소의 SSH 키 지정…").triggered.connect(
@@ -465,6 +468,16 @@ class Explorer(QWidget):
         unset = menu.addAction("이 저장소의 키 지정 해제")
         unset.setEnabled(bool(self.statuses[repo].ssh_key))
         unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(repo, False))
+
+    def dragEnterEvent(self, event) -> None:
+        if any(u.isLocalFile() for u in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            event.acceptProposedAction()
+            self.foldersDropped.emit(paths)
 
     def _new_group(self, repo: Path) -> None:
         name, ok = QInputDialog.getText(self, "새 그룹", "그룹 이름")

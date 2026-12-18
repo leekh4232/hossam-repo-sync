@@ -1174,7 +1174,7 @@ class ManageDialog(QDialog):
              "목록에서 빼도 폴더와 파일은 지우지 않습니다."),
             ("excludes", "관리 제외", "제외할 폴더 추가…",
              "관리 폴더 안이라도 이 경로와 그 아래는 찾지 않습니다(예: 워크트리를 모아 둔 폴더). "
-             "왼쪽 목록에서 「관리 대상에서 빼기」를 고른 저장소도 여기에 들어갑니다."),
+             "왼쪽 목록에서 「등록 해제」를 고른 저장소도 여기에 들어갑니다."),
         ):
             tabs.addTab(self._path_tab(key, add_text, note), title)
         tabs.addTab(self._group_tab(), "그룹")
@@ -1247,6 +1247,7 @@ class ManageDialog(QDialog):
                 self.config.remove_exclude(path)
             else:
                 self.config.repos = [r for r in self.config.repos if r != path]
+                self.config.leave_groups(path)
         self._fill_paths()
 
     # ------------------------------------------------------------ 그룹

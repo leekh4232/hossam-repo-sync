@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         self.explorer.ignoreRequested.connect(self.ignore_file)
         self.explorer.groupToggled.connect(self.set_group_member)
         self.explorer.unregisterRequested.connect(self.unregister_repo)
+        self.explorer.foldersDropped.connect(self.register_dropped)
         self._deleting = False
 
         self._sync_task = Task("정기작업")
@@ -181,16 +182,35 @@ class MainWindow(QMainWindow):
     def unregister_repo(self, repo: Path) -> None:
         """저장소를 관리 대상에서 뺀다. 폴더와 파일은 그대로 둔다."""
         answer = QMessageBox.question(
-            self, "관리 대상에서 빼기",
-            f"「{self.config.name(repo)}」을(를) 관리 대상에서 뺍니다.\n폴더: {repo}\n\n"
-            "폴더와 파일은 지우지 않습니다. 관리 폴더 안의 저장소는 관리 제외 경로에 들어가며, "
-            "「관리 대상」 창에서 다시 넣을 수 있습니다.")
+            self, "등록 해제",
+            f"「{self.config.name(repo)}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repo}\n\n"
+            "폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. 관리 폴더 안의 저장소는 관리 제외 경로에 들어가 "
+            "다시 자동으로 찾지 않으며, 「관리 대상」 창이나 목록으로 끌어다 놓아 다시 넣을 수 있습니다.")
         if answer != QMessageBox.StandardButton.Yes:
             return
         self.config.unregister(repo)
         self._save_config()
         self.explorer.drop_repo(repo)
-        self.statusBar().showMessage(f"{repo.name}: 관리 대상에서 뺐습니다 (파일은 그대로)")
+        self.statusBar().showMessage(f"{repo.name}: 등록을 해제했습니다 (파일은 그대로)")
+
+    def register_dropped(self, paths: list[Path]) -> None:
+        """Finder·탐색기에서 왼쪽 목록으로 끌어다 놓은 폴더를 개별 저장소로 등록한다."""
+        known = {R.real(p) for p in self.explorer.statuses}
+        added, refused = [], []
+        for path in paths:
+            label = path.name or str(path)
+            reason = self.config.register(path, known)
+            if reason:
+                refused.append(f"{label}: {reason}")
+            else:
+                known.add(R.real(path))
+                added.append(label)
+        if added:
+            self._save_config()
+            self.refresh()
+            self.statusBar().showMessage(f"저장소 {len(added)}개를 등록했습니다: {', '.join(added)}")
+        if refused:
+            QMessageBox.information(self, "등록하지 못한 항목", "\n".join(refused))
 
     def refresh(self, fetch: bool = False) -> None:
         config = self.config

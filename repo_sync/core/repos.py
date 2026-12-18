@@ -94,10 +94,31 @@ class Config:
         if not self.covered(p) and p not in self.repos:
             self.repos.append(p)
 
+    def register(self, path: Path, known: set[Path]) -> str | None:
+        """끌어다 놓은 폴더를 개별 저장소로 넣는다. 넣지 못하면 그 까닭을 돌려준다.
+
+        known 은 지금 목록에 있는 저장소의 실경로다. 관리 폴더 안에서 이미 찾은 저장소는 다시 넣지 않는다.
+        """
+        p = real(path)
+        if not p.is_dir():
+            return "폴더가 아님"
+        if not (p / ".git").exists():
+            return "Git 저장소(맨 위 폴더)가 아님. 여러 저장소를 담은 폴더는 「관리 대상」 창에서 관리 폴더로 넣음"
+        if p in known:
+            return "이미 관리 대상임"
+        if any(e != p and _inside(p, e) for e in self.excludes):
+            return "관리 제외한 폴더 안에 있음. 「관리 대상」 창의 「관리 제외」 탭에서 풀 수 있음"
+        self.add_repo(p)
+        return None
+
     def unregister(self, repo: Path) -> None:
-        """저장소를 관리 대상에서 뺀다. 관리 폴더 안의 저장소는 관리 제외에 넣는다. 파일은 건드리지 않는다."""
+        """저장소를 관리 대상에서 뺀다. 관리 폴더 안의 저장소는 관리 제외에 넣어 다시 찾지 않게 한다.
+
+        그룹 소속도 함께 지운다. 파일은 건드리지 않는다.
+        """
         p = real(repo)
         self.repos = [r for r in self.repos if r != p]
+        self.leave_groups(p)
         if self.covered(p):
             self.add_exclude(p)
 
@@ -132,6 +153,11 @@ class Config:
             g.repos.append(p)
         elif not on and p in g.repos:
             g.repos.remove(p)
+
+    def leave_groups(self, repo: Path) -> None:
+        p = str(real(repo))
+        for g in self.groups:
+            g.repos = [r for r in g.repos if r != p]
 
     def groups_of(self, repo: Path) -> list[str]:
         p = real(repo)
