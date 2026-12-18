@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -503,6 +504,7 @@ class MainWindow(QMainWindow):
 
         대상은 창과 같다: 체크한 저장소가 있으면 그것, 없으면 모든 저장소.
         정기작업이나 정기작업 전 확인이 돌고 있으면 확인하지 않고 예전처럼 창을 바로 연다.
+        확인 결과는 창에 넘겨, 최신인 저장소를 다시 원격 확인하지 않게 한다.
         """
         if self._batch_checking:
             return  # 확인하는 중. 끝나면 알리거나 창을 연다
@@ -513,6 +515,9 @@ class MainWindow(QMainWindow):
         home = self.home
         self._batch_checking = True
         self.statusBar().showMessage("일괄 작업 전에 저장소가 모두 최신인지 원격까지 확인하는 중…")
+        # 확인 결과를 창이 다시 쓸 수 있는 기한. 원격 확인 간격(끔이면 기본값)만큼, 확인을 시작한 때부터 센다
+        minutes = self.automation.remote_minutes or schedule.Automation().remote_minutes
+        fresh_until = time.monotonic() + minutes * 60
 
         def done(checks: list[S.Check] | None) -> None:
             self._batch_checking = False
@@ -520,12 +525,13 @@ class MainWindow(QMainWindow):
             if checks is not None and S.all_clean(checks):
                 QMessageBox.information(self, "일괄 작업", "모든 저장소가 최신이므로 수행할 작업이 없습니다.")
                 return
-            self._open_sync_dialog(checked)
+            self._open_sync_dialog(checked, checks, fresh_until)
 
         run_async(lambda: S.check_all(checked or G.find_repos(home)), done, lambda _msg: done(None), target=home)
 
-    def _open_sync_dialog(self, checked: list[Path]) -> None:
-        SyncDialog(self, self.home, checked).exec()
+    def _open_sync_dialog(self, checked: list[Path], checks: list[S.Check] | None = None,
+                          fresh_until: float = 0.0) -> None:
+        SyncDialog(self, self.home, checked, checks, fresh_until).exec()
         self.refresh()
         self.panel.reload()
 

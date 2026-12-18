@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTime, QUrl
@@ -207,11 +208,20 @@ class ConflictDialog(QDialog):
 
 
 class SyncDialog(QDialog):
-    """일괄 작업: 실행할 때마다 홈 폴더를 다시 훑어 고른 작업(동기화·pull·커밋·push)을 한다."""
+    """일괄 작업: 실행할 때마다 홈 폴더를 다시 훑어 고른 작업(동기화·pull·커밋·push)을 한다.
 
-    def __init__(self, parent, home: Path, checked: list[Path]):
+    checks 는 창을 열기 전에 원격까지 확인한 결과다. 있으면 최신(clean)이 아닌 저장소만 고르는 대상을
+    기본으로 두어, 최신인 저장소는 원격 확인(fetch)도 다시 하지 않는다. 건너뛸(skip)·확인 실패(unknown)
+    저장소는 최신인지 모르거나 결과 줄에 까닭이 나와야 하므로 함께 넣는다.
+    fresh_until(time.monotonic 기준)이 지나면 확인 결과를 믿지 않고 예전처럼 대상 전체를 확인하며 한다.
+    """
+
+    def __init__(self, parent, home: Path, checked: list[Path], checks: list[S.Check] | None = None,
+                 fresh_until: float = 0.0):
         super().__init__(parent)
         self.home, self.checked = home, checked
+        self.todo = [c.path for c in checks or [] if c.state != "clean"]
+        self.fresh_until = fresh_until
         self._stop = threading.Event()
         self._rows: dict[Path, QTreeWidgetItem] = {}
         self._results: dict[Path, S.SyncResult] = {}
@@ -228,7 +238,13 @@ class SyncDialog(QDialog):
         self.all_radio = QRadioButton("모든 저장소")
         self.checked_radio = QRadioButton(f"체크한 저장소 ({len(checked)}개)")
         self.checked_radio.setEnabled(bool(checked))
-        (self.checked_radio if checked else self.all_radio).setChecked(True)
+        pending = sum(c.state == "pending" for c in checks or [])
+        others = len(self.todo) - pending
+        self.todo_radio = QRadioButton(f"할 일 있는 저장소 ({pending}개"
+                                       + (f", 건너뜀·확인 실패 {others}개 포함)" if others else ")"))
+        self.todo_radio.setToolTip("창을 열기 전에 확인한 결과로 최신이 아닌 저장소만 합니다. 최신인 저장소는 원격 확인도 하지 않습니다.")
+        self.todo_radio.setVisible(bool(self.todo))
+        (self.todo_radio if self.todo else self.checked_radio if checked else self.all_radio).setChecked(True)
         self.start_btn = button("시작", self._start, "primary")
         self.stop_btn = button("중지", self._request_stop)
         self.stop_btn.setEnabled(False)
@@ -238,6 +254,7 @@ class SyncDialog(QDialog):
         form.addRow("작업", self.action)
         form.addRow("커밋 메시지", self.message)
         target = QHBoxLayout()
+        target.addWidget(self.todo_radio)
         target.addWidget(self.all_radio)
         target.addWidget(self.checked_radio)
         target.addStretch()
@@ -292,7 +309,13 @@ class SyncDialog(QDialog):
             warn(self, "일괄 작업", "커밋 메시지를 입력하세요.")
             return
         home = self.home
-        only = set(self.checked) if self.checked_radio.isChecked() else None
+        if self.todo_radio.isChecked() and time.monotonic() >= self.fresh_until:
+            # 확인한 지 오래되어 최신이던 저장소에도 원격 변경이 생겼을 수 있다. 확인했던 범위 전체로 되돌린다
+            self.todo_radio.setEnabled(False)
+            self.todo_radio.setToolTip("확인한 지 오래되어 쓸 수 없습니다. 창을 다시 열면 새로 확인합니다.")
+            (self.checked_radio if self.checked else self.all_radio).setChecked(True)
+        only = (set(self.todo) if self.todo_radio.isChecked()
+                else set(self.checked) if self.checked_radio.isChecked() else None)
         stop = self._stop
         stop.clear()
         self._rows.clear()

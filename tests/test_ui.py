@@ -818,7 +818,7 @@ def test_batch_button_says_all_up_to_date(window, world, monkeypatch):
     from repo_sync.ui import main_window as MW
     said, opened = [], []
     monkeypatch.setattr(MW.QMessageBox, "information", lambda *a: said.append(a[2]))
-    monkeypatch.setattr(window, "_open_sync_dialog", lambda checked: opened.append(checked))
+    monkeypatch.setattr(window, "_open_sync_dialog", lambda checked, *_: opened.append(checked))
     window.open_sync()
     wait(lambda: said or opened)
     assert said == ["모든 저장소가 최신이므로 수행할 작업이 없습니다."] and opened == []
