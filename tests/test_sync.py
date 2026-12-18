@@ -310,13 +310,32 @@ def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
     g(world.other, "pull", "-q")
     g(world.other, "config", "submodule.recurse", "true")
     write(world.other / "lib", "theme/.DS_Store", "x\n")
-    remote_change(world, "r.txt", "r\n")
+    write(world.other / "lib", "theme/notes.txt", "n\n")  # 부산물이 아닌 파일이 섞이면 부산물도 지우지 않는다
+    commit(world.mine, "r.txt", "r\n", "remote")  # other 가 받을 원격 변경
+    g(world.mine, "push", "-q")
     write(world.other, "local.txt", "l\n")
     r = S.sync_repo(world.other, MSG)
     assert r.outcome is Outcome.PARTIAL and r.steps == ["pull"]
-    assert "서브모듈 lib" in r.detail and "theme/.DS_Store" in r.detail and "커밋·push 는 하지 않음" in r.detail
+    assert "서브모듈 lib" in r.detail and "theme/notes.txt" in r.detail and "커밋·push 는 하지 않음" in r.detail
     assert (world.other / "r.txt").exists() and (world.other / "lib" / "theme" / ".DS_Store").exists()
+    assert (world.other / "lib" / "theme" / "notes.txt").exists()
     assert G.get_status(world.other).untracked == ["local.txt"]  # 커밋하지 않음
+
+
+def test_pull_clears_only_os_junk_from_submodule_folder(world):
+    """받지 않은 서브모듈 폴더에 OS 부산물과 빈 폴더만 남았으면 지우고 받으며, 지운 사실을 결과 글에 남긴다."""
+    _add_lib(world)
+    g(world.other, "pull", "-q")
+    g(world.other, "config", "submodule.recurse", "true")
+    write(world.other / "lib", ".DS_Store", "x\n")
+    write(world.other / "lib", "theme/.DS_Store", "x\n")
+    write(world.other / "lib", "theme/Thumbs.db", "x\n")
+    (world.other / "lib" / "empty").mkdir()
+    r = S.pull_repo(world.other)
+    assert r.outcome is Outcome.SUCCESS and r.steps[:2] == ["서브모듈 lib 폴더의 OS 부산물 3개 지움", "서브모듈 lib 받기"]
+    assert r.detail == "pull 완료 (서브모듈 lib 폴더의 OS 부산물 3개 지움)"
+    assert (world.other / "lib" / "l.txt").read_text() == "1\n"
+    assert not (world.other / "lib" / "theme").exists() and not (world.other / "lib" / "empty").exists()
 
 
 def test_pull_keeps_local_changes_in_submodule(world):

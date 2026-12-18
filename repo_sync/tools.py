@@ -134,7 +134,8 @@ def _tool(name: str, description: str, props: dict, read_only: bool = False) -> 
 _AFTER = ("저장소마다 차례로 하며, 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
           "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림. "
           "상위 저장소는 받았으나 서브모듈 일부를 받지 못하면(서브모듈의 커밋 안 된 변경과 겹침, 받지 않은 서브모듈 폴더에 남은 파일 등) "
-          "그 서브모듈은 손대지 않고 partial 을 돌려주며 동기화는 커밋·push 하지 않음. detail 을 사용자에게 그대로 전함")
+          "그 서브모듈은 손대지 않고 partial 을 돌려주며 동기화는 커밋·push 하지 않음. 받지 않은 서브모듈 폴더에 OS 부산물(.DS_Store, Thumbs.db, desktop.ini)과 "
+          "빈 폴더만 있으면 그것만 지우고 받으며 detail 에 적음. detail 을 사용자에게 그대로 전함")
 
 TOOLS = {t["name"]: t for t in (
     _tool("list", "홈 폴더 아래의 git 저장소 이름과 경로를 봄. 저장소 이름을 모를 때 먼저 씀. 아무것도 바꾸지 않음", {},

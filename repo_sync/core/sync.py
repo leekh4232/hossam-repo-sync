@@ -30,6 +30,10 @@ _SECRET_PATTERNS = [".env", ".env.*", "credentials.json", "token.json", "*.pem",
                     "id_rsa", "id_ed25519", "*.p12", "*.pfx"]
 _SECRET_ALLOWED = [".env.example", ".env.sample", ".env.template"]
 
+# 운영체제가 폴더에 저절로 만드는 파일. 받지 않은 서브모듈 폴더에 이것과 빈 폴더만 남았으면 지우고 받는다
+_OS_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}
+_JUNK_STEP = "OS 부산물"  # 부산물을 지운 단계 글에 들어가는 말. pull 결과 글에 그 단계를 옮겨 적을 때 찾는다
+
 
 class Outcome(Enum):
     SUCCESS = "성공"
@@ -217,9 +221,15 @@ def _pull_submodules(top: Path, repo: Path, message: str | None, steps: list[str
 
 def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str,
                     steps: list[str]) -> SyncResult | None:
-    """받지 않은 서브모듈을 받는다. 폴더에 파일이 남아 있으면 git 이 받지 못하므로 지우지 않고 알린다."""
+    """받지 않은 서브모듈을 받는다. 폴더에 파일이 남아 있으면 git 이 받지 못한다.
+
+    남은 것이 OS 부산물(_OS_JUNK)과 빈 폴더뿐이면 그것만 지우고 받는다. 다른 파일이 하나라도 있으면 아무것도 지우지 않고 알린다.
+    """
     if sub.initialized:
         return None
+    junk = _clear_os_junk(sub.dir)
+    if junk:
+        steps.append(f"서브모듈 {name} 폴더의 {_JUNK_STEP} {junk}개 지움")
     left = _leftovers(sub.dir)
     if left:
         shown = ", ".join(left[:3]) + (f" 외 {len(left) - 3}개" if len(left) > 3 else "")
@@ -231,6 +241,29 @@ def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str
         return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {r.message}", steps)
     steps.append(f"서브모듈 {name} 받기")
     return None
+
+
+def _clear_os_junk(folder: Path) -> int:
+    """폴더에 OS 부산물과 빈 폴더만 있으면 모두 지우고 지운 파일 수를 돌려준다. 다른 파일이 있으면 아무것도 지우지 않고 0."""
+    if not folder.is_dir():
+        return 0
+    entries = list(folder.rglob("*"))
+    files = [p for p in entries if p.is_symlink() or not p.is_dir()]  # 바로가기(심볼릭 링크)는 부산물이 아니다
+    if not entries or any(p.name not in _OS_JUNK for p in files):
+        return 0
+    try:
+        for f in files:
+            f.unlink()
+        for d in sorted((p for p in entries if p not in files), key=lambda p: len(p.parts), reverse=True):
+            d.rmdir()  # 안쪽부터. 그사이 새 파일이 생겨 비어 있지 않으면 멈추고, 남은 것은 _leftovers 가 알린다
+    except OSError:
+        pass
+    return len(files)
+
+
+def _junk_notes(steps: list[str]) -> str:
+    """OS 부산물을 지운 단계를 결과 글 끝에 붙일 꼴로. 없으면 빈 글."""
+    return "".join(f" ({s})" for s in steps if _JUNK_STEP in s)
 
 
 def _leftovers(folder: Path) -> list[str]:
@@ -428,7 +461,8 @@ def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncRe
         return stopped
     tail = ". 커밋·push 는 하지 않음" if message is not None else ""
     return SyncResult(repo, Outcome.PARTIAL,
-                      f"상위 저장소는 받았으나 서브모듈은 다 받지 못함 — {stopped.detail}{tail}", steps)
+                      f"상위 저장소는 받았으나 서브모듈은 다 받지 못함 — {stopped.detail}{tail}{_junk_notes(steps)}",
+                      steps)
 
 
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
@@ -481,7 +515,8 @@ def pull_repo(repo: Path | str) -> SyncResult:
         stopped = submodule_blocker(repo, repo, secrets=False) or _fetch_and_pull(repo, None, steps)
         if stopped:
             return stopped
-        return SyncResult(repo, Outcome.SUCCESS, "pull 완료" if steps else "이미 최신", steps)
+        done = "pull 완료" if steps else "이미 최신"
+        return SyncResult(repo, Outcome.SUCCESS, done + _junk_notes(steps), steps)
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
 
