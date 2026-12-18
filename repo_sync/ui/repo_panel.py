@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDia
                                QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
+from ..core import claude
 from ..core import git as G
 from ..core import github as GH
 from ..core import gitignore
@@ -99,6 +100,7 @@ def _file_item(change: G.FileChange) -> QListWidgetItem:
 class ChangesTab(QWidget):
     changed = Signal()
     pushRequested = Signal()
+    _PLACEHOLDER = "커밋 메시지"
 
     def __init__(self):
         super().__init__()
@@ -141,7 +143,7 @@ class ChangesTab(QWidget):
         split.addWidget(self.diff)
         split.setSizes([220, 320])
 
-        self.message = QLineEdit(placeholderText="커밋 메시지")
+        self.message = QLineEdit(placeholderText=self._PLACEHOLDER)
         self.message.returnPressed.connect(self._commit)
         self.amend = QCheckBox("직전 커밋 고치기")
         self.amend.setToolTip("새 커밋을 만들지 않고 방금 만든 커밋의 메시지를 고치거나 스테이지한 파일을 더합니다. "
@@ -307,6 +309,9 @@ class ChangesTab(QWidget):
         if not amend and self.staged.count() == 0:
             warn(self, "커밋", "스테이지된 파일이 없습니다. 커밋할 파일을 먼저 스테이지하세요.")
             return
+        if not amend and not self.message.text().strip() and claude.enabled():
+            self._write_message(push)
+            return
         try:
             (G.amend if amend else G.commit)(self.repo, self.message.text())
             self.message.clear()
@@ -317,6 +322,21 @@ class ChangesTab(QWidget):
         self.changed.emit()
         if push:
             self.pushRequested.emit()
+
+    def _write_message(self, push: bool) -> None:
+        """메시지 칸이 비었으면 Claude Code 가 쓴 메시지(받지 못하면 기본 메시지)로 커밋한다."""
+        repo = self.repo
+        self.message.setEnabled(False)
+        self.message.setPlaceholderText("Claude Code 가 커밋 메시지를 쓰는 중…")
+
+        def done(text: str | None) -> None:
+            self.message.setEnabled(True)
+            self.message.setPlaceholderText(self._PLACEHOLDER)
+            if self.repo == repo:
+                self.message.setText(text or S.default_commit_message())
+                self._commit(push)
+
+        run_async(lambda: claude.commit_message(repo), done, lambda _msg: done(None), target=repo)
 
 
 class GitignoreTab(QWidget):

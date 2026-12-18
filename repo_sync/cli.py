@@ -48,7 +48,8 @@ def _parser() -> _Parser:
         a.add_argument("repos", nargs="*", metavar="저장소", help="작업할 저장소 이름(홈 폴더 기준) 또는 경로")
         a.add_argument("--all", action="store_true", help="홈 폴더의 모든 저장소")
         if "message" in tool["inputSchema"]["properties"]:
-            a.add_argument("-m", "--message", help="커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>)")
+            a.add_argument("-m", "--message", help="커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>), "
+                           "환경설정에서 Claude Code 로 쓰기를 켰으면 Claude Code 가 씀")
     sub.add_parser("mcp", help="Claude Code·Codex 가 연결하는 MCP 서버(표준 입출력)")
     sub.add_parser("help", help="이 도움말")
     return p

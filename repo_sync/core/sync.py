@@ -17,7 +17,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from . import journal, lock, schedule, submodule
+from . import claude, journal, lock, schedule, submodule
 from .batch import PARALLEL, run_many
 from .git import (TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
                   head_pushed, in_progress, is_binary, skip_reason)
@@ -65,6 +65,15 @@ def machine_name() -> str:
 def default_commit_message(now: datetime | None = None) -> str:
     now = now or datetime.now()
     return f"auto commit {now:%Y-%m-%d %H:%M} ({machine_name()})"
+
+
+def new_commit_message() -> str:
+    """메시지를 따로 주지 않은 커밋에 넘길 값.
+
+    Claude Code 로 쓰기를 켰고 claude 가 있으면 빈 글자를 돌려준다. 빈 메시지는 commit_all 이 커밋할 때
+    Claude Code 에게 받고, 받지 못하면 기본 메시지로 채운다.
+    """
+    return "" if claude.enabled() else default_commit_message()
 
 
 # ---------------------------------------------------------------- 상태 파일
@@ -138,13 +147,15 @@ def stale_submodules(repo: Path | str) -> list[str]:
 
 
 def commit_all(repo: Path | str, message: str) -> bool:
-    """변경을 모두 커밋한다. 커밋할 것이 없었으면 False."""
+    """변경을 모두 커밋한다. 커밋할 것이 없었으면 False. message 가 비어 있으면 new_commit_message 를 본다."""
     stale = stale_submodules(repo)
     git(repo, "add", "-A")
     if stale:
         git_run(repo, "reset", "-q", "--", *stale)
     if git_run(repo, "diff", "--cached", "--quiet").ok:
         return False
+    if not message:
+        message = claude.commit_message(repo) or default_commit_message()
     git(repo, "commit", "-q", "-m", message)
     return True
 
@@ -631,7 +642,7 @@ def run_action(repo: Path | str, action: str, message: str, auto: bool = False) 
 
 
 def sync_all(home: Path | str, progress=None, stop=None, only: set[Path] | None = None) -> list[SyncResult]:
-    """홈 폴더의 모든 저장소를 동기화한다(정기작업). 커밋 메시지는 기본값을 쓴다.
+    """홈 폴더의 모든 저장소를 동기화한다(정기작업). 커밋 메시지는 기본값(또는 Claude Code)을 쓴다.
 
     only 가 있으면 그 안에 든 저장소만 한다(정기작업 전 확인에서 최신이 아니던 저장소).
     서로 상관없는 저장소는 동시에 한다(core.batch).
@@ -639,7 +650,7 @@ def sync_all(home: Path | str, progress=None, stop=None, only: set[Path] | None 
     stop(threading.Event) 이 켜지면 새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 멈춘다.
     """
     from .git import find_repos
-    message = default_commit_message()
+    message = new_commit_message()
     repos = [r for r in find_repos(home) if only is None or r in only]
     finished = 0
 

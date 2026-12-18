@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import autostart
+from ..core import claude
 from ..core import create as C
 from ..core import git as G
 from ..core import github as GH
@@ -234,7 +235,7 @@ class SyncDialog(QDialog):
         for key, (text, _needs_message) in S.ACTIONS.items():
             self.action.addItem(text, key)
         self.action.currentIndexChanged.connect(self._action_changed)
-        self.message = QLineEdit(S.default_commit_message())
+        self.message = QLineEdit(S.new_commit_message(), placeholderText="비워 두면 Claude Code 가 저장소마다 씀")
         self.all_radio = QRadioButton("모든 저장소")
         self.checked_radio = QRadioButton(f"체크한 저장소 ({len(checked)}개)")
         self.checked_radio.setEnabled(bool(checked))
@@ -305,7 +306,7 @@ class SyncDialog(QDialog):
     def _start(self) -> None:
         action = self._action = self.action.currentData()
         message = self.message.text().strip()
-        if S.ACTIONS[action][1] and not message:
+        if S.ACTIONS[action][1] and not message and not claude.enabled():
             warn(self, "일괄 작업", "커밋 메시지를 입력하세요.")
             return
         home = self.home
@@ -969,7 +970,7 @@ class JournalDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    """환경설정: 자동 시작·트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리, 업데이트."""
+    """환경설정: 자동 시작·트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리, 커밋 메시지, 업데이트."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -998,6 +999,10 @@ class SettingsDialog(QDialog):
         self.prefer = self._combo(schedule.CONFLICT_SIDES, a.conflict_prefer)
         self.update_check = QCheckBox("시작할 때 업데이트 확인")
         self.update_check.setChecked(a.update_check)
+        found = claude.find()  # 설치되어 있지 않으면 켤 수 없다
+        self.claude_message = QCheckBox("Claude Code로 커밋 메시지 쓰기")
+        self.claude_message.setChecked(a.claude_message and found is not None)
+        self.claude_message.setEnabled(found is not None)
         self.remote.toggled.connect(lambda *_: self._sync_enabled())
         for w in (self.mode, self.conflict):
             w.currentIndexChanged.connect(lambda *_: self._sync_enabled())
@@ -1031,6 +1036,16 @@ class SettingsDialog(QDialog):
                              "양쪽 것이 모두 들어갑니다. 2단계부터는 겹친 부분을 「우선할 쪽」 것으로 정하므로 "
                              "반대쪽 변경이 결과에서 빠집니다(커밋 기록에는 남습니다). "
                              "수준 밖의 충돌은 지금처럼 멈추고 직접 고르게 합니다."))
+        commit = QGroupBox("커밋 메시지")
+        ml = QFormLayout(commit)
+        ml.addRow(self.claude_message)
+        ml.addRow(self._note(
+            "메시지를 따로 주지 않은 커밋(창의 커밋·동기화, 정기작업, MCP·명령줄)에서 이 컴퓨터에 로그인한 "
+            "Claude Code(claude -p)가 저장소의 최근 커밋 말투에 맞춰 메시지를 씁니다. API 키는 쓰지 않습니다. "
+            + (f"찾은 claude: {found}. " if found else "지금은 Claude Code가 설치되어 있지 않아 켤 수 없습니다. ")
+            + "Claude Code 를 찾지 못하거나 실패하거나 "
+            f"{claude.TIMEOUT}초 안에 끝나지 않으면 기본 메시지(auto commit 날짜 시각)로 커밋합니다. "
+            "비밀 파일로 보이는 파일의 내용은 보내지 않습니다."))
         update = QGroupBox("업데이트")
         ul = QFormLayout(update)
         check = QHBoxLayout()
@@ -1047,7 +1062,7 @@ class SettingsDialog(QDialog):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(0, 0, 12, 0)
         bl.setSpacing(12)
-        for box in (general, refresh, sync, conflict, update):
+        for box in (general, refresh, sync, conflict, commit, update):
             bl.addWidget(box)
         bl.addStretch()
         self.scroll = QScrollArea()
@@ -1105,7 +1120,8 @@ class SettingsDialog(QDialog):
             tray=self.tray.isChecked(),
             conflict_auto=self.conflict.currentData(),
             conflict_prefer=self.prefer.currentData(),
-            update_check=self.update_check.isChecked())
+            update_check=self.update_check.isChecked(),
+            claude_message=self.claude_message.isChecked())
 
     def _save(self) -> None:
         if self.autostart.isChecked() != self._autostart:

@@ -1,4 +1,4 @@
-"""환경설정(트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리)과 정기작업을 할 때가 됐는지 판단하는 규칙."""
+"""환경설정(트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리, Claude Code 커밋 메시지)과 정기작업을 할 때가 됐는지 판단하는 규칙."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
@@ -30,6 +30,7 @@ class Automation:
     conflict_auto: str = "off"
     conflict_prefer: str = "ours"  # 2·3단계에서 겹친 부분을 어느 쪽 것으로 정할지
     update_check: bool = True  # 프로그램을 시작할 때 새 버전이 나왔는지 확인한다
+    claude_message: bool = False  # 메시지를 주지 않은 커밋은 Claude Code(claude -p)가 메시지를 쓴다
 
 
 def load() -> Automation:

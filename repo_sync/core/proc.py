@@ -32,17 +32,22 @@ class Result:
         return (self.err.strip() or self.text.strip() or f"종료 코드 {self.code}")
 
 
-def build_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+def build_env(extra: dict[str, str | None] | None = None) -> dict[str, str]:
+    """extra 의 값이 None 인 변수는 지운다."""
     env = os.environ.copy()
     if sys.platform == "darwin":
         parts = env.get("PATH", "").split(os.pathsep)
         env["PATH"] = os.pathsep.join(parts + [p for p in _MAC_EXTRA_PATHS if p not in parts])
-    env.update(extra or {})
+    for key, value in (extra or {}).items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
     return env
 
 
 def run(args: list[str], cwd: str | None = None, input: bytes | None = None,
-        timeout: float | None = None, env: dict[str, str] | None = None, on_err=None) -> Result:
+        timeout: float | None = None, env: dict[str, str | None] | None = None, on_err=None) -> Result:
     """on_err 를 주면 명령이 도는 동안 stderr 조각(bytes)이 나올 때마다 부른다. 이때 input 은 쓸 수 없다."""
     kwargs = {}
     if sys.platform == "win32":

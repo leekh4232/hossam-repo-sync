@@ -593,9 +593,12 @@ class MainWindow(QMainWindow):
         """저장소 하나에 작업(동기화·pull·커밋·push·커밋+push)을 한다."""
         name, needs_message = S.ACTIONS[action]
         if needs_message and message is None:
-            message, ok = QInputDialog.getText(self, f"{repo.name} — {name}", "커밋 메시지",
-                                               QLineEdit.EchoMode.Normal, S.default_commit_message())
-            if not ok or not message.strip():
+            prefill = S.new_commit_message()
+            message, ok = QInputDialog.getText(
+                self, f"{repo.name} — {name}",
+                "커밋 메시지" if prefill else "커밋 메시지 (비워 두면 Claude Code 가 씀)",
+                QLineEdit.EchoMode.Normal, prefill)
+            if not ok or (prefill and not message.strip()):
                 return
         message = (message or "").strip()
         # 저장소 하나를 직접 고른 push 는 추적 브랜치가 없으면 origin 에 올리며 추적을 건다

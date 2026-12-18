@@ -100,12 +100,12 @@ def run(home: Path, action: str, names: list[str] | None = None, all_repos: bool
     needs_message = S.ACTIONS[action][1]
     repos = pick(home, names or [], all_repos)
     if needs_message:
-        message = (message or "").strip() or S.default_commit_message()
+        message = (message or "").strip() or S.new_commit_message()
     shown = (lambda r: on_result(_result_dict(home, r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
     results = [_result_dict(home, r) for r in done]
     summary = {o: sum(r["outcome"] == o for r in results) for o in (x.name.lower() for x in S.Outcome)}
-    return {"action": action, "message": message if needs_message else None,
+    return {"action": action, "message": (message or "(Claude Code 가 저장소마다 씀)") if needs_message else None,
             "summary": summary, "results": results}
 
 
@@ -117,7 +117,8 @@ def _repos(what: str) -> dict:
 
 
 _ALL = {"type": "boolean", "description": "true 면 홈 폴더의 모든 저장소. repos 와 함께 주지 않음"}
-_MESSAGE = {"type": "string", "description": "커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>)"}
+_MESSAGE = {"type": "string", "description": "커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>). "
+            "환경설정에서 「Claude Code로 커밋 메시지 쓰기」를 켰고 claude 가 설치되어 있으면 Claude Code 가 씀"}
 
 
 def _tool(name: str, description: str, props: dict, read_only: bool = False) -> dict:
