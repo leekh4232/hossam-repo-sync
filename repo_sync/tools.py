@@ -104,8 +104,7 @@ def run(home: Path, action: str, names: list[str] | None = None, all_repos: bool
     shown = (lambda r: on_result(_result_dict(home, r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
     results = [_result_dict(home, r) for r in done]
-    summary = {o: sum(r["outcome"] == o for r in results)
-               for o in ("success", "skipped", "failed", "conflict", "partial")}
+    summary = {o: sum(r["outcome"] == o for r in results) for o in (x.name.lower() for x in S.Outcome)}
     return {"action": action, "message": message if needs_message else None,
             "summary": summary, "results": results}
 
