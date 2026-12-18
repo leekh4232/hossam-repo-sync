@@ -189,6 +189,14 @@ class Config:
                 add(repo)
         return out
 
+    def missing(self) -> list[tuple[str, Path]]:
+        """폴더가 없어(지웠거나 옮겼거나 외장 디스크를 뺐거나) managed() 가 건너뛰는 관리 폴더·개별 저장소.
+
+        (종류, 경로) 목록. 등록은 그대로 두고 화면에 알리기만 하며, 경로가 다시 생기면 빠진다.
+        """
+        return ([("관리 폴더", r) for r in self.roots if not r.is_dir()]
+                + [("개별 저장소", r) for r in self.repos if not r.is_dir()])
+
     def targets(self, groups: list[str] | None = None) -> list[Path]:
         """작업할 저장소. groups 가 None 이면 관리 대상 전부, 아니면 그 그룹들의 합집합(한 저장소는 한 번만)."""
         repos = self.managed()

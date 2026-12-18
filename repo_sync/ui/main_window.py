@@ -223,16 +223,16 @@ class MainWindow(QMainWindow):
             with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
                 if fetch:
                     list(pool.map(S.fetch_repo, repos))
-                return list(pool.map(G.get_status, repos))
+                return list(pool.map(G.get_status, repos)), config.missing()
 
-        run_async(work, lambda statuses: self._scanned(scan_id, statuses),
+        run_async(work, lambda result: self._scanned(scan_id, *result),
                   lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"),
                   target=self._targets() if fetch else None)
 
-    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus]) -> None:
+    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[tuple[str, Path]]) -> None:
         if scan_id != self._scan_id:
             return  # 더 새로운 훑기가 진행 중
-        self.explorer.set_repos(statuses)
+        self.explorer.set_repos(statuses, missing)
         self._show_summary()
         if self.panel.repo and self.panel.repo not in self.explorer.statuses:
             self.panel.set_repo(None)

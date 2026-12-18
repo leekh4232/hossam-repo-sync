@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPen, QPixmap
 
 from ..core import settings
+from .common import ORANGE
 
 _DARK = dict(bg="#14161b", surface="#1c1f26", field="#171a20", raised="#262a33", hover="#2a2f3a",
              border="#2e333e", text="#e7e9ee", muted="#8b93a1", accent="#5b8def",
@@ -118,8 +119,8 @@ def apply(app) -> None:
     QGuiApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: _restyle(app))
 
 
-def _icon(name: str, color: str, points: list[tuple[int, int]]) -> str:
-    """스타일시트에 넣을 작은 그림(꺾은선). 스타일시트는 그림 파일만 받으므로 한 번 그려 저장해 둔다."""
+def _icon(name: str, color: str, *lines: list[tuple[int, int]]) -> str:
+    """스타일시트에 넣을 작은 그림(꺾은선 여러 개). 스타일시트는 그림 파일만 받으므로 한 번 그려 저장해 둔다."""
     path = settings.config_dir() / f"{name}.png"
     if not path.exists():
         pix = QPixmap(30, 30)
@@ -128,11 +129,18 @@ def _icon(name: str, color: str, points: list[tuple[int, int]]) -> str:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(color), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                             Qt.PenJoinStyle.RoundJoin))
-        painter.drawPolyline([QPointF(x, y) for x, y in points])
+        for points in lines:
+            painter.drawPolyline([QPointF(x, y) for x, y in points])
         painter.end()
         path.parent.mkdir(parents=True, exist_ok=True)
         pix.save(str(path))
     return path.as_posix()
+
+
+def warning_icon() -> QIcon:
+    """없는 폴더 표시(세모 안 느낌표). 주황은 밝은·어두운 바탕 어디에서나 읽혀 모드마다 따로 그리지 않는다."""
+    return QIcon(_icon("warning", ORANGE.name(), [(15, 4), (27, 25), (3, 25), (15, 4)], [(15, 11), (15, 17)],
+                       [(15, 21), (15, 22)]))
 
 
 def _restyle(app) -> None:

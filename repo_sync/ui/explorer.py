@@ -16,6 +16,7 @@ from ..core import repos as R
 from ..core.git import RepoStatus, ignore_choices, is_tracked, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, run_async
+from .theme import warning_icon
 
 _PATH = Qt.ItemDataRole.UserRole
 
@@ -79,6 +80,7 @@ class Explorer(QWidget):
         self.config = R.Config()
         self.root: Path | None = None  # None 이면 저장소 목록
         self.statuses: dict[Path, RepoStatus] = {}
+        self.missing: list[tuple[str, Path]] = []  # 폴더가 없는 관리 폴더·개별 저장소. 경고 줄로만 보인다
         self.checked: set[Path] = set()
         self._history: list[Path | None] = []
         self._repo: Path | None = None
@@ -172,14 +174,20 @@ class Explorer(QWidget):
             self._apply_filter()
             return
         self.statuses = {}
+        self.missing = []
         self.checked.clear()
         self._history.clear()
         self.root = None
         self._populate()
 
-    def set_repos(self, statuses: list[RepoStatus]) -> None:
-        """새로 훑은 결과를 반영한다. 저장소 구성이 같으면 펼친 상태를 유지하고 상태 글자만 바꾼다."""
-        same = list(self.statuses) == [s.path for s in statuses]
+    def set_repos(self, statuses: list[RepoStatus], missing: list[tuple[str, Path]] | None = None) -> None:
+        """새로 훑은 결과를 반영한다. 저장소 구성이 같으면 펼친 상태를 유지하고 상태 글자만 바꾼다.
+
+        missing 은 폴더가 없는 관리 폴더·개별 저장소다. None 이면 지금 것을 그대로 둔다.
+        """
+        same = list(self.statuses) == [s.path for s in statuses] and missing in (None, self.missing)
+        if missing is not None:
+            self.missing = missing
         self.statuses = {s.path: s for s in statuses}
         self.checked &= set(self.statuses)
         if same:
@@ -208,9 +216,14 @@ class Explorer(QWidget):
     def _apply_filter(self) -> None:
         if self.root is not None:
             return
+        # 없는 폴더 줄은 이름으로 찾을 때와 「모든 저장소」·「손볼 저장소」에서만 보인다
+        word = self.search.text().strip().lower()
+        show_missing = self.filter.currentIndex() <= 1
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
-            item.setHidden(not self._visible(item.data(0, _PATH)))
+            path = item.data(0, _PATH)
+            item.setHidden(not (self._visible(path) if path is not None
+                                else show_missing and word in item.text(0).lower()))
         self._sync_check_all()
 
     def drop_repo(self, repo: Path) -> None:
@@ -259,6 +272,8 @@ class Explorer(QWidget):
                 item.setCheckState(0, Qt.CheckState.Checked if path in self.checked
                                    else Qt.CheckState.Unchecked)
                 self.tree.addTopLevelItem(item)
+            for kind, path in self.missing:
+                self.tree.addTopLevelItem(self._missing_item(kind, path))
         else:
             for item in self._entries(self.root):
                 self.tree.addTopLevelItem(item)
@@ -285,6 +300,17 @@ class Explorer(QWidget):
         if is_dir:
             item.addChild(QTreeWidgetItem(["…"]))  # 펼칠 때 실제 내용으로 바꾼다
         self._paint_status(item)
+        return item
+
+    def _missing_item(self, kind: str, path: Path) -> QTreeWidgetItem:
+        """폴더가 없는 등록 경로의 경고 줄. 경로를 담지 않아 고르기·열기·오른쪽 클릭 메뉴·체크에서 빠진다."""
+        item = QTreeWidgetItem([path.name or str(path), ""])
+        item.setIcon(0, warning_icon())
+        item.setData(1, BADGES, [("폴더 없음", ORANGE)])
+        tip = (f"폴더를 찾을 수 없음: {path}\n{kind}로 등록되어 있지만 폴더가 없어 동기화·상태 확인에서 건너뜁니다.\n"
+               "폴더가 다시 생기면 새로 고칠 때 경고가 사라집니다. 등록은 「관리 대상」에서 풀 수 있습니다.")
+        for col in range(self.tree.columnCount()):
+            item.setToolTip(col, tip)
         return item
 
     def _entries(self, folder: Path) -> list[QTreeWidgetItem]:
@@ -540,7 +566,7 @@ class Explorer(QWidget):
         self._filling = True
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
-            if item.isHidden():
+            if item.isHidden() or item.data(0, _PATH) is None:  # 없는 폴더 줄은 체크하지 않는다
                 continue
             (self.checked.add if on else self.checked.discard)(item.data(0, _PATH))
             item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
