@@ -37,7 +37,7 @@ def window(app, world, monkeypatch):
     monkeypatch.setattr(dialogs, "warn", lambda *a: None)
     w = MainWindow(world.home)
     # 정기작업 전의 최신 확인을 화면 스레드에서 바로 끝내, 물음 창이 곧바로 뜨게 한다
-    w._check_pending = lambda home, done: done(S.check_all(G.find_repos(home)))
+    w._check_pending = lambda repos, done: done(S.check_all(repos()))
     wait(lambda: len(w.explorer.statuses) == 1 and w.gh_state is not None)
     yield w
     QThreadPool.globalInstance().waitForDone()
@@ -287,7 +287,7 @@ def test_actions_tab_follows_runs_and_reruns(window, world, monkeypatch):
 
 
 def run_sync(window, world, action="sync"):
-    dialog = dialogs.SyncDialog(window, world.home, [])
+    dialog = dialogs.SyncDialog(window, window.config, [])
     dialog.action.setCurrentIndex(dialog.action.findData(action))
     dialog.message.setText("sync from ui")
     dialog._start()
@@ -600,7 +600,7 @@ def test_journal_dialog_and_ignore_menu(window, world, monkeypatch):
     wait(lambda: "성공" in window.statusBar().currentMessage())
     window.run_repo_action(world.mine, "push")
     wait(lambda: len(journal.load()) == 2)
-    d = dialogs.JournalDialog(window, world.home)
+    d = dialogs.JournalDialog(window, window.config)
     assert d.tree.topLevelItemCount() == 2
     row = d.tree.topLevelItem(1)
     assert (row.text(1), row.text(2), row.text(3)) == ("mine", "커밋 + Push", "성공")
@@ -1060,7 +1060,7 @@ def said():
 
 
 def test_one_bar_in_batch(two_repos, world, slow_push):
-    d = dialogs.SyncDialog(two_repos, world.home, [])
+    d = dialogs.SyncDialog(two_repos, two_repos.config, [])
     d.setModal(True)
     d.show()
     d._start()

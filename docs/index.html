@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hossam Repo Sync | git 저장소를 한 화면에서 관리하는 프로그램</title>
-<meta name="description" content="홈 폴더 안의 git 저장소를 모두 찾아 한 화면에 보여 주고, 버튼 한 번으로 pull, 커밋, push까지 합니다. macOS와 Windows에서 쓸 수 있습니다.">
+<meta name="description" content="여러 관리 폴더와 따로 등록한 git 저장소를 모두 찾아 한 화면에 보여 주고, 버튼 한 번으로 pull, 커밋, push까지 합니다. macOS와 Windows에서 쓸 수 있습니다.">
 <link rel="canonical" href="https://hrs.hossam.kr/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ko_KR">
@@ -39,7 +39,7 @@
   <section class="container hero">
     <div>
       <h1>흩어진 저장소를 한 번에 동기화</h1>
-      <p class="lead">폴더 안의 git 저장소를 모두 찾아 pull, 커밋, push를 한꺼번에 합니다.</p>
+      <p class="lead">여러 폴더의 git 저장소를 모두 찾아 pull, 커밋, push를 한꺼번에 합니다. 그룹으로 묶어 필요한 저장소만 동기화할 수도 있습니다.</p>
       <div class="actions">
         <a class="btn btn--primary" id="download" href="#install">내려받기</a>
         <a class="btn" href="https://github.com/leekh4232/hossam-repo-sync#readme">사용 설명서</a>
@@ -125,6 +125,18 @@
   </section>
 
   <section class="container section rules">
+    <div><h2>관리 대상과 그룹</h2><p class="sub">흩어진 저장소를 한 목록으로 모으고, 묶어서 다룹니다.</p></div>
+    <dl>
+      <div><dt>관리 폴더 여러 곳</dt><dd>저장소가 모인 폴더를 여러 곳 등록합니다. 앱 밖에서 새로 받은 저장소도 새로 고칠 때 바로 목록에 들어옵니다.</dd></div>
+      <div><dt>개별 저장소</dt><dd>홈 폴더 바로 아래처럼 관리 폴더 밖에 있는 저장소는 하나씩 등록합니다. 등록을 풀어도 폴더와 파일은 지우지 않습니다.</dd></div>
+      <div><dt>관리 제외</dt><dd>워크트리를 모아 둔 폴더처럼 보지 않을 경로를 빼 둡니다. 심볼릭 링크로 같은 저장소를 두 번 가리켜도 목록에는 한 번만 나옵니다.</dd></div>
+      <div><dt>그룹</dt><dd>저장소를 그룹으로 묶어 그룹만 일괄 작업하거나 걸러 봅니다. 한 저장소를 여러 그룹에 넣어도 한 번의 실행에서는 한 번만 동기화합니다.</dd></div>
+      <div><dt>그룹별 자동 동기화</dt><dd>그룹마다 간격이나 시각을 정해 자동으로 동기화합니다. 기본값은 꺼짐이며, 직접 켠 그룹만 움직입니다.</dd></div>
+      <div><dt>기존 설정 그대로</dt><dd>예전에 고른 홈 폴더는 첫 관리 폴더로 그대로 이어지고, 켜 두었던 정기작업도 바뀌지 않습니다.</dd></div>
+    </dl>
+  </section>
+
+  <section class="container section rules">
     <div><h2>안전장치</h2><p class="sub">멈춰야 할 때는 멈춥니다.</p></div>
     <dl>
       <div><dt>비밀 파일</dt><dd><code>.env</code>나 <code>*.pem</code> 같은 파일이 새로 보이면 그 저장소는 자동으로 커밋하지 않습니다.</dd></div>
@@ -148,7 +160,7 @@
   <section class="container section rules">
     <div><h2>명령줄과 AI</h2><p class="sub">창 없이도, AI에게 시켜도 같은 기능을 씁니다.</p></div>
     <dl>
-      <div><dt>명령줄</dt><dd><code>status</code>, <code>sync</code>, <code>pull</code>, <code>push</code> 같은 명령으로 창과 같은 일을 합니다. <code>--json</code> 결과와 종료 코드로 스크립트에서도 씁니다.</dd></div>
+      <div><dt>명령줄</dt><dd><code>status</code>, <code>sync</code>, <code>pull</code>, <code>push</code> 같은 명령으로 창과 같은 일을 합니다. <code>--json</code> 결과와 종료 코드로 스크립트에서도 씁니다. <code>--group</code>으로 그룹 단위로도 고릅니다.</dd></div>
       <div><dt>AI 연결</dt><dd>Claude Code·Codex에 MCP 서버로 등록하면 AI가 git 명령 대신 이 프로그램으로 저장소를 다룹니다. 「MCP 등록」 단추로 이 컴퓨터의 AI 도구에 바로 등록하고, 앱을 업데이트해도 떠 있던 연결이 끊기지 않습니다.</dd></div>
       <div><dt>겹치지 않게</dt><dd>창과 명령이 같은 저장소를 동시에 작업하지 않습니다. 강제 push나 변경 버리기는 명령과 AI에 없습니다.</dd></div>
     </dl>

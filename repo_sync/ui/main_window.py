@@ -18,16 +18,16 @@ from ..core import git as G
 from ..core import github as GH
 from ..core import journal
 from ..core import remove
+from ..core import repos as R
 from ..core import schedule
-from ..core import settings
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
 from ..core.batch import PARALLEL
 from ..core.sync import Outcome
 from .common import app_icon, button, is_busy, label, run_async, warn
-from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, McpDialog, QuitSyncDialog,
-                      SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
+from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, ManageDialog, McpDialog,
+                      QuitSyncDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
@@ -36,9 +36,9 @@ from .transfer_bar import Task, TransferBar
 class MainWindow(QMainWindow):
     RETRY_WAIT_MS = 30_000  # 정기작업 전 원격 확인에 실패했을 때 다시 확인하기까지 기다리는 시간
 
-    def __init__(self, home: Path):
+    def __init__(self, home: Path | None):
         super().__init__()
-        self.home = home
+        self.config = R.load(home)  # 관리 대상. 관리 폴더를 저장한 적이 없으면 home 하나가 관리 폴더다
         self.gh_state: tuple[bool, str] | None = None
         self.version = __version__
         self._update_checking = False
@@ -60,11 +60,12 @@ class MainWindow(QMainWindow):
             ("SSH 키", "SSH 키(인증서)를 만들거나 사용할 키를 지정", self.open_ssh, ""),
             ("MCP 등록", "이 컴퓨터의 AI 도구(Claude Code·Codex)가 이 앱을 MCP 서버(hrs)로 쓰게 등록하거나 등록을 풂",
              self.open_mcp, ""),
-            ("홈 폴더 변경", "관리할 홈 폴더를 바꿈", self.choose_home, ""),
-            ("새로 고침", "홈 폴더를 다시 훑고, 모든 저장소를 fetch 해 원격과의 앞섬·뒤처짐도 새로 계산",
+            ("관리 대상", "관리 폴더(여러 곳)·개별 저장소·관리 제외 경로와 그룹을 정함. 등록을 풀어도 파일은 지우지 않음",
+             self.open_manage, ""),
+            ("새로 고침", "관리 폴더를 다시 훑고, 모든 저장소를 fetch 해 원격과의 앞섬·뒤처짐도 새로 계산",
              lambda: self.refresh(fetch=True), ""),
-            ("↓  클론", "원격 저장소를 홈 폴더로 받기", self.open_clone, ""),
-            ("＋  새 저장소", "홈 폴더에 새 저장소 만들기", self.open_create, ""),
+            ("↓  클론", "원격 저장소를 관리 폴더로 받기", self.open_clone, ""),
+            ("＋  새 저장소", "관리 폴더에 새 저장소 만들기", self.open_create, ""),
             ("⟳  일괄 작업", "모든(또는 체크한) 저장소를 동기화·pull·커밋·push", self.open_sync, "primary"),
         ):
             b = button(text, lambda _checked=False, s=slot: s(), kind)
@@ -98,6 +99,8 @@ class MainWindow(QMainWindow):
         self.explorer.deleteRequested.connect(self.delete_repo)
         self.explorer.discardRequested.connect(self.discard_file)
         self.explorer.ignoreRequested.connect(self.ignore_file)
+        self.explorer.groupToggled.connect(self.set_group_member)
+        self.explorer.unregisterRequested.connect(self.unregister_repo)
         self._deleting = False
 
         self._sync_task = Task("정기작업")
@@ -122,6 +125,8 @@ class MainWindow(QMainWindow):
         self._check_reason = ""  # 정기작업을 묻는 까닭(할 일이 있거나 확인에 실패한 저장소)
         self._check_todo: tuple[set[Path], float] | None = None  # 정기작업 전 확인에서 최신이 아니던 저장소, 그 결과를 믿을 기한
         self._batch_checking = False  # 일괄 작업 창을 열기 전에 저장소가 모두 최신인지 확인하는 중
+        self._group_checked: dict[str, datetime] = {}  # 그룹 이름 → 그룹 자동 동기화를 마지막으로 확인한 시각
+        self._group_base = datetime.now()  # 그룹을 아직 확인한 적이 없을 때의 기준 시각
         self._timer = QTimer(self)
         self._timer.setInterval(30_000)
         self._timer.timeout.connect(self.automation_tick)
@@ -137,36 +142,72 @@ class MainWindow(QMainWindow):
         QApplication.instance().setQuitOnLastWindowClosed(False)  # 끝내는 것은 quit() 이 맡는다
         self._apply_tray()
 
-    # ------------------------------------------------------------ 홈 폴더와 훑기
+    # ------------------------------------------------------------ 관리 대상과 훑기
 
     def _apply_home(self) -> None:
-        self.home_label.setText(f"홈 폴더  {self.home}")
-        self.home_label.setToolTip(str(self.home))
-        self.explorer.set_home(self.home)
+        self._show_config()
+        self.explorer.set_config(self.config)
         self.refresh()
 
-    def choose_home(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "홈 폴더 선택", str(self.home))
-        if chosen and Path(chosen) != self.home:
-            self.home = Path(chosen)
-            settings.set_home(self.home)
+    def _show_config(self) -> None:
+        self.home_label.setText(f"관리 대상  {self.config.summary()}")
+        self.home_label.setToolTip(self.config.describe())
+
+    def _targets(self) -> list[Path]:
+        """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(관리 폴더와 개별 저장소)."""
+        return [*self.config.roots, *self.config.repos]
+
+    def _save_config(self) -> None:
+        R.save(self.config)
+        self._show_config()
+
+    def open_manage(self) -> None:
+        dialog = ManageDialog(self, self.config, list(self.explorer.statuses))
+        if dialog.exec():
+            self.config = dialog.config
+            R.save(self.config)
+            # 그룹 자동 동기화의 기준 시각을 새로 잡는다(환경설정을 저장할 때와 같이)
+            self._group_checked, self._group_base = {}, datetime.now()
             self._apply_home()
 
+    def set_group_member(self, repo: Path, name: str, on: bool) -> None:
+        """왼쪽 목록의 오른쪽 클릭 메뉴에서 저장소를 그룹에 넣거나 뺀다. 새 그룹이면 만든다."""
+        if self.config.group(name) is None:
+            self.config.groups.append(R.Group(name))
+        self.config.set_member(name, repo, on)
+        self._save_config()
+        self.explorer.set_config(self.config, keep=True)
+
+    def unregister_repo(self, repo: Path) -> None:
+        """저장소를 관리 대상에서 뺀다. 폴더와 파일은 그대로 둔다."""
+        answer = QMessageBox.question(
+            self, "관리 대상에서 빼기",
+            f"「{self.config.name(repo)}」을(를) 관리 대상에서 뺍니다.\n폴더: {repo}\n\n"
+            "폴더와 파일은 지우지 않습니다. 관리 폴더 안의 저장소는 관리 제외 경로에 들어가며, "
+            "「관리 대상」 창에서 다시 넣을 수 있습니다.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.config.unregister(repo)
+        self._save_config()
+        self.explorer.drop_repo(repo)
+        self.statusBar().showMessage(f"{repo.name}: 관리 대상에서 뺐습니다 (파일은 그대로)")
+
     def refresh(self, fetch: bool = False) -> None:
-        home = self.home
+        config = self.config
         self._scan_id += 1
         scan_id = self._scan_id
         self.statusBar().showMessage("저장소를 훑고 원격을 확인하는 중…" if fetch else "저장소를 훑는 중…")
 
         def work():
-            repos = G.find_repos(home)
+            repos = config.managed()
             with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
                 if fetch:
                     list(pool.map(S.fetch_repo, repos))
                 return list(pool.map(G.get_status, repos))
 
         run_async(work, lambda statuses: self._scanned(scan_id, statuses),
-                  lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"), target=home if fetch else None)
+                  lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"),
+                  target=self._targets() if fetch else None)
 
     def _scanned(self, scan_id: int, statuses: list[G.RepoStatus]) -> None:
         if scan_id != self._scan_id:
@@ -315,12 +356,29 @@ class MainWindow(QMainWindow):
             return  # 다음 틱에 다시 본다. 확인 시각을 옮기지 않으므로 예약을 놓치지 않는다
         due = schedule.sync_due(self.automation, self._sync_checked, now)
         self._sync_checked = now if self.automation.sync_mode != "interval" or due else self._sync_checked
-        if due:
+        groups = self._due_groups(now)
+        if due or groups:
             self._last_remote = now  # 최신인지 확인할 때와 동기화할 때 fetch 까지 한다
-            self._check_then(lambda needed: needed and self.run_scheduled_sync(self._check_targets()), retry=True)
+            # 전체 정기작업과 그룹이 함께 때가 되면 전체로 한 번만, 그룹끼리는 합집합으로 한 번만 한다
+            scope = None if due else groups
+            self._check_then(lambda needed: needed and self.run_scheduled_sync(self._check_targets(), scope),
+                             retry=True, groups=scope)
         elif schedule.remote_due(self.automation, self._last_remote, now):
             self._last_remote = now
             self.refresh(fetch=True)
+
+    def _due_groups(self, now: datetime) -> list[str]:
+        """자동 동기화할 때가 된 그룹. 확인 시각을 옮기는 규칙은 전체 정기작업(sync_due)과 같다."""
+        due = []
+        for g in self.config.groups:
+            if g.sync_mode == "off":
+                continue
+            prev = self._group_checked.get(g.name, self._group_base)
+            hit = schedule.sync_due(g, prev, now)
+            self._group_checked[g.name] = now if g.sync_mode != "interval" or hit else prev
+            if hit:
+                due.append(g.name)
+        return due
 
     def ask_start_sync(self) -> None:
         """프로그램을 시작할 때의 정기작업. 모든 저장소가 최신이면 묻지 않고 건너뛰고, 아니면 할지 먼저 묻는다."""
@@ -332,8 +390,8 @@ class MainWindow(QMainWindow):
 
         self._check_then(checked, retry=True)
 
-    def _check_then(self, then, retry: bool = False) -> None:
-        """정기작업 전에 모든 저장소가 최신(올릴 것도 받을 것도 없음)인지 원격까지 확인한다.
+    def _check_then(self, then, retry: bool = False, groups: list[str] | None = None) -> None:
+        """정기작업 전에 모든 저장소(groups 를 주면 그 그룹들의 저장소)가 최신(올릴 것도 받을 것도 없음)인지 원격까지 확인한다.
 
         최신이면 건너뛴 것을 작업 기록에 남기고 then(False), 할 일이 있거나 한 저장소라도 확인에
         실패하면 then(True) 를 부른다. 그 까닭은 self._check_reason 에 둔다.
@@ -347,7 +405,8 @@ class MainWindow(QMainWindow):
         할 일이 있으면 최신이 아니던 저장소를 self._check_todo 에 두어, 뒤따르는 정기작업이 최신인 저장소는
         원격 확인도 하지 않고 빼게 한다(_check_targets).
         """
-        home = self.home
+        config = self.config
+        where = "모든 저장소" if groups is None else "그룹 " + ", ".join(groups)
         self._checking = True
         self._check_reason = ""
         self._check_todo = None
@@ -357,7 +416,7 @@ class MainWindow(QMainWindow):
         def done(checks: list[S.Check] | None, retried: bool = False) -> None:
             if checks is not None and S.nothing_to_sync(checks):
                 self._checking = False
-                S.record_schedule_skipped(home, checks)
+                S.record_schedule_skipped(where, checks)
                 self.statusBar().showMessage(f"모든 저장소가 최신이라 정기작업을 건너뜀 ({datetime.now():%H:%M})")
                 then(False)
                 return
@@ -366,7 +425,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(
                     f"원격 확인에 실패한 저장소가 있어 {self.RETRY_WAIT_MS // 1000}초 뒤에 한 번 더 확인합니다…")
                 QTimer.singleShot(self.RETRY_WAIT_MS, self,
-                                  lambda: self._check_pending(home, lambda again: done(again, True)))
+                                  lambda: self._check_pending(lambda: config.targets(groups), lambda again: done(again, True)))
                 return
             self._checking = False
             self._check_reason = S.pending_summary(checks) if checks is not None else "저장소를 확인하지 못했습니다."
@@ -375,11 +434,11 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             then(True)
 
-        self._check_pending(home, done)
+        self._check_pending(lambda: config.targets(groups), done)
 
-    def _check_pending(self, home: Path, done) -> None:
-        """모든 저장소를 백그라운드에서 확인하고 done(확인 결과) 를 부른다. 확인 자체가 실패하면 done(None)."""
-        run_async(lambda: S.check_all(G.find_repos(home)), done, lambda _msg: done(None), target=home)
+    def _check_pending(self, repos, done) -> None:
+        """repos() 의 저장소를 백그라운드에서 확인하고 done(확인 결과) 를 부른다. 확인 자체가 실패하면 done(None)."""
+        run_async(lambda: S.check_all(repos()), done, lambda _msg: done(None), target=self._targets())
 
     def _fresh_until(self) -> float:
         """지금 시작하는 원격 확인의 결과를 다시 쓸 수 있는 기한(time.monotonic 기준). 원격 확인 간격(끔이면 기본값)만큼."""
@@ -391,9 +450,9 @@ class MainWindow(QMainWindow):
         todo, self._check_todo = self._check_todo, None
         return todo[0] if todo and time.monotonic() < todo[1] else None
 
-    def run_scheduled_sync(self, only: set[Path] | None = None) -> None:
+    def run_scheduled_sync(self, only: set[Path] | None = None, groups: list[str] | None = None) -> None:
         if not (self._auto_syncing or self._quitting or self._asking_quit or self._deleting):
-            self._start_sync(only)
+            self._start_sync(only, groups)
 
     def stop_scheduled_sync(self) -> None:
         self._sync_stop.set()
@@ -408,14 +467,16 @@ class MainWindow(QMainWindow):
             self._tray_sync.setVisible(not on)
             self._tray_stop.setVisible(on)
 
-    def _start_sync(self, only: set[Path] | None = None) -> None:
+    def _start_sync(self, only: set[Path] | None = None, groups: list[str] | None = None) -> None:
+        """정기작업을 한다. groups 를 주면 그 그룹들의 저장소만(여러 그룹에 든 저장소도 한 번만) 한다."""
         self._sync_stop.clear()
         self._set_syncing(True)
         self.statusBar().showMessage("정기작업을 하는 중…")
         self._sync_task.update()
-        home, stop = self.home, self._sync_stop
-        run_async(lambda progress: S.sync_all(home, progress, stop, only), self._scheduled_sync_done,
-                  lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress, target=home)
+        config, stop = self.config, self._sync_stop
+        run_async(lambda progress: S.sync_all(config.targets(groups), progress, stop, only), self._scheduled_sync_done,
+                  lambda msg: self._scheduled_sync_done([], msg), self._scheduled_sync_progress,
+                  target=self._targets())
 
     def _scheduled_sync_progress(self, event) -> None:
         done, total, repo = event
@@ -452,7 +513,7 @@ class MainWindow(QMainWindow):
         box.show()
 
     def open_journal(self) -> None:
-        JournalDialog(self, self.home).exec()
+        JournalDialog(self, self.config).exec()
 
     def open_mcp(self) -> None:
         McpDialog(self).exec()
@@ -531,7 +592,7 @@ class MainWindow(QMainWindow):
         if self._auto_syncing or self._checking:
             self._open_sync_dialog(checked)
             return
-        home = self.home
+        config = self.config
         self._batch_checking = True
         self.statusBar().showMessage("일괄 작업 전에 저장소가 모두 최신인지 원격까지 확인하는 중…")
         fresh_until = self._fresh_until()  # 확인 결과를 창이 다시 쓸 수 있는 기한. 확인을 시작한 때부터 센다
@@ -544,11 +605,12 @@ class MainWindow(QMainWindow):
                 return
             self._open_sync_dialog(checked, checks, fresh_until)
 
-        run_async(lambda: S.check_all(checked or G.find_repos(home)), done, lambda _msg: done(None), target=home)
+        run_async(lambda: S.check_all(checked or config.managed()), done, lambda _msg: done(None),
+                  target=self._targets())
 
     def _open_sync_dialog(self, checked: list[Path], checks: list[S.Check] | None = None,
                           fresh_until: float = 0.0) -> None:
-        SyncDialog(self, self.home, checked, checks, fresh_until).exec()
+        SyncDialog(self, self.config, checked, checks, fresh_until).exec()
         self.refresh()
         self.panel.reload()
 
@@ -575,8 +637,22 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{repo.name}: 이 저장소는 이제 {Path(path).name} 키를 씁니다." if path
                                      else f"{repo.name}: 저장소의 키 지정을 풀었습니다.")
 
+    def _choose_root(self, title: str) -> Path | None:
+        """받거나 만들 관리 폴더. 하나면 묻지 않고, 여럿이면 고르게 한다."""
+        roots = [r for r in self.config.roots if r.is_dir()]
+        if not roots:
+            warn(self, title, "관리 폴더가 없습니다. 「관리 대상」에서 관리 폴더를 먼저 추가하세요.")
+            return None
+        if len(roots) == 1:
+            return roots[0]
+        chosen, ok = QInputDialog.getItem(self, title, "관리 폴더", [str(r) for r in roots], 0, False)
+        return Path(chosen) if ok else None
+
     def open_clone(self) -> None:
-        dialog = CloneDialog(self, self.home, self.gh_state)
+        root = self._choose_root("저장소 클론")
+        if root is None:
+            return
+        dialog = CloneDialog(self, root, self.gh_state)
         dialog.exec()
         if dialog.cloned:  # 일부만 받고 닫아도 받은 것은 목록에 보인다
             names = ", ".join(p.name for p in dialog.cloned)
@@ -585,7 +661,10 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def open_create(self) -> None:
-        dialog = CreateDialog(self, self.home, self.gh_state)
+        root = self._choose_root("새 저장소")
+        if root is None:
+            return
+        dialog = CreateDialog(self, root, self.gh_state)
         if dialog.exec():
             self.refresh()
 

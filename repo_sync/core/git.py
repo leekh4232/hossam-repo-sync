@@ -86,11 +86,15 @@ def git(repo: Path | str, *args: str, input: bytes | None = None,
 
 # ---------------------------------------------------------------- 저장소 찾기
 
-def find_repos(home: Path | str) -> list[Path]:
-    """홈 폴더 아래의 git 저장소를 모두 찾는다. 저장소 안쪽과 숨김 폴더는 들어가지 않는다."""
+def find_repos(home: Path | str, skip: set[Path] | frozenset[Path] = frozenset()) -> list[Path]:
+    """홈 폴더 아래의 git 저장소를 모두 찾는다. 저장소 안쪽과 숨김 폴더는 들어가지 않는다.
+
+    skip 은 들어가지 않을 폴더의 실경로(관리 제외). 심볼릭 링크 폴더는 따라가지 않으므로 홈 폴더 아래의
+    실경로는 홈 폴더의 실경로에 이름을 이어 붙인 것과 같다. 그래서 폴더마다 경로를 풀지 않고 비교한다.
+    """
     found: list[Path] = []
 
-    def walk(folder: Path) -> None:
+    def walk(folder: Path, real: Path) -> None:
         try:
             entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
         except OSError:
@@ -103,13 +107,15 @@ def find_repos(home: Path | str) -> list[Path]:
                     continue
             except OSError:
                 continue
-            path = Path(e.path)
+            path, inner = Path(e.path), real / e.name
+            if inner in skip:
+                continue
             if (path / ".git").exists():
                 found.append(path)
             else:
-                walk(path)
+                walk(path, inner)
 
-    walk(Path(home))
+    walk(Path(home), Path(home).resolve() if skip else Path(home))
     return found
 
 

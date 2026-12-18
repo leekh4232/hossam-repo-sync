@@ -641,17 +641,17 @@ def run_action(repo: Path | str, action: str, message: str, auto: bool = False) 
     return result
 
 
-def sync_all(home: Path | str, progress=None, stop=None, only: set[Path] | None = None) -> list[SyncResult]:
-    """홈 폴더의 모든 저장소를 동기화한다(정기작업). 커밋 메시지는 기본값(또는 Claude Code)을 쓴다.
+def sync_all(repos: list[Path], progress=None, stop=None, only: set[Path] | None = None) -> list[SyncResult]:
+    """저장소들을 동기화한다(정기작업). 커밋 메시지는 기본값(또는 Claude Code)을 쓴다.
 
+    repos 는 관리 대상(또는 때가 된 그룹들의 합집합)이고 한 저장소는 한 번만 든다.
     only 가 있으면 그 안에 든 저장소만 한다(정기작업 전 확인에서 최신이 아니던 저장소).
     서로 상관없는 저장소는 동시에 한다(core.batch).
     progress((끝낸 수, 전체 수, 이제 시작한 저장소)) 로 진행 상황을 알린다. 다 끝나면 저장소 자리는 None.
     stop(threading.Event) 이 켜지면 새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 멈춘다.
     """
-    from .git import find_repos
     message = new_commit_message()
-    repos = [r for r in find_repos(home) if only is None or r in only]
+    repos = [r for r in repos if only is None or r in only]
     finished = 0
 
     def started(repo: Path) -> None:
@@ -826,10 +826,10 @@ def pending_summary(checks: list[Check], limit: int = 3) -> str:
     return "\n".join(lines)
 
 
-def record_schedule_skipped(home: Path | str, checks: list[Check]) -> None:
-    """모든 저장소가 최신이라 정기작업을 건너뛴 것을 작업 기록에 남긴다."""
+def record_schedule_skipped(where: Path | str, checks: list[Check]) -> None:
+    """모든 저장소가 최신이라 정기작업을 건너뛴 것을 작업 기록에 남긴다. where 는 기록의 저장소 칸(대상 이름)."""
     detail = f"모든 저장소가 최신이라 건너뜀 (저장소 {len(checks)}개)"
-    journal.record("정기작업", SyncResult(Path(home), Outcome.SKIPPED, detail), auto=True)
+    journal.record("정기작업", SyncResult(Path(where), Outcome.SKIPPED, detail), auto=True)
 
 
 # ---------------------------------------------------------------- 충돌 처리

@@ -6,11 +6,12 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMenu, QMessageBox, QSizePolicy, QToolButton,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QLineEdit, QMenu, QMessageBox, QSizePolicy, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener, remove
+from ..core import repos as R
 from ..core.git import RepoStatus, ignore_choices, is_tracked, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate
@@ -68,10 +69,12 @@ class Explorer(QWidget):
     deleteRequested = Signal(object)  # 저장소
     discardRequested = Signal(object, object)  # 저장소, 파일
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
+    groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
+    unregisterRequested = Signal(object)  # 저장소. 관리 대상에서만 빼고 파일은 그대로 둔다
 
     def __init__(self):
         super().__init__()
-        self.home: Path | None = None
+        self.config = R.Config()
         self.root: Path | None = None  # None 이면 저장소 목록
         self.statuses: dict[Path, RepoStatus] = {}
         self.checked: set[Path] = set()
@@ -106,7 +109,7 @@ class Explorer(QWidget):
         self.search = QLineEdit(placeholderText="저장소 이름으로 찾기")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _text: self._apply_filter())
-        self.filter = QComboBox()
+        self.filter = QComboBox()  # 상태로 걸러 보기, 그 뒤에 그룹으로 걸러 보기
         self.filter.addItems([name for name, _match in _FILTERS])
         self.filter.currentIndexChanged.connect(lambda _i: self._apply_filter())
         self.find_row = QWidget()
@@ -145,8 +148,18 @@ class Explorer(QWidget):
 
     # ------------------------------------------------------------ 바깥에서 부르는 것
 
-    def set_home(self, home: Path) -> None:
-        self.home = home
+    def set_config(self, config: R.Config, keep: bool = False) -> None:
+        """관리 대상을 바꾼다. keep 이면 그룹만 바뀐 것으로 보고 목록·체크·이동 기록을 그대로 둔다."""
+        self.config = config
+        current = self.filter.currentText()
+        self.filter.blockSignals(True)
+        self.filter.clear()
+        self.filter.addItems([name for name, _match in _FILTERS] + [f"그룹: {g.name}" for g in config.groups])
+        self.filter.setCurrentIndex(max(self.filter.findText(current), 0))
+        self.filter.blockSignals(False)
+        if keep:
+            self._apply_filter()
+            return
         self.statuses = {}
         self.checked.clear()
         self._history.clear()
@@ -174,8 +187,12 @@ class Explorer(QWidget):
 
     def _visible(self, repo: Path) -> bool:
         word = self.search.text().strip().lower()
-        name = str(repo.relative_to(self.home)).lower() if self.home else repo.name.lower()
-        return word in name and _FILTERS[self.filter.currentIndex()][1](self.statuses[repo])
+        if word not in self.config.name(repo).lower():
+            return False
+        i = self.filter.currentIndex()
+        if i >= len(_FILTERS):  # 그룹으로 걸러 보기
+            return R.real(repo) in self.config.groups[i - len(_FILTERS)].members()
+        return _FILTERS[max(i, 0)][1](self.statuses[repo])
 
     def _apply_filter(self) -> None:
         if self.root is not None:
@@ -211,7 +228,10 @@ class Explorer(QWidget):
         if self.root is None:
             return
         parent = self.root.parent
-        inside = self.home is not None and self.home in parent.parents
+        # 관리 폴더 안이거나 보고 있는 저장소 안이면 한 칸 위로, 그 밖으로는 나가지 않고 저장소 목록으로 간다
+        repo = repo_of(self.root, list(self.statuses))
+        inside = (any(r in parent.parents for r in self.config.roots)
+                  or (repo is not None and (parent == repo or repo in parent.parents)))
         self.navigate(parent if inside else None)
 
     # ------------------------------------------------------------ 그리기
@@ -222,7 +242,8 @@ class Explorer(QWidget):
         at_home = self.root is None
         if at_home:
             for path, st in self.statuses.items():
-                item = self._make_item(path, True, str(path.relative_to(self.home)))
+                item = self._make_item(path, True, self.config.name(path))
+                item.setToolTip(0, str(path))
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if path in self.checked
                                    else Qt.CheckState.Unchecked)
@@ -238,7 +259,7 @@ class Explorer(QWidget):
         self.back_btn.setEnabled(bool(self._history))
         self.up_btn.setEnabled(not at_home)
         self.home_btn.setEnabled(not at_home)
-        self.path_label.setText(str(self.home if at_home else self.root) if self.home else "")
+        self.path_label.setText(self.config.summary() if at_home else str(self.root))
         self.path_label.setToolTip(self.path_label.text())
         if at_home:  # 목록으로 돌아와도 보고 있던 저장소는 그대로 둔다
             self._set_repo(self._repo if self._repo in self.statuses else None)
@@ -426,11 +447,34 @@ class Explorer(QWidget):
             menu.addAction(text).triggered.connect(
                 lambda _checked=False, k=key: self.actionRequested.emit(repo, k))
         menu.addSeparator()
+        groups = menu.addMenu("그룹")
+        mine = set(self.config.groups_of(repo))
+        for g in self.config.groups:
+            act = groups.addAction(g.name)
+            act.setCheckable(True)
+            act.setChecked(g.name in mine)
+            act.toggled.connect(lambda on, n=g.name: self.groupToggled.emit(repo, n, on))
+        if self.config.groups:
+            groups.addSeparator()
+        groups.addAction("새 그룹 만들어 넣기…").triggered.connect(lambda _checked=False: self._new_group(repo))
+        menu.addAction("관리 대상에서 빼기…").triggered.connect(
+            lambda _checked=False: self.unregisterRequested.emit(repo))
+        menu.addSeparator()
         menu.addAction("이 저장소의 SSH 키 지정…").triggered.connect(
             lambda _checked=False: self.sshKeyRequested.emit(repo, True))
         unset = menu.addAction("이 저장소의 키 지정 해제")
         unset.setEnabled(bool(self.statuses[repo].ssh_key))
         unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(repo, False))
+
+    def _new_group(self, repo: Path) -> None:
+        name, ok = QInputDialog.getText(self, "새 그룹", "그룹 이름")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if self.config.group(name) is not None:
+            QMessageBox.warning(self, "새 그룹", f"「{name}」 그룹이 이미 있습니다. 「그룹」 메뉴에서 고르세요.")
+            return
+        self.groupToggled.emit(repo, name, True)
 
     def _set_repo(self, repo: Path | None) -> None:
         if repo != self._repo:

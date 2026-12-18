@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
-from .core import settings
+from .core import repos, settings
 
 
 def _first_home() -> Path | None:
@@ -16,7 +16,7 @@ def _first_home() -> Path | None:
     QMessageBox.information(
         None, "Hossam Repo Sync",
         "관리할 git 저장소들이 들어 있는 홈 폴더를 고르세요.\n"
-        f"기본값은 {default} 이며, 나중에 「홈 폴더 변경」으로 바꿀 수 있습니다.")
+        f"기본값은 {default} 이며, 나중에 「관리 대상」에서 관리 폴더를 더하거나 저장소를 하나씩 등록할 수 있습니다.")
     start = default if default.is_dir() else Path.home()
     chosen = QFileDialog.getExistingDirectory(None, "홈 폴더 선택", str(start))
     if chosen:
@@ -56,11 +56,17 @@ def main() -> int:
     if instance is None:
         return 0
     home = settings.get_home()
-    if home is None or not home.is_dir():
+    config = repos.load()
+    # 관리 폴더가 하나도 없고 개별 저장소도 없을 때만 처음처럼 고르게 한다
+    if not any(r.is_dir() for r in config.roots) and not config.repos:
         home = _first_home()
         if home is None:
             return 0
-        settings.set_home(home)
+        settings.set_home(home)  # 관리 폴더를 저장한 적이 없으면 이 값이 관리 폴더가 된다
+        config = repos.load()
+        if all(repos.real(r) != repos.real(home) for r in config.roots):
+            config.add_root(home)
+            repos.save(config)
 
     from .core import ssh
     from .ui.main_window import MainWindow

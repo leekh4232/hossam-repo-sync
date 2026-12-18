@@ -6,7 +6,7 @@
 종료 코드
   0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
   1  실패하거나 부분 성공(서브모듈 일부를 받지 못함)한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
-  2  잘못 부름 (없는 명령·옵션·저장소, 홈 폴더 없음)
+  2  잘못 부름 (없는 명령·옵션·저장소·그룹, 관리 대상 없음)
   3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
   4  올리거나 받을 것이 있는 저장소가 있음 (status)
 """
@@ -17,7 +17,7 @@ import json
 import sys
 
 from .core.git import ignored_tracked_text
-from .tools import TOOLS, ToolError, home_folder, list_repos, run, status
+from .tools import TOOLS, ToolError, list_repos, load_config, run, status
 
 COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "mcp", "help")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
@@ -34,19 +34,22 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> _Parser:
     common = _Parser(add_help=False)
     common.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")
-    common.add_argument("--home", help="홈 폴더. 빼면 프로그램에서 고른 홈 폴더")
+    common.add_argument("--home", help="이 폴더 하나만 봄. 빼면 프로그램에서 정한 관리 대상(관리 폴더·개별 저장소)")
+    group = _Parser(add_help=False)
+    group.add_argument("--group", action="append", default=[], metavar="그룹",
+                       help="이 그룹에 든 저장소. 여러 번 줄 수 있고, 여러 그룹에 든 저장소도 한 번만 함")
     p = _Parser(prog="hossam-repo-sync", description="Hossam Repo Sync 명령줄. 인자 없이 실행하면 창을 엶",
                 epilog="종료 코드: 0 문제 없음, 1 실패, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)")
     sub = p.add_subparsers(dest="command", metavar="명령")
-    sub.add_parser("list", parents=[common], help="홈 폴더의 저장소 이름과 경로")
-    st = sub.add_parser("status", parents=[common], help="저장소마다 올릴 것·받을 것이 있는지")
-    st.add_argument("repos", nargs="*", metavar="저장소", help="볼 저장소. 빼면 전부")
+    sub.add_parser("list", parents=[common], help="관리 대상 저장소의 이름·경로와 그룹")
+    st = sub.add_parser("status", parents=[common, group], help="저장소마다 올릴 것·받을 것이 있는지")
+    st.add_argument("repos", nargs="*", metavar="저장소", help="볼 저장소. 저장소·그룹을 모두 빼면 전부")
     st.add_argument("--no-fetch", action="store_true", help="원격을 확인하지 않고 마지막으로 확인한 원격 기준으로 봄")
     for name in ("sync", "pull", "commit", "push", "commit-push"):
         tool = TOOLS[name.replace("-", "_")]
-        a = sub.add_parser(name, parents=[common], help=tool["description"].split(". ")[0])
-        a.add_argument("repos", nargs="*", metavar="저장소", help="작업할 저장소 이름(홈 폴더 기준) 또는 경로")
-        a.add_argument("--all", action="store_true", help="홈 폴더의 모든 저장소")
+        a = sub.add_parser(name, parents=[common, group], help=tool["description"].split(". ")[0])
+        a.add_argument("repos", nargs="*", metavar="저장소", help="작업할 저장소 이름(관리 폴더 기준) 또는 경로")
+        a.add_argument("--all", action="store_true", help="관리 대상의 모든 저장소")
         if "message" in tool["inputSchema"]["properties"]:
             a.add_argument("-m", "--message", help="커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>), "
                            "환경설정에서 Claude Code 로 쓰기를 켰으면 Claude Code 가 씀")
@@ -69,13 +72,15 @@ def _run(argv: list[str]) -> int:
         from .mcp import serve
         serve()
         return EXIT_OK
-    home = home_folder(a.home)
+    config = load_config(a.home)
     if a.command == "list":
-        data = list_repos(home)
-        _print(data, a.json, "\n".join(r["name"] for r in data["repos"]) or "(저장소 없음)")
+        data = list_repos(config)
+        lines = [r["name"] for r in data["repos"]] or ["(저장소 없음)"]
+        lines += [f"[그룹] {g['name']}: {', '.join(g['repos']) or '(비어 있음)'}" for g in data["groups"]]
+        _print(data, a.json, "\n".join(lines))
         return EXIT_OK
     if a.command == "status":
-        data = status(home, a.repos, not a.no_fetch)
+        data = status(config, a.repos, not a.no_fetch, a.group)
         width = max((len(r["name"]) for r in data["repos"]), default=0)
         lines = []
         for r in data["repos"]:
@@ -92,7 +97,7 @@ def _run(argv: list[str]) -> int:
         if not a.json:
             print(f"{r['name']}  {_OUTCOME_TEXT[r['outcome']]}  {r['detail']}", flush=True)
 
-    data = run(home, a.command.replace("-", "_"), a.repos, a.all, getattr(a, "message", None), show)
+    data = run(config, a.command.replace("-", "_"), a.repos, a.all, getattr(a, "message", None), show, a.group)
     if a.json:
         _print(data, True, "")
     elif not data["results"]:

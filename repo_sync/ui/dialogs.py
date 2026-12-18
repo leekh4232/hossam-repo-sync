@@ -1,6 +1,7 @@
-"""대화 상자: 일괄 동기화, 충돌 해결, 새 저장소."""
+"""대화 상자: 일괄 동기화, 충돌 해결, 새 저장소, 관리 대상."""
 from __future__ import annotations
 
+import copy
 import shutil
 import threading
 import time
@@ -9,10 +10,10 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTime, QUrl
 from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter, QTextBrowser, QTimeEdit,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
+                               QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import autostart
 from ..core import claude
@@ -21,6 +22,7 @@ from ..core import git as G
 from ..core import github as GH
 from ..core import journal
 from ..core import mcp_setup as M
+from ..core import repos as R
 from ..core import schedule
 from ..core import ssh as SSH
 from ..core import sync as S
@@ -209,7 +211,9 @@ class ConflictDialog(QDialog):
 
 
 class SyncDialog(QDialog):
-    """일괄 작업: 실행할 때마다 홈 폴더를 다시 훑어 고른 작업(동기화·pull·커밋·push)을 한다.
+    """일괄 작업: 실행할 때마다 관리 대상을 다시 훑어 고른 작업(동기화·pull·커밋·push)을 한다.
+
+    대상은 할 일 있는 저장소, 모든 저장소, 그룹, 체크한 저장소 중에서 고른다.
 
     checks 는 창을 열기 전에 원격까지 확인한 결과다. 있으면 최신(clean)이 아닌 저장소만 고르는 대상을
     기본으로 두어, 최신인 저장소는 원격 확인(fetch)도 다시 하지 않는다. 건너뛸(skip)·확인 실패(unknown)
@@ -217,10 +221,10 @@ class SyncDialog(QDialog):
     fresh_until(time.monotonic 기준)이 지나면 확인 결과를 믿지 않고 예전처럼 대상 전체를 확인하며 한다.
     """
 
-    def __init__(self, parent, home: Path, checked: list[Path], checks: list[S.Check] | None = None,
+    def __init__(self, parent, config: R.Config, checked: list[Path], checks: list[S.Check] | None = None,
                  fresh_until: float = 0.0):
         super().__init__(parent)
-        self.home, self.checked = home, checked
+        self.config, self.checked = config, checked
         self.todo = [c.path for c in checks or [] if c.state != "clean"]
         self.fresh_until = fresh_until
         self._stop = threading.Event()
@@ -239,6 +243,13 @@ class SyncDialog(QDialog):
         self.all_radio = QRadioButton("모든 저장소")
         self.checked_radio = QRadioButton(f"체크한 저장소 ({len(checked)}개)")
         self.checked_radio.setEnabled(bool(checked))
+        self.group_radio = QRadioButton("그룹")
+        self.group = QComboBox()
+        self.group.addItems([g.name for g in config.groups])
+        self.group.currentIndexChanged.connect(lambda _i: self.group_radio.setChecked(True))
+        for w in (self.group_radio, self.group):
+            w.setEnabled(bool(config.groups))
+            w.setToolTip("고른 그룹에 든 저장소만 합니다. 그룹은 「관리 대상」에서 만듭니다.")
         pending = sum(c.state == "pending" for c in checks or [])
         others = len(self.todo) - pending
         self.todo_radio = QRadioButton(f"할 일 있는 저장소 ({pending}개"
@@ -257,6 +268,8 @@ class SyncDialog(QDialog):
         target = QHBoxLayout()
         target.addWidget(self.todo_radio)
         target.addWidget(self.all_radio)
+        target.addWidget(self.group_radio)
+        target.addWidget(self.group)
         target.addWidget(self.checked_radio)
         target.addStretch()
         target.addWidget(self.start_btn)
@@ -309,7 +322,7 @@ class SyncDialog(QDialog):
         if S.ACTIONS[action][1] and not message and not claude.enabled():
             warn(self, "일괄 작업", "커밋 메시지를 입력하세요.")
             return
-        home = self.home
+        config = self.config
         if self.todo_radio.isChecked() and time.monotonic() >= self.fresh_until:
             # 확인한 지 오래되어 최신이던 저장소에도 원격 변경이 생겼을 수 있다. 확인했던 범위 전체로 되돌린다
             self.todo_radio.setEnabled(False)
@@ -317,6 +330,7 @@ class SyncDialog(QDialog):
             (self.checked_radio if self.checked else self.all_radio).setChecked(True)
         only = (set(self.todo) if self.todo_radio.isChecked()
                 else set(self.checked) if self.checked_radio.isChecked() else None)
+        groups = [self.group.currentText()] if self.group_radio.isChecked() else None
         stop = self._stop
         stop.clear()
         self._rows.clear()
@@ -327,7 +341,7 @@ class SyncDialog(QDialog):
         self._set_running(True)
 
         def work(progress):
-            repos = G.find_repos(home)  # 실행마다 새로 훑는다
+            repos = config.targets(groups)  # 실행마다 새로 훑는다
             if only is not None:
                 repos = [r for r in repos if r in only]
             progress(("total", len(repos)))
@@ -354,7 +368,7 @@ class SyncDialog(QDialog):
         if kind == "total":
             self._total = value
         elif kind == "start":
-            item = QTreeWidgetItem([str(value.relative_to(self.home)), "진행 중…", ""])
+            item = QTreeWidgetItem([self.config.name(value), "진행 중…", ""])
             item.setData(0, _DATA, value)
             item.setData(1, BADGES, [("진행 중…", BLUE)])
             self._rows[value] = item
@@ -914,9 +928,9 @@ class CloneDialog(QDialog):
 class JournalDialog(QDialog):
     """작업 기록: 일괄 작업·저장소별 작업·정기작업의 결과를 다시 본다."""
 
-    def __init__(self, parent, home: Path):
+    def __init__(self, parent, config: R.Config):
         super().__init__(parent)
-        self.home = home
+        self.config = config
         self.setWindowTitle("작업 기록")
         self.resize(1000, 620)
         self.only_problems = QCheckBox("실패·충돌·건너뜀만 보기")
@@ -953,7 +967,7 @@ class JournalDialog(QDialog):
             entries = [e for e in entries if e.outcome != Outcome.SUCCESS.value]
         for e in entries:
             repo = Path(e.repo)
-            name = str(repo.relative_to(self.home)) if self.home in repo.parents else e.repo
+            name = self.config.name(repo) if any(r in repo.parents for r in self.config.roots) else e.repo
             action = f"{e.action} (정기)" if e.auto else e.action
             item = QTreeWidgetItem([e.time, name, action, e.outcome, e.detail])
             item.setData(3, BADGES, [(e.outcome, colors.get(e.outcome, GRAY))])
@@ -1027,7 +1041,7 @@ class SettingsDialog(QDialog):
         sl.addRow(self._note("모든 저장소를 pull → 커밋 → push 합니다. 커밋 메시지는 자동으로 붙습니다. "
                              "반복 실행은 프로그램이 켜져 있을 때만 동작하고, 충돌·실패가 있으면 알려 줍니다. "
                              "시작·종료할 때는 실행할지 먼저 묻고, 하는 도중에 중단할 수 있습니다. "
-                             "결과는 「작업 기록」에 남습니다."))
+                             "결과는 「작업 기록」에 남습니다. 그룹만 따로 자동 동기화하려면 「관리 대상」의 그룹 탭에서 정합니다."))
         conflict = QGroupBox("충돌 자동 처리")
         cl = QFormLayout(conflict)
         cl.addRow("수준", self.conflict)
@@ -1132,6 +1146,233 @@ class SettingsDialog(QDialog):
                 return
         schedule.save(self.value())
         self.accept()
+
+
+class ManageDialog(QDialog):
+    """관리 대상: 관리 폴더(여러 곳), 개별 저장소, 관리 제외 경로, 그룹과 그룹별 자동 동기화.
+
+    고친 내용은 self.config(사본)에만 두고, 「저장」을 누르면 부른 쪽이 저장한다.
+    등록을 풀거나 그룹을 지워도 폴더와 파일은 건드리지 않는다.
+    """
+
+    def __init__(self, parent, config: R.Config, repos: list[Path]):
+        super().__init__(parent)
+        self.config = copy.deepcopy(config)
+        self.repos = repos  # 지금 목록에 있는 저장소. 그룹에 넣을 저장소를 고를 때 쓴다
+        self._filling = False
+        self.setWindowTitle("관리 대상")
+        self.resize(780, 600)
+
+        self.lists: dict[str, QListWidget] = {}
+        tabs = QTabWidget()
+        for key, title, add_text, note in (
+            ("roots", "관리 폴더", "관리 폴더 추가…",
+             "이 폴더들 아래의 git 저장소를 찾아 관리합니다. 새로 고칠 때마다 다시 훑으므로, 앱 밖에서 받은 저장소도 "
+             "바로 목록에 들어옵니다. 홈 폴더 전체처럼 큰 폴더보다 저장소가 모인 폴더(예: ~/orca/repos)를 추가하세요."),
+            ("repos", "개별 저장소", "저장소 추가…",
+             "관리 폴더 밖에 있는 저장소(예: 홈 폴더 바로 아래의 저장소)를 하나씩 등록합니다. "
+             "목록에서 빼도 폴더와 파일은 지우지 않습니다."),
+            ("excludes", "관리 제외", "제외할 폴더 추가…",
+             "관리 폴더 안이라도 이 경로와 그 아래는 찾지 않습니다(예: 워크트리를 모아 둔 폴더). "
+             "왼쪽 목록에서 「관리 대상에서 빼기」를 고른 저장소도 여기에 들어갑니다."),
+        ):
+            tabs.addTab(self._path_tab(key, add_text, note), title)
+        tabs.addTab(self._group_tab(), "그룹")
+
+        row = QHBoxLayout()
+        row.addWidget(self._note("심볼릭 링크로 가리킨 경로는 실제 경로로 저장하고, 같은 저장소는 목록에 한 번만 나옵니다."), 1)
+        row.addWidget(button("취소", self.reject))
+        row.addWidget(button("저장", self.accept, "primary"))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(12)
+        lay.addWidget(tabs, 1)
+        lay.addLayout(row)
+        self._fill_paths()
+        self._fill_groups()
+
+    _note = staticmethod(SettingsDialog._note)
+
+    # ------------------------------------------------------------ 관리 폴더·개별 저장소·관리 제외
+
+    def _path_tab(self, key: str, add_text: str, note: str) -> QWidget:
+        box = QListWidget()
+        box.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.lists[key] = box
+        buttons = QHBoxLayout()
+        buttons.addWidget(button(add_text, lambda: self._add_path(key)))
+        buttons.addWidget(button("목록에서 빼기", lambda: self._remove_paths(key)))
+        buttons.addStretch()
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.addWidget(self._note(note))
+        lay.addWidget(box, 1)
+        lay.addLayout(buttons)
+        return tab
+
+    def _fill_paths(self) -> None:
+        for key, paths in (("roots", self.config.roots), ("repos", self.config.repos),
+                           ("excludes", self.config.excludes)):
+            box = self.lists[key]
+            box.clear()
+            for p in paths:
+                item = QListWidgetItem(str(p) if p.exists() else f"{p}  (폴더 없음)")
+                item.setData(_DATA, p)
+                box.addItem(item)
+
+    def _add_path(self, key: str) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "폴더 선택", str(Path.home()))
+        if not chosen:
+            return
+        path = Path(chosen)
+        if key == "roots":
+            self.config.add_root(path)
+        elif key == "excludes":
+            self.config.add_exclude(path)
+        elif not (path / ".git").exists():
+            warn(self, "저장소 추가", f"git 저장소가 아닙니다.\n{path}")
+            return
+        else:
+            self.config.add_repo(path)
+            if self.config.covered(path):
+                QMessageBox.information(self, "저장소 추가", "이미 관리 폴더 안에 있는 저장소라 따로 등록하지 않아도 됩니다.")
+        self._fill_paths()
+
+    def _remove_paths(self, key: str) -> None:
+        for item in self.lists[key].selectedItems():
+            path = item.data(_DATA)
+            if key == "roots":
+                self.config.remove_root(path)
+            elif key == "excludes":
+                self.config.remove_exclude(path)
+            else:
+                self.config.repos = [r for r in self.config.repos if r != path]
+        self._fill_paths()
+
+    # ------------------------------------------------------------ 그룹
+
+    def _group_tab(self) -> QWidget:
+        self.group_list = QListWidget()
+        self.group_list.currentRowChanged.connect(lambda _row: self._show_group())
+        left = QVBoxLayout()
+        left.addWidget(self.group_list, 1)
+        gbtn = QHBoxLayout()
+        gbtn.addWidget(button("새 그룹", self._new_group))
+        gbtn.addWidget(button("이름 바꾸기", self._rename_group))
+        gbtn.addWidget(button("삭제", self._delete_group))
+        left.addLayout(gbtn)
+
+        self.members = QListWidget()
+        self.members.itemChanged.connect(self._member_changed)
+        self.mode = SettingsDialog._combo(schedule.SYNC_MODES, "off")
+        self.minutes = SettingsDialog._minutes(60)
+        self.at = QTimeEdit()
+        self.at.setDisplayFormat("HH:mm")
+        for signal in (self.mode.currentIndexChanged, self.minutes.valueChanged, self.at.timeChanged):
+            signal.connect(lambda *_: self._schedule_changed())
+        form = QFormLayout()
+        form.addRow("자동 동기화", self.mode)
+        form.addRow("간격", self.minutes)
+        form.addRow("시각", self.at)
+        right = QVBoxLayout()
+        right.addWidget(label("그룹에 넣을 저장소", "section"))
+        right.addWidget(self.members, 1)
+        right.addLayout(form)
+        right.addWidget(self._note(
+            "자동 동기화는 기본으로 꺼져 있습니다. 켜면 프로그램이 켜져 있는 동안 이 그룹의 저장소만 pull → 커밋 → push 합니다. "
+            "여러 그룹(또는 전체 정기작업)이 같은 때에 돌면 저장소를 한 번만 동기화합니다. "
+            "그룹을 지워도 저장소와 파일은 그대로입니다."))
+        self.group_box = QWidget()
+        self.group_box.setLayout(right)
+
+        tab = QWidget()
+        lay = QHBoxLayout(tab)
+        lay.addLayout(left, 2)
+        lay.addWidget(self.group_box, 3)
+        return tab
+
+    def _current_group(self) -> R.Group | None:
+        row = self.group_list.currentRow()
+        return self.config.groups[row] if 0 <= row < len(self.config.groups) else None
+
+    def _fill_groups(self, select: int = 0) -> None:
+        self.group_list.blockSignals(True)
+        self.group_list.clear()
+        self.group_list.addItems([g.name for g in self.config.groups])
+        self.group_list.setCurrentRow(min(select, len(self.config.groups) - 1))
+        self.group_list.blockSignals(False)
+        self._show_group()
+
+    def _show_group(self) -> None:
+        g = self._current_group()
+        self.group_box.setEnabled(g is not None)
+        self._filling = True
+        self.members.clear()
+        if g is not None:
+            members = g.members()
+            for repo in self.repos:
+                item = QListWidgetItem(self.config.name(repo))
+                item.setToolTip(str(repo))
+                item.setData(_DATA, repo)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if R.real(repo) in members else Qt.CheckState.Unchecked)
+                self.members.addItem(item)
+            self.mode.setCurrentIndex(self.mode.findData(g.sync_mode))
+            self.minutes.setValue(g.sync_minutes)
+            self.at.setTime(QTime.fromString(g.sync_time, "HH:mm"))
+        self._filling = False
+        self._schedule_enabled()
+
+    def _schedule_enabled(self) -> None:
+        self.minutes.setEnabled(self.mode.currentData() == "interval")
+        self.at.setEnabled(self.mode.currentData() == "daily")
+
+    def _member_changed(self, item: QListWidgetItem) -> None:
+        g = self._current_group()
+        if not self._filling and g is not None:
+            self.config.set_member(g.name, item.data(_DATA), item.checkState() == Qt.CheckState.Checked)
+
+    def _schedule_changed(self) -> None:
+        self._schedule_enabled()
+        g = self._current_group()
+        if self._filling or g is None:
+            return
+        g.sync_mode = self.mode.currentData()
+        g.sync_minutes = self.minutes.value()
+        g.sync_time = self.at.time().toString("HH:mm")
+
+    def _ask_name(self, title: str, current: str = "") -> str | None:
+        name, ok = QInputDialog.getText(self, title, "그룹 이름", text=current)
+        name = name.strip()
+        if not ok or not name or name == current:
+            return None
+        if self.config.group(name) is not None:
+            warn(self, title, f"「{name}」 그룹이 이미 있습니다.")
+            return None
+        return name
+
+    def _new_group(self) -> None:
+        name = self._ask_name("새 그룹")
+        if name:
+            self.config.groups.append(R.Group(name))
+            self._fill_groups(len(self.config.groups) - 1)
+
+    def _rename_group(self) -> None:
+        g = self._current_group()
+        name = g and self._ask_name("이름 바꾸기", g.name)
+        if name:
+            g.name = name
+            self._fill_groups(self.group_list.currentRow())
+
+    def _delete_group(self) -> None:
+        g = self._current_group()
+        if g is None:
+            return
+        if QMessageBox.question(self, "그룹 삭제", f"「{g.name}」 그룹을 지웁니다. 저장소와 파일은 그대로입니다."
+                                ) == QMessageBox.StandardButton.Yes:
+            row = self.group_list.currentRow()
+            self.config.groups.remove(g)
+            self._fill_groups(max(row - 1, 0))
 
 
 class McpDialog(QDialog):
