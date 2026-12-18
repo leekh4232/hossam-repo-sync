@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -14,7 +15,7 @@ from ..core import opener, remove
 from ..core import repos as R
 from ..core.git import RepoStatus, ignore_choices, is_tracked, repo_of, skip_reason, status_text
 from ..core.sync import ACTIONS
-from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate
+from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, run_async
 
 _PATH = Qt.ItemDataRole.UserRole
 
@@ -385,31 +386,50 @@ class Explorer(QWidget):
         if path is None:
             return
         menu = QMenu(self)
-        if path in self.statuses and not path.exists():
+        is_repo = path in self.statuses
+        if is_repo and not path.exists():
             # 폴더가 이미 지워진 저장소는 git 을 부를 수 없으니 목록에서 빼는 메뉴만 둔다
             menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
             menu.exec(self.tree.viewport().mapToGlobal(pos))
             return
-        if path in self.statuses:
-            self._add_repo_actions(menu, path)
+        # 묶음 순서: git 작업 → 밖에서 열기 → 파일 작업 → 그룹·SSH 키 → 등록 해제·삭제 → 속성
+        if is_repo:
+            for key, (text, _needs_message) in ACTIONS.items():
+                menu.addAction(text).triggered.connect(
+                    lambda _checked=False, k=key: self.actionRequested.emit(path, k))
             menu.addSeparator()
         menu.addAction(opener.REVEAL_LABEL).triggered.connect(lambda _checked=False: opener.reveal(path))
         menu.addAction("터미널에서 열기").triggered.connect(lambda _checked=False: opener.open_terminal(path))
-        repo = repo_of(path, list(self.statuses))
-        if repo is not None and path != repo and path.is_file():
-            self._add_file_actions(menu, repo, path)
-        if path in self.statuses:
-            menu.addSeparator()
+        if is_repo:
             menu.addAction("VS Code로 열기").triggered.connect(lambda _checked=False: self._open_vscode(path))
             menu.addAction("Claude Code로 열기").triggered.connect(lambda _checked=False: self._open_claude(path))
             url = opener.github_url(path)
             web = menu.addAction("GitHub 페이지 열기")
             web.setEnabled(bool(url))
             web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
-            if remove.can_delete(path):
-                menu.addSeparator()
-                menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
+            self._add_repo_actions(menu, path)
+        else:
+            repo = repo_of(path, list(self.statuses))
+            if repo is not None and path.is_file():
+                self._add_file_actions(menu, repo, path)
+        menu.addSeparator()
+        menu.addAction("속성").triggered.connect(lambda _checked=False: self._show_properties(path))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _show_properties(self, path: Path) -> None:
+        if not path.exists():
+            QMessageBox.information(self, "속성", f"{path}\n\n이 경로가 더 이상 없어 속성 창을 열 수 없습니다.")
+            return
+
+        def failed(msg: str) -> None:
+            QMessageBox.warning(self, "속성", f"속성 창을 열지 못했습니다.\n\n{msg}")
+        if sys.platform == "win32":
+            try:
+                opener.show_properties(path)
+            except RuntimeError as e:
+                failed(str(e))
+        else:  # macOS 는 Finder 가 답할 때까지 기다리므로 화면이 멈추지 않게 밖에서 부른다
+            run_async(lambda: opener.show_properties(path), on_error=failed)
 
     def _open_vscode(self, repo: Path) -> None:
         if not opener.open_vscode(repo):
@@ -453,9 +473,6 @@ class Explorer(QWidget):
             stack.extend(item.child(i) for i in range(item.childCount()))
 
     def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
-        for key, (text, _needs_message) in ACTIONS.items():
-            menu.addAction(text).triggered.connect(
-                lambda _checked=False, k=key: self.actionRequested.emit(repo, k))
         menu.addSeparator()
         groups = menu.addMenu("그룹")
         mine = set(self.config.groups_of(repo))
@@ -467,14 +484,16 @@ class Explorer(QWidget):
         if self.config.groups:
             groups.addSeparator()
         groups.addAction("새 그룹 만들어 넣기…").triggered.connect(lambda _checked=False: self._new_group(repo))
-        menu.addAction("등록 해제…").triggered.connect(
-            lambda _checked=False: self.unregisterRequested.emit(repo))
-        menu.addSeparator()
         menu.addAction("이 저장소의 SSH 키 지정…").triggered.connect(
             lambda _checked=False: self.sshKeyRequested.emit(repo, True))
         unset = menu.addAction("이 저장소의 키 지정 해제")
         unset.setEnabled(bool(self.statuses[repo].ssh_key))
         unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(repo, False))
+        menu.addSeparator()
+        menu.addAction("등록 해제…").triggered.connect(
+            lambda _checked=False: self.unregisterRequested.emit(repo))
+        if remove.can_delete(repo):
+            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(repo))
 
     def dragEnterEvent(self, event) -> None:
         if any(u.isLocalFile() for u in event.mimeData().urls()):

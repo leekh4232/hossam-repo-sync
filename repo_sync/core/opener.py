@@ -144,3 +144,35 @@ def github_url(repo: Path) -> str | None:
     """origin 이 GitHub 저장소면 그 웹 주소."""
     slug = GH.repo_slug(repo)
     return f"https://github.com/{slug}" if slug else None
+
+
+# 경로는 argv 로 넘겨 따옴표·한글이 섞여도 스크립트가 깨지지 않게 한다
+_FINDER_INFO = ["-e", "on run argv", "-e", "set f to (item 1 of argv as POSIX file) as alias",
+                "-e", 'tell application "Finder"', "-e", "activate", "-e", "open information window of f",
+                "-e", "end tell", "-e", "end run"]
+
+
+def show_properties(path: Path) -> None:
+    """운영체제의 속성 창(macOS Finder 「정보 가져오기」, Windows 탐색기 「속성」)을 연다. 못 열면 RuntimeError.
+
+    macOS 는 Finder 를 부르는 동안(처음이면 자동화 허용을 묻는 동안) 기다리므로 화면 스레드 밖에서 부른다.
+    Windows 는 창을 띄우고 곧바로 돌아오므로 COM 이 준비된 화면 스레드에서 부른다.
+    """
+    if sys.platform == "darwin":
+        try:
+            done = subprocess.run(["osascript", *_FINDER_INFO, str(path)], env=build_env(), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RuntimeError(f"Finder 를 부르지 못했습니다: {e}") from e
+        if done.returncode:
+            if "-1743" in done.stderr:  # 자동화 허용을 거절함
+                raise RuntimeError("Finder 를 다룰 권한이 없습니다. 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 "
+                                   "Hossam Repo Sync 의 Finder 를 켠 뒤 다시 해 보세요.")
+            raise RuntimeError(done.stderr.strip() or f"osascript 가 {done.returncode} 로 끝났습니다.")
+    elif sys.platform == "win32":
+        import ctypes
+        # SHObjectProperties(hwnd, SHOP_FILEPATH, 경로, 첫 탭 이름)
+        if not ctypes.windll.shell32.SHObjectProperties(None, 0x2, ctypes.c_wchar_p(str(path)), None):
+            raise RuntimeError("탐색기 속성 창을 열지 못했습니다.")
+    else:
+        raise RuntimeError("이 운영체제에서는 속성 창을 열 수 없습니다. 파일 관리자에서 열어 확인해 주세요.")
