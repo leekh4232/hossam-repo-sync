@@ -101,7 +101,7 @@ class MainWindow(QMainWindow):
         self.explorer.ignoreRequested.connect(self.ignore_file)
         self.explorer.groupToggled.connect(self.set_group_member)
         self.explorer.unregisterRequested.connect(self.unregister_repo)
-        self.explorer.foldersDropped.connect(self.register_dropped)
+        self.explorer.foldersAdded.connect(self.register_folders)
         self._deleting = False
 
         self._sync_task = Task("정기작업")
@@ -185,7 +185,7 @@ class MainWindow(QMainWindow):
             self, "등록 해제",
             f"「{self.config.name(repo)}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repo}\n\n"
             "폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. 관리 폴더 안의 저장소는 관리 제외 경로에 들어가 "
-            "다시 자동으로 찾지 않으며, 「관리 대상」 창이나 목록으로 끌어다 놓아 다시 넣을 수 있습니다.")
+            "다시 자동으로 찾지 않으며, 「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다.")
         if answer != QMessageBox.StandardButton.Yes:
             return
         self.config.unregister(repo)
@@ -193,8 +193,8 @@ class MainWindow(QMainWindow):
         self.explorer.drop_repo(repo)
         self.statusBar().showMessage(f"{repo.name}: 등록을 해제했습니다 (파일은 그대로)")
 
-    def register_dropped(self, paths: list[Path]) -> None:
-        """Finder·탐색기에서 왼쪽 목록으로 끌어다 놓은 폴더를 개별 저장소로 등록한다."""
+    def register_folders(self, paths: list[Path]) -> None:
+        """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 개별 저장소로 등록한다."""
         known = {R.real(p) for p in self.explorer.statuses}
         added, refused = [], []
         for path in paths:

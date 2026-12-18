@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileIconProvider, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QSizePolicy, QToolButton,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener, remove
@@ -71,7 +71,7 @@ class Explorer(QWidget):
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
     unregisterRequested = Signal(object)  # 저장소. 관리 대상에서만 빼고 파일은 그대로 둔다
-    foldersDropped = Signal(object)  # list[Path], Finder·탐색기에서 끌어다 놓은 폴더
+    foldersAdded = Signal(object)  # list[Path], 끌어다 놓거나 「저장소 추가」로 고른 폴더. 개별 저장소로 등록한다
 
     def __init__(self):
         super().__init__()
@@ -112,12 +112,19 @@ class Explorer(QWidget):
         self.search.textChanged.connect(lambda _text: self._apply_filter())
         self.filter = QComboBox()  # 상태로 걸러 보기, 그 뒤에 그룹으로 걸러 보기
         self.filter.addItems([name for name, _match in _FILTERS])
+        self.filter.setToolTip("목록에 보일 저장소를 상태나 그룹으로 고름")
         self.filter.currentIndexChanged.connect(lambda _i: self._apply_filter())
+        add_btn = QToolButton(text="+  저장소 추가")
+        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_btn.setToolTip("폴더 선택창에서 Git 저장소를 골라 개별 저장소로 등록함")
+        add_btn.clicked.connect(self._choose_repo)
         self.find_row = QWidget()
         find = QHBoxLayout(self.find_row)
         find.setContentsMargins(0, 0, 0, 0)
         find.addWidget(self.search, 1)
+        find.addWidget(QLabel("보기"))
         find.addWidget(self.filter)
+        find.addWidget(add_btn)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["이름", "상태", "↑↓"])
@@ -477,7 +484,12 @@ class Explorer(QWidget):
         paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
         if paths:
             event.acceptProposedAction()
-            self.foldersDropped.emit(paths)
+            self.foldersAdded.emit(paths)
+
+    def _choose_repo(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "등록할 Git 저장소 폴더", str(Path.home()))
+        if chosen:  # 취소하면 빈 글자가 온다
+            self.foldersAdded.emit([Path(chosen)])
 
     def _new_group(self, repo: Path) -> None:
         name, ok = QInputDialog.getText(self, "새 그룹", "그룹 이름")

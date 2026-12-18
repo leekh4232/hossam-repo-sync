@@ -64,7 +64,10 @@ QLineEdit, QComboBox {{ background: {field}; border: 1px solid {border}; border-
                         padding: 6px 10px; selection-background-color: {accent}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {muted}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox {{ padding-right: 32px; }}
+QComboBox:hover {{ border-color: {muted}; }}
+QComboBox::drop-down {{ width: 26px; border: none; border-left: 1px solid {border}; }}
+QComboBox::down-arrow {{ image: url("{arrow}"); width: 10px; height: 10px; }}
 QComboBox QAbstractItemView {{ background: {surface}; border: 1px solid {border};
                                selection-background-color: {selection}; selection-color: {text}; }}
 
@@ -115,17 +118,17 @@ def apply(app) -> None:
     QGuiApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: _restyle(app))
 
 
-def _check_icon() -> str:
-    """체크 상자 안에 넣을 흰 체크 표시. 스타일시트는 그림 파일만 받으므로 한 번 그려 저장해 둔다."""
-    path = settings.config_dir() / "check.png"
+def _icon(name: str, color: str, points: list[tuple[int, int]]) -> str:
+    """스타일시트에 넣을 작은 그림(꺾은선). 스타일시트는 그림 파일만 받으므로 한 번 그려 저장해 둔다."""
+    path = settings.config_dir() / f"{name}.png"
     if not path.exists():
         pix = QPixmap(30, 30)
         pix.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#ffffff"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+        painter.setPen(QPen(QColor(color), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                             Qt.PenJoinStyle.RoundJoin))
-        painter.drawPolyline([QPointF(7, 16), QPointF(13, 21), QPointF(23, 9)])
+        painter.drawPolyline([QPointF(x, y) for x, y in points])
         painter.end()
         path.parent.mkdir(parents=True, exist_ok=True)
         pix.save(str(path))
@@ -133,7 +136,10 @@ def _check_icon() -> str:
 
 
 def _restyle(app) -> None:
-    c = dict(_DARK if _is_dark() else _LIGHT, check=_check_icon())
+    c = dict(_DARK if _is_dark() else _LIGHT)
+    c["check"] = _icon("check", "#ffffff", [(7, 16), (13, 21), (23, 9)])
+    # 선택창의 펼침 화살표. 모드마다 색이 달라 색 이름을 붙여 따로 저장한다
+    c["arrow"] = _icon(f"arrow-{c['muted'][1:]}", c["muted"], [(7, 11), (15, 19), (23, 11)])
     pal = QPalette()
     roles = QPalette.ColorRole
     for role, key in ((roles.Window, "bg"), (roles.Base, "field"), (roles.AlternateBase, "raised"),
