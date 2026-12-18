@@ -306,7 +306,7 @@ def test_sync_dialog_lists_results(window, world):
                                                   dialog.tree.topLevelItem(i).text(2))
             for i in range(dialog.tree.topLevelItemCount())}
     assert rows == {"mine": ("성공", "pull → 커밋 → push"), "late": ("건너뜀", "추적 브랜치 없음")}
-    assert dialog.summary.text() == "끝 — 저장소 2개: 성공 1 · 건너뜀 1 · 실패 0 · 충돌 0"
+    assert dialog.summary.text() == "끝 — 저장소 2개: 성공 1 · 건너뜀 1 · 실패 0 · 충돌 0 · 부분 성공 0"
     assert g(world.remote, "log", "-1", "--format=%s", "main") == "sync from ui"
 
 

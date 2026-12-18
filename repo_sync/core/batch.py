@@ -20,11 +20,14 @@ PARALLEL = 8  # 동시에 다루는 저장소 수. 원격 확인(check_all)과 �
 
 
 def _url_key(url: str) -> str:
-    """같은 원격이면 같은 글이 되게 줄인다. git@host:a/b.git, https://host/a/b, ssh://git@host/a/b → host/a/b"""
-    url = url.strip().rstrip("/").removesuffix(".git").lower()
+    """같은 원격이면 같은 글이 되게 줄인다. git@host:a/b.git, https://host/a/b, ssh://git@host/a/b → host/a/b
+
+    윈도우의 폴더 원격(C:\\remotes\\a.git)도 / 로 바꿔 c/remotes/a 꼴로 맞추고, a/../b 같은 상대 경로도 푼다.
+    """
+    url = url.strip().replace("\\", "/").rstrip("/").removesuffix(".git").lower()
     url = re.sub(r"^[a-z+]+://", "", url)
     url = re.sub(r"^[^@/]+@", "", url)
-    return re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", url)  # scp 꼴의 host:path. host:22/path 같은 포트는 그대로 둔다
+    return normpath(re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", url))  # scp 꼴의 host:path. host:22/path 같은 포트는 그대로 둔다
 
 
 def _config_values(repo: Path, pattern: str, *file: str) -> list[str]:
@@ -44,7 +47,7 @@ def _keys(repo: Path) -> set[str]:
             if url.startswith(("./", "../")):  # 상위 저장소의 원격을 기준으로 한 주소
                 if not remotes:
                     continue
-                url = normpath(remotes[0] + "/" + url)
+                url = remotes[0] + "/" + url  # _url_key 가 ../ 를 푼다
             keys.add("url:" + _url_key(url))
     return keys
 
