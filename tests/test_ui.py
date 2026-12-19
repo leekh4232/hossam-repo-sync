@@ -1518,6 +1518,7 @@ def test_gitignore_tab_creates_file(window, world):
 
 
 def test_delete_folder_already_gone_only_drops_from_list(window, world, deletable, monkeypatch):
+    QThreadPool.globalInstance().waitForDone()  # 윈도우에서는 폴더를 쓰는 백그라운드 작업이 남아 있으면 옮기지 못한다
     world.mine.rename(world.tmp / "moved")  # 윈도우에서는 읽기 전용인 .git/objects 때문에 rmtree 가 막힌다
     assert _menu(window, monkeypatch, top(window)) == ["폴더 삭제…"]  # git 을 부르는 메뉴는 두지 않는다
     window.delete_repo(world.mine)  # 묻지도, 오류를 알리지도 않는다
