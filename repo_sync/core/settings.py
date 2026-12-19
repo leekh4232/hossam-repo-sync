@@ -1,4 +1,4 @@
-"""설정 파일(홈 폴더 등) 읽고 쓰기."""
+"""설정 파일 읽고 쓰기."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_HOME = Path.home() / "workspace"
+DEFAULT_HOME = Path.home() / "workspace"  # 저장소를 받거나 만들 위치를 고를 때 처음 보여 줄 폴더
 
 
 def config_dir() -> Path:
@@ -36,14 +36,3 @@ def save(data: dict) -> None:
     config_dir().mkdir(parents=True, exist_ok=True)
     _file().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
-
-def get_home() -> Path | None:
-    """저장된 홈 폴더. 아직 고른 적이 없으면 None."""
-    value = load().get("home")
-    return Path(value) if value else None
-
-
-def set_home(path: Path) -> None:
-    data = load()
-    data["home"] = str(path)
-    save(data)

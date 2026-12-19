@@ -20,6 +20,7 @@ from ..core import journal
 from ..core import remove
 from ..core import repos as R
 from ..core import schedule
+from ..core import settings
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
@@ -36,9 +37,9 @@ from .transfer_bar import Task, TransferBar
 class MainWindow(QMainWindow):
     RETRY_WAIT_MS = 30_000  # 정기작업 전 원격 확인에 실패했을 때 다시 확인하기까지 기다리는 시간
 
-    def __init__(self, home: Path | None):
+    def __init__(self):
         super().__init__()
-        self.config = R.load(home)  # 관리 대상. 관리 폴더를 저장한 적이 없으면 home 하나가 관리 폴더다
+        self.config = R.load()  # 관리 대상: 등록한 저장소와 그룹
         self.gh_state: tuple[bool, str] | None = None
         self.version = __version__
         self._update_checking = False
@@ -60,12 +61,12 @@ class MainWindow(QMainWindow):
             ("SSH 키", "SSH 키(인증서)를 만들거나 사용할 키를 지정", self.open_ssh, ""),
             ("MCP 등록", "이 컴퓨터의 AI 도구(Claude Code·Codex)가 이 앱을 MCP 서버(hrs)로 쓰게 등록하거나 등록을 풂",
              self.open_mcp, ""),
-            ("관리 대상", "관리 폴더(여러 곳)·개별 저장소·관리 제외 경로와 그룹을 정함. 등록을 풀어도 파일은 지우지 않음",
+            ("관리 대상", "등록한 저장소와 그룹을 정함. 등록을 풀어도 파일은 지우지 않음",
              self.open_manage, ""),
-            ("새로 고침", "관리 폴더를 다시 훑고, 모든 저장소를 fetch 해 원격과의 앞섬·뒤처짐도 새로 계산",
+            ("새로 고침", "등록한 저장소의 상태를 다시 읽고, 모든 저장소를 fetch 해 원격과의 앞섬·뒤처짐도 새로 계산",
              lambda: self.refresh(fetch=True), ""),
-            ("↓  클론", "원격 저장소를 관리 폴더로 받기", self.open_clone, ""),
-            ("＋  새 저장소", "관리 폴더에 새 저장소 만들기", self.open_create, ""),
+            ("↓  클론", "원격 저장소를 고른 폴더로 받아 등록하기", self.open_clone, ""),
+            ("＋  새 저장소", "고른 폴더에 새 저장소를 만들어 등록하기", self.open_create, ""),
             ("⟳  일괄 작업", "모든(또는 체크한) 저장소를 동기화·pull·커밋·push", self.open_sync, "primary"),
         ):
             b = button(text, lambda _checked=False, s=slot: s(), kind)
@@ -155,8 +156,8 @@ class MainWindow(QMainWindow):
         self.home_label.setToolTip(self.config.describe())
 
     def _targets(self) -> list[Path]:
-        """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(관리 폴더와 개별 저장소)."""
-        return [*self.config.roots, *self.config.repos]
+        """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(등록한 저장소)."""
+        return list(self.config.repos)
 
     def _save_config(self) -> None:
         R.save(self.config)
@@ -183,27 +184,29 @@ class MainWindow(QMainWindow):
         """저장소를 관리 대상에서 뺀다. 폴더와 파일은 그대로 둔다."""
         answer = QMessageBox.question(
             self, "등록 해제",
-            f"「{self.config.name(repo)}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repo}\n\n"
-            "폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. 관리 폴더 안의 저장소는 관리 제외 경로에 들어가 "
-            "다시 자동으로 찾지 않으며, 「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다.")
+            f"「{repo.name}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repo}\n\n"
+            "폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. "
+            "「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다.")
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self._forget(repo)
+        self.statusBar().showMessage(f"{repo.name}: 등록을 해제했습니다 (파일은 그대로)")
+
+    def _forget(self, repo: Path) -> None:
+        """저장소의 등록을 풀고(그룹 소속도) 목록에서 뺀다. 폴더는 건드리지 않는다."""
         self.config.unregister(repo)
         self._save_config()
         self.explorer.drop_repo(repo)
-        self.statusBar().showMessage(f"{repo.name}: 등록을 해제했습니다 (파일은 그대로)")
 
     def register_folders(self, paths: list[Path]) -> None:
-        """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 개별 저장소로 등록한다."""
-        known = {R.real(p) for p in self.explorer.statuses}
+        """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 저장소로 등록한다."""
         added, refused = [], []
         for path in paths:
             label = path.name or str(path)
-            reason = self.config.register(path, known)
+            reason = self.config.register(path)
             if reason:
                 refused.append(f"{label}: {reason}")
             else:
-                known.add(R.real(path))
                 added.append(label)
         if added:
             self._save_config()
@@ -229,7 +232,7 @@ class MainWindow(QMainWindow):
                   lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"),
                   target=self._targets() if fetch else None)
 
-    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[tuple[str, Path]]) -> None:
+    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[Path]) -> None:
         if scan_id != self._scan_id:
             return  # 더 새로운 훑기가 진행 중
         self.explorer.set_repos(statuses, missing)
@@ -533,7 +536,7 @@ class MainWindow(QMainWindow):
         box.show()
 
     def open_journal(self) -> None:
-        JournalDialog(self, self.config).exec()
+        JournalDialog(self).exec()
 
     def open_mcp(self) -> None:
         McpDialog(self).exec()
@@ -657,36 +660,44 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{repo.name}: 이 저장소는 이제 {Path(path).name} 키를 씁니다." if path
                                      else f"{repo.name}: 저장소의 키 지정을 풀었습니다.")
 
-    def _choose_root(self, title: str) -> Path | None:
-        """받거나 만들 관리 폴더. 하나면 묻지 않고, 여럿이면 고르게 한다."""
-        roots = [r for r in self.config.roots if r.is_dir()]
-        if not roots:
-            warn(self, title, "관리 폴더가 없습니다. 「관리 대상」에서 관리 폴더를 먼저 추가하세요.")
-            return None
-        if len(roots) == 1:
-            return roots[0]
-        chosen, ok = QInputDialog.getItem(self, title, "관리 폴더", [str(r) for r in roots], 0, False)
-        return Path(chosen) if ok else None
+    def _choose_parent(self, title: str) -> Path | None:
+        """저장소를 받거나 만들 폴더를 고르게 한다. 처음에는 마지막으로 등록한 저장소 옆을 보여 준다."""
+        near = next((r.parent for r in reversed(self.config.repos) if r.parent.is_dir()), None)
+        if near:
+            start = near
+        elif settings.DEFAULT_HOME.is_dir():
+            start = settings.DEFAULT_HOME
+        else:
+            start = Path.home()
+        chosen = QFileDialog.getExistingDirectory(self, f"{title} — 저장소를 둘 폴더 선택", str(start))
+        return Path(chosen) if chosen else None
+
+    def _register_new(self, paths: list[Path]) -> None:
+        """받거나 만든 저장소를 등록하고 목록을 새로 고친다."""
+        for path in paths:
+            self.config.add_repo(path)
+        self._save_config()
+        self.refresh()
 
     def open_clone(self) -> None:
-        root = self._choose_root("저장소 클론")
-        if root is None:
+        parent = self._choose_parent("저장소 클론")
+        if parent is None:
             return
-        dialog = CloneDialog(self, root, self.gh_state)
+        dialog = CloneDialog(self, parent, self.gh_state)
         dialog.exec()
-        if dialog.cloned:  # 일부만 받고 닫아도 받은 것은 목록에 보인다
+        if dialog.cloned:  # 일부만 받고 닫아도 받은 것은 등록해 목록에 보인다
             names = ", ".join(p.name for p in dialog.cloned)
+            self._register_new(dialog.cloned)
             self.statusBar().showMessage(f"받았습니다: {dialog.cloned[0]}" if len(dialog.cloned) == 1
                                          else f"{len(dialog.cloned)}개를 받았습니다: {names}")
-            self.refresh()
 
     def open_create(self) -> None:
-        root = self._choose_root("새 저장소")
-        if root is None:
+        parent = self._choose_parent("새 저장소")
+        if parent is None:
             return
-        dialog = CreateDialog(self, root, self.gh_state)
+        dialog = CreateDialog(self, parent, self.gh_state)
         if dialog.exec():
-            self.refresh()
+            self._register_new([dialog.created])
 
     def run_repo_action(self, repo: Path, action: str, message: str | None = None) -> None:
         """저장소 하나에 작업(동기화·pull·커밋·push·커밋+push)을 한다."""
@@ -757,10 +768,10 @@ class MainWindow(QMainWindow):
     def delete_repo(self, repo: Path) -> None:
         """저장소 폴더를 휴지통으로 보낸다. 물음 창에서 고르면 GitHub 저장소도 지운다.
 
-        폴더가 이미 없으면 묻지 않고 목록에서만 뺀다.
+        폴더가 이미 없으면 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 등록도 푼다.
         """
         if not repo.exists():
-            self.explorer.drop_repo(repo)
+            self._forget(repo)
             self.statusBar().showMessage(f"{repo.name}: 폴더가 이미 없어 목록에서 뺐습니다")
             return
         title = f"{repo.name}: 폴더 삭제"
@@ -788,7 +799,7 @@ class MainWindow(QMainWindow):
             self.centralWidget().setEnabled(True)
             journal.record("폴더 삭제", result)
             if not repo.exists():
-                self.explorer.drop_repo(repo)
+                self._forget(repo)
             self.statusBar().showMessage(f"{repo.name}: {result.outcome.value} — {result.detail}")
             if result.outcome is not Outcome.SUCCESS:
                 warn(self, title, result.detail)

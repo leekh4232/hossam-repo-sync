@@ -73,14 +73,14 @@ class Explorer(QWidget):
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
     unregisterRequested = Signal(object)  # 저장소. 관리 대상에서만 빼고 파일은 그대로 둔다
-    foldersAdded = Signal(object)  # list[Path], 끌어다 놓거나 「저장소 추가」로 고른 폴더. 개별 저장소로 등록한다
+    foldersAdded = Signal(object)  # list[Path], 끌어다 놓거나 「저장소 추가」로 고른 폴더. 저장소로 등록한다
 
     def __init__(self):
         super().__init__()
         self.config = R.Config()
         self.root: Path | None = None  # None 이면 저장소 목록
         self.statuses: dict[Path, RepoStatus] = {}
-        self.missing: list[tuple[str, Path]] = []  # 폴더가 없는 관리 폴더·개별 저장소. 경고 줄로만 보인다
+        self.missing: list[Path] = []  # 폴더가 없는 등록 저장소. 경고 줄로만 보인다
         self.checked: set[Path] = set()
         self._history: list[Path | None] = []
         self._repo: Path | None = None
@@ -119,7 +119,7 @@ class Explorer(QWidget):
         self.filter.currentIndexChanged.connect(lambda _i: self._apply_filter())
         add_btn = QToolButton(text="+  저장소 추가")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_btn.setToolTip("폴더 선택창에서 Git 저장소를 골라 개별 저장소로 등록함")
+        add_btn.setToolTip("폴더 선택창에서 Git 저장소를 골라 등록함")
         add_btn.clicked.connect(self._choose_repo)
         self.find_row = QWidget()
         find = QHBoxLayout(self.find_row)
@@ -180,10 +180,10 @@ class Explorer(QWidget):
         self.root = None
         self._populate()
 
-    def set_repos(self, statuses: list[RepoStatus], missing: list[tuple[str, Path]] | None = None) -> None:
+    def set_repos(self, statuses: list[RepoStatus], missing: list[Path] | None = None) -> None:
         """새로 훑은 결과를 반영한다. 저장소 구성이 같으면 펼친 상태를 유지하고 상태 글자만 바꾼다.
 
-        missing 은 폴더가 없는 관리 폴더·개별 저장소다. None 이면 지금 것을 그대로 둔다.
+        missing 은 폴더가 없는 등록 저장소다. None 이면 지금 것을 그대로 둔다.
         """
         same = list(self.statuses) == [s.path for s in statuses] and missing in (None, self.missing)
         if missing is not None:
@@ -206,7 +206,7 @@ class Explorer(QWidget):
 
     def _visible(self, repo: Path) -> bool:
         word = self.search.text().strip().lower()
-        if word not in self.config.name(repo).lower():
+        if word not in repo.name.lower():
             return False
         i = self.filter.currentIndex()
         if i >= len(_FILTERS):  # 그룹으로 걸러 보기
@@ -252,10 +252,9 @@ class Explorer(QWidget):
         if self.root is None:
             return
         parent = self.root.parent
-        # 관리 폴더 안이거나 보고 있는 저장소 안이면 한 칸 위로, 그 밖으로는 나가지 않고 저장소 목록으로 간다
+        # 보고 있는 저장소 안이면 한 칸 위로, 그 밖으로는 나가지 않고 저장소 목록으로 간다
         repo = repo_of(self.root, list(self.statuses))
-        inside = (any(r in parent.parents for r in self.config.roots)
-                  or (repo is not None and (parent == repo or repo in parent.parents)))
+        inside = repo is not None and (parent == repo or repo in parent.parents)
         self.navigate(parent if inside else None)
 
     # ------------------------------------------------------------ 그리기
@@ -266,14 +265,14 @@ class Explorer(QWidget):
         at_home = self.root is None
         if at_home:
             for path, st in self.statuses.items():
-                item = self._make_item(path, True, self.config.name(path))
+                item = self._make_item(path, True)
                 item.setToolTip(0, str(path))
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if path in self.checked
                                    else Qt.CheckState.Unchecked)
                 self.tree.addTopLevelItem(item)
-            for kind, path in self.missing:
-                self.tree.addTopLevelItem(self._missing_item(kind, path))
+            for path in self.missing:
+                self.tree.addTopLevelItem(self._missing_item(path))
         else:
             for item in self._entries(self.root):
                 self.tree.addTopLevelItem(item)
@@ -302,12 +301,12 @@ class Explorer(QWidget):
         self._paint_status(item)
         return item
 
-    def _missing_item(self, kind: str, path: Path) -> QTreeWidgetItem:
+    def _missing_item(self, path: Path) -> QTreeWidgetItem:
         """폴더가 없는 등록 경로의 경고 줄. 경로를 담지 않아 고르기·열기·오른쪽 클릭 메뉴·체크에서 빠진다."""
         item = QTreeWidgetItem([path.name or str(path), ""])
         item.setIcon(0, warning_icon())
         item.setData(1, BADGES, [("폴더 없음", ORANGE)])
-        tip = (f"폴더를 찾을 수 없음: {path}\n{kind}로 등록되어 있지만 폴더가 없어 동기화·상태 확인에서 건너뜁니다.\n"
+        tip = (f"폴더를 찾을 수 없음: {path}\n등록되어 있지만 폴더가 없어 동기화·상태 확인에서 건너뜁니다.\n"
                "폴더가 다시 생기면 새로 고칠 때 경고가 사라집니다. 등록은 「관리 대상」에서 풀 수 있습니다.")
         for col in range(self.tree.columnCount()):
             item.setToolTip(col, tip)

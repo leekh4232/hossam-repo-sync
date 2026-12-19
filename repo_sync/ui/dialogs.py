@@ -211,7 +211,7 @@ class ConflictDialog(QDialog):
 
 
 class SyncDialog(QDialog):
-    """일괄 작업: 실행할 때마다 관리 대상을 다시 훑어 고른 작업(동기화·pull·커밋·push)을 한다.
+    """일괄 작업: 실행할 때마다 관리 대상을 다시 읽어 고른 작업(동기화·pull·커밋·push)을 한다.
 
     대상은 할 일 있는 저장소, 모든 저장소, 그룹, 체크한 저장소 중에서 고른다.
 
@@ -341,7 +341,7 @@ class SyncDialog(QDialog):
         self._set_running(True)
 
         def work(progress):
-            repos = config.targets(groups)  # 실행마다 새로 훑는다
+            repos = config.targets(groups)  # 실행마다 새로 읽는다
             if only is not None:
                 repos = [r for r in repos if r in only]
             progress(("total", len(repos)))
@@ -368,7 +368,7 @@ class SyncDialog(QDialog):
         if kind == "total":
             self._total = value
         elif kind == "start":
-            item = QTreeWidgetItem([self.config.name(value), "진행 중…", ""])
+            item = QTreeWidgetItem([value.name, "진행 중…", ""])
             item.setData(0, _DATA, value)
             item.setData(1, BADGES, [("진행 중…", BLUE)])
             self._rows[value] = item
@@ -928,9 +928,8 @@ class CloneDialog(QDialog):
 class JournalDialog(QDialog):
     """작업 기록: 일괄 작업·저장소별 작업·정기작업의 결과를 다시 본다."""
 
-    def __init__(self, parent, config: R.Config):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.config = config
         self.setWindowTitle("작업 기록")
         self.resize(1000, 620)
         self.only_problems = QCheckBox("실패·충돌·건너뜀만 보기")
@@ -966,8 +965,7 @@ class JournalDialog(QDialog):
         if self.only_problems.isChecked():
             entries = [e for e in entries if e.outcome != Outcome.SUCCESS.value]
         for e in entries:
-            repo = Path(e.repo)
-            name = self.config.name(repo) if any(r in repo.parents for r in self.config.roots) else e.repo
+            name = Path(e.repo).name
             action = f"{e.action} (정기)" if e.auto else e.action
             item = QTreeWidgetItem([e.time, name, action, e.outcome, e.detail])
             item.setData(3, BADGES, [(e.outcome, colors.get(e.outcome, GRAY))])
@@ -1149,7 +1147,7 @@ class SettingsDialog(QDialog):
 
 
 class ManageDialog(QDialog):
-    """관리 대상: 관리 폴더(여러 곳), 개별 저장소, 관리 제외 경로, 그룹과 그룹별 자동 동기화.
+    """관리 대상: 등록한 저장소, 그룹과 그룹별 자동 동기화.
 
     고친 내용은 self.config(사본)에만 두고, 「저장」을 누르면 부른 쪽이 저장한다.
     등록을 풀거나 그룹을 지워도 폴더와 파일은 건드리지 않는다.
@@ -1163,20 +1161,8 @@ class ManageDialog(QDialog):
         self.setWindowTitle("관리 대상")
         self.resize(780, 600)
 
-        self.lists: dict[str, QListWidget] = {}
         tabs = QTabWidget()
-        for key, title, add_text, note in (
-            ("roots", "관리 폴더", "관리 폴더 추가…",
-             "이 폴더들 아래의 git 저장소를 찾아 관리합니다. 새로 고칠 때마다 다시 훑으므로, 앱 밖에서 받은 저장소도 "
-             "바로 목록에 들어옵니다. 홈 폴더 전체처럼 큰 폴더보다 저장소가 모인 폴더(예: ~/orca/repos)를 추가하세요."),
-            ("repos", "개별 저장소", "저장소 추가…",
-             "관리 폴더 밖에 있는 저장소(예: 홈 폴더 바로 아래의 저장소)를 하나씩 등록합니다. "
-             "목록에서 빼도 폴더와 파일은 지우지 않습니다."),
-            ("excludes", "관리 제외", "제외할 폴더 추가…",
-             "관리 폴더 안이라도 이 경로와 그 아래는 찾지 않습니다(예: 워크트리를 모아 둔 폴더). "
-             "왼쪽 목록에서 「등록 해제」를 고른 저장소도 여기에 들어갑니다."),
-        ):
-            tabs.addTab(self._path_tab(key, add_text, note), title)
+        tabs.addTab(self._repo_tab(), "저장소")
         tabs.addTab(self._group_tab(), "그룹")
 
         row = QHBoxLayout()
@@ -1188,67 +1174,48 @@ class ManageDialog(QDialog):
         lay.setSpacing(12)
         lay.addWidget(tabs, 1)
         lay.addLayout(row)
-        self._fill_paths()
+        self._fill_repos()
         self._fill_groups()
 
     _note = staticmethod(SettingsDialog._note)
 
-    # ------------------------------------------------------------ 관리 폴더·개별 저장소·관리 제외
+    # ------------------------------------------------------------ 등록한 저장소
 
-    def _path_tab(self, key: str, add_text: str, note: str) -> QWidget:
-        box = QListWidget()
-        box.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.lists[key] = box
+    def _repo_tab(self) -> QWidget:
+        self.repo_list = QListWidget()
+        self.repo_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         buttons = QHBoxLayout()
-        buttons.addWidget(button(add_text, lambda: self._add_path(key)))
-        buttons.addWidget(button("목록에서 빼기", lambda: self._remove_paths(key)))
+        buttons.addWidget(button("저장소 추가…", self._add_repo))
+        buttons.addWidget(button("목록에서 빼기", self._remove_repos))
         buttons.addStretch()
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        lay.addWidget(self._note(note))
-        lay.addWidget(box, 1)
+        lay.addWidget(self._note("관리할 git 저장소를 하나씩 등록합니다. 목록에서 빼도 폴더와 파일은 지우지 않습니다."))
+        lay.addWidget(self.repo_list, 1)
         lay.addLayout(buttons)
         return tab
 
-    def _fill_paths(self) -> None:
-        for key, paths in (("roots", self.config.roots), ("repos", self.config.repos),
-                           ("excludes", self.config.excludes)):
-            box = self.lists[key]
-            box.clear()
-            for p in paths:
-                item = QListWidgetItem(str(p) if p.exists() else f"{p}  (폴더 없음)")
-                item.setData(_DATA, p)
-                box.addItem(item)
+    def _fill_repos(self) -> None:
+        self.repo_list.clear()
+        for p in self.config.repos:
+            item = QListWidgetItem(str(p) if p.exists() else f"{p}  (폴더 없음)")
+            item.setData(_DATA, p)
+            self.repo_list.addItem(item)
 
-    def _add_path(self, key: str) -> None:
+    def _add_repo(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "폴더 선택", str(Path.home()))
         if not chosen:
             return
-        path = Path(chosen)
-        if key == "roots":
-            self.config.add_root(path)
-        elif key == "excludes":
-            self.config.add_exclude(path)
-        elif not (path / ".git").exists():
-            warn(self, "저장소 추가", f"git 저장소가 아닙니다.\n{path}")
+        reason = self.config.register(Path(chosen))
+        if reason:
+            warn(self, "저장소 추가", f"{reason}\n{chosen}")
             return
-        else:
-            self.config.add_repo(path)
-            if self.config.covered(path):
-                QMessageBox.information(self, "저장소 추가", "이미 관리 폴더 안에 있는 저장소라 따로 등록하지 않아도 됩니다.")
-        self._fill_paths()
+        self._fill_repos()
 
-    def _remove_paths(self, key: str) -> None:
-        for item in self.lists[key].selectedItems():
-            path = item.data(_DATA)
-            if key == "roots":
-                self.config.remove_root(path)
-            elif key == "excludes":
-                self.config.remove_exclude(path)
-            else:
-                self.config.repos = [r for r in self.config.repos if r != path]
-                self.config.leave_groups(path)
-        self._fill_paths()
+    def _remove_repos(self) -> None:
+        for item in self.repo_list.selectedItems():
+            self.config.unregister(item.data(_DATA))
+        self._fill_repos()
 
     # ------------------------------------------------------------ 그룹
 
@@ -1312,7 +1279,7 @@ class ManageDialog(QDialog):
         if g is not None:
             members = g.members()
             for repo in self.repos:
-                item = QListWidgetItem(self.config.name(repo))
+                item = QListWidgetItem(repo.name)
                 item.setToolTip(str(repo))
                 item.setData(_DATA, repo)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)

@@ -2,7 +2,7 @@
 import io
 import json
 
-from conftest import commit, g, remote_change, write
+from conftest import commit, g, register, remote_change, write
 
 from repo_sync import cli, mcp, tools
 from repo_sync.core import journal
@@ -15,14 +15,15 @@ def run_cli(capsys, *args):
 
 
 def test_list_and_status(world, capsys):
-    code, out, _ = run_cli(capsys, "list", "--home", str(world.home), "--json")
+    register(world.mine)
+    code, out, _ = run_cli(capsys, "list", "--json")
     assert code == 0 and json.loads(out)["repos"] == [{"name": "mine", "path": str(world.mine), "groups": []}]
-    code, out, _ = run_cli(capsys, "status", "--home", str(world.home))
+    code, out, _ = run_cli(capsys, "status")
     assert code == cli.EXIT_OK and out.split() == ["mine", "최신"]  # 「최신」을 두 번 적지 않는다
     remote_change(world, "r.txt", "r\n")
-    code, out, _ = run_cli(capsys, "status", "--home", str(world.home), "--no-fetch", "--json")
+    code, out, _ = run_cli(capsys, "status", "--no-fetch", "--json")
     assert code == cli.EXIT_OK and json.loads(out)["fetched"] is False  # 원격을 보지 않으면 모름
-    code, out, _ = run_cli(capsys, "status", "mine", "--home", str(world.home), "--json")
+    code, out, _ = run_cli(capsys, "status", "mine", "--json")
     data = json.loads(out)
     assert code == cli.EXIT_PENDING and not data["up_to_date"]
     assert (data["repos"][0]["state"], data["repos"][0]["behind"]) == ("pending", 1)
@@ -30,28 +31,30 @@ def test_list_and_status(world, capsys):
 
 def test_status_reports_ignored_tracked_files(world, capsys):
     """추적 중인데 무시 규칙에 걸린 파일을 JSON 에는 20개까지와 전체 수로, 글에는 셋과 「외 N개」로 알린다. 할 일 판정은 그대로다."""
+    register(world.mine)
     write(world.mine, ".gitignore", "*.tmp\n")
     for i in range(25):
         write(world.mine, f"f{i:02}.tmp", "x\n")
     g(world.mine, "add", "-f", "-A")
     g(world.mine, "commit", "-q", "-m", "무시할 파일까지 커밋")
     g(world.mine, "push", "-q")
-    code, out, _ = run_cli(capsys, "status", "mine", "--home", str(world.home), "--json")
+    code, out, _ = run_cli(capsys, "status", "mine", "--json")
     r = json.loads(out)["repos"][0]
     assert code == cli.EXIT_OK and r["state"] == "clean"
     assert r["ignored_tracked"] == [f"f{i:02}.tmp" for i in range(20)] and r["ignored_tracked_count"] == 25
-    code, out, _ = run_cli(capsys, "status", "mine", "--home", str(world.home))
+    code, out, _ = run_cli(capsys, "status", "mine")
     assert out.splitlines() == ["mine  최신",
                                 "      추적 중인데 무시 규칙에 걸린 파일 25개: f00.tmp, f01.tmp, f02.tmp 외 22개"]
 
 
 def test_actions_need_target_and_use_the_journal(world, capsys):
+    register(world.mine)
     write(world.mine, "a.txt", "edit\n")
-    code, _, err = run_cli(capsys, "sync", "--home", str(world.home))
+    code, _, err = run_cli(capsys, "sync")
     assert code == cli.EXIT_USAGE and "--all" in err  # 바꾸는 명령은 대상을 꼭 받는다
-    code, _, err = run_cli(capsys, "sync", "없는것", "--home", str(world.home))
+    code, _, err = run_cli(capsys, "sync", "없는것")
     assert code == cli.EXIT_USAGE and "없는 저장소" in err
-    code, out, _ = run_cli(capsys, "sync", "mine", "-m", "명령줄 커밋", "--home", str(world.home), "--json")
+    code, out, _ = run_cli(capsys, "sync", "mine", "-m", "명령줄 커밋", "--json")
     data = json.loads(out)
     assert code == 0 and data["summary"]["success"] == 1 and data["results"][0]["steps"] == ["커밋", "push"]
     assert g(world.remote, "log", "-1", "--format=%s", "main") == "명령줄 커밋"
@@ -59,15 +62,15 @@ def test_actions_need_target_and_use_the_journal(world, capsys):
 
 
 def test_conflict_exit_code(world, capsys):
+    register(world.mine)
     remote_change(world, "a.txt", "theirs\n")
     commit(world.mine, "a.txt", "mine\n")
-    code, out, _ = run_cli(capsys, "pull", "--all", "--home", str(world.home))
+    code, out, _ = run_cli(capsys, "pull", "--all")
     assert code == cli.EXIT_CONFLICT and "충돌" in out
 
 
 def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
-    from repo_sync.core import settings
-    settings.set_home(world.home)
+    register(world.mine)
     lines = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -86,6 +89,11 @@ def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
     status = json.loads(answers[2]["result"]["content"][0]["text"])
     assert status["up_to_date"] and status["repos"][0]["name"] == "mine"
     assert answers[3]["result"]["isError"]  # 강제 push 같은 없는 항목은 받지 않는다
+
+
+def test_no_registered_repos_is_usage_error(capsys):
+    code, _, err = run_cli(capsys, "list")
+    assert code == cli.EXIT_USAGE and "등록한 저장소가 없음" in err
 
 
 def test_tools_never_offer_destructive_actions():

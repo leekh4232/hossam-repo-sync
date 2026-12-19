@@ -13,29 +13,20 @@ from .core.batch import run_many
 
 
 class ToolError(Exception):
-    """잘못 부름(없는 저장소·그룹, 관리 대상 없음, 빠진 항목). 명령줄 종료 코드 2."""
+    """잘못 부름(없는 저장소·그룹, 등록한 저장소 없음, 빠진 항목). 명령줄 종료 코드 2."""
 
 
-def load_config(home: str | Path | None = None) -> R.Config:
-    """다룰 관리 대상. home 을 주면 예전처럼 그 폴더 하나만 보고, 그룹은 저장된 것을 쓴다."""
-    if home:
-        path = Path(home).expanduser()
-        if not path.is_dir():
-            raise ToolError(f"홈 폴더가 없음: {path}")
-        config = R.Config.single(path)
-        config.groups = R.load().groups
-        return config
+def load_config() -> R.Config:
+    """다룰 관리 대상(등록한 저장소와 그룹)."""
     config = R.load()
-    if not config.roots and not config.repos:
-        raise ToolError("관리 대상이 정해지지 않음. 프로그램을 한 번 켜서 고르거나 --home 으로 줌")
-    if not any(r.is_dir() for r in config.roots) and not config.repos:
-        raise ToolError("관리 폴더가 없음: " + ", ".join(str(r) for r in config.roots))
+    if not config.repos:
+        raise ToolError("등록한 저장소가 없음. 프로그램 창에서 저장소를 등록함")
     return config
 
 
 def pick(config: R.Config, repos: list[Path], names: list[str], all_repos: bool,
          groups: list[str] | None = None) -> list[Path]:
-    """이름(관리 폴더 기준 경로 또는 폴더 이름)·경로·그룹으로 저장소를 고른다. 여러 번 골라도 한 번만 든다."""
+    """이름(폴더 이름)·경로·그룹으로 저장소를 고른다. 여러 번 골라도 한 번만 든다."""
     groups = groups or []
     if all_repos:
         if names or groups:
@@ -48,8 +39,7 @@ def pick(config: R.Config, repos: list[Path], names: list[str], all_repos: bool,
             raise ToolError(f"없는 그룹: {g}. 있는 그룹: " + (", ".join(x.name for x in config.groups) or "(없음)"))
     out = config.group_repos(groups, repos)
     for n in names:
-        key = n.replace("\\", "/").strip("/")
-        found = [r for r in repos if config.name(r) == key] or [r for r in repos if r.name == key]
+        found = [r for r in repos if r.name == n]
         if not found and Path(n).expanduser().exists():
             target = R.real(n)
             found = [r for r in repos if R.real(r) == target]
@@ -64,19 +54,18 @@ def pick(config: R.Config, repos: list[Path], names: list[str], all_repos: bool,
 
 def list_repos(config: R.Config) -> dict:
     repos = config.managed()
-    return {"roots": [str(r) for r in config.roots],
-            "repos": [{"name": config.name(r), "path": str(r), "groups": config.groups_of(r)} for r in repos],
-            "groups": [{"name": g.name, "repos": [config.name(r) for r in config.group_repos([g.name], repos)]}
+    return {"repos": [{"name": r.name, "path": str(r), "groups": config.groups_of(r)} for r in repos],
+            "groups": [{"name": g.name, "repos": [r.name for r in config.group_repos([g.name], repos)]}
                        for g in config.groups]}
 
 
 _IGNORED_LIMIT = 20  # 결과가 길어지지 않게 이름은 이만큼만 싣고, 전체 수는 따로 준다
 
 
-def _check_dict(config: R.Config, c: S.Check) -> dict:
+def _check_dict(c: S.Check) -> dict:
     st = c.status
     return {
-        "name": config.name(c.path), "path": str(c.path), "state": c.state, "detail": c.detail,
+        "name": c.path.name, "path": str(c.path), "state": c.state, "detail": c.detail,
         "branch": st.branch if st else None, "upstream": st.upstream if st else None,
         "changes": st.change_count if st else 0, "ahead": st.ahead if st else 0, "behind": st.behind if st else 0,
         "conflicts": list(st.conflicted) if st else [], "in_progress": st.in_progress if st else None,
@@ -93,12 +82,11 @@ def status(config: R.Config, names: list[str] | None = None, fetch: bool = True,
     if names or groups:
         repos = pick(config, repos, names or [], False, groups)
     checks = S.check_all(repos, fetch)
-    return {"roots": [str(r) for r in config.roots], "fetched": fetch, "up_to_date": S.nothing_to_sync(checks),
-            "repos": [_check_dict(config, c) for c in checks]}
+    return {"fetched": fetch, "up_to_date": S.nothing_to_sync(checks), "repos": [_check_dict(c) for c in checks]}
 
 
-def _result_dict(config: R.Config, r: S.SyncResult) -> dict:
-    return {"name": config.name(r.path), "path": str(r.path), "outcome": r.outcome.name.lower(),
+def _result_dict(r: S.SyncResult) -> dict:
+    return {"name": r.path.name, "path": str(r.path), "outcome": r.outcome.name.lower(),
             "detail": r.detail, "steps": r.steps, "conflicts": r.conflicts}
 
 
@@ -114,9 +102,9 @@ def run(config: R.Config, action: str, names: list[str] | None = None, all_repos
     repos = pick(config, config.managed(), names or [], all_repos, groups)
     if needs_message:
         message = (message or "").strip() or S.new_commit_message()
-    shown = (lambda r: on_result(_result_dict(config, r))) if on_result else None
+    shown = (lambda r: on_result(_result_dict(r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
-    results = [_result_dict(config, r) for r in done]
+    results = [_result_dict(r) for r in done]
     summary = {o: sum(r["outcome"] == o for r in results) for o in (x.name.lower() for x in S.Outcome)}
     return {"action": action, "message": (message or "(Claude Code 가 저장소마다 씀)") if needs_message else None,
             "summary": summary, "results": results}
@@ -126,13 +114,13 @@ def run(config: R.Config, action: str, names: list[str] | None = None, all_repos
 
 def _repos(what: str) -> dict:
     return {"type": "array", "items": {"type": "string"},
-            "description": f"{what}. 관리 폴더 기준 이름(list 의 name, 예: hossam-blog 또는 group/repo)이나 절대 경로"}
+            "description": f"{what}. 저장소 이름(list 의 name, 폴더 이름. 예: hossam-blog)이나 절대 경로"}
 
 
 _GROUPS = {"type": "array", "items": {"type": "string"},
            "description": "그룹 이름(list 의 groups). 그 그룹들에 든 저장소를 함께 고름. repos 와 같이 줄 수 있고, "
            "여러 그룹에 든 저장소도 한 번만 함"}
-_ALL = {"type": "boolean", "description": "true 면 관리 대상의 모든 저장소. repos·groups 와 함께 주지 않음"}
+_ALL = {"type": "boolean", "description": "true 면 등록한 모든 저장소. repos·groups 와 함께 주지 않음"}
 _MESSAGE = {"type": "string", "description": "커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>). "
             "환경설정에서 「Claude Code로 커밋 메시지 쓰기」를 켰고 claude 가 설치되어 있으면 Claude Code 가 씀"}
 
@@ -154,8 +142,7 @@ _AFTER = ("서로 상관없는 저장소는 동시에 하고(같은 저장소의
           "빈 폴더만 있으면 그것만 지우고 받으며 detail 에 적음. detail 을 사용자에게 그대로 전함")
 
 TOOLS = {t["name"]: t for t in (
-    _tool("list", "관리 대상(관리 폴더 아래에서 찾은 저장소와 개별 등록 저장소, 관리 제외 경로는 뺌)의 git 저장소 이름·경로·소속 그룹과 "
-          "그룹 목록을 봄. 저장소 이름이나 그룹을 모를 때 먼저 씀. 아무것도 바꾸지 않음", {},
+    _tool("list", "등록한 git 저장소의 이름·경로·소속 그룹과 그룹 목록을 봄. 저장소 이름이나 그룹을 모를 때 먼저 씀. 아무것도 바꾸지 않음", {},
           read_only=True),
     _tool("status", "저장소마다 올릴 것(커밋 안 된 변경, 올리지 않은 커밋)과 받을 것(원격에만 있는 커밋)이 있는지 봄. "
           "사용자가 저장소 상태·동기화 필요 여부를 물을 때, 그리고 작업 도구를 쓰기 전에 씀. "
@@ -189,14 +176,14 @@ TOOLS = {t["name"]: t for t in (
 )}
 
 
-def call(name: str, args: dict, home: str | Path | None = None) -> dict:
+def call(name: str, args: dict) -> dict:
     """도구 하나를 부른다. MCP 와 명령줄이 같은 길을 지난다."""
     if name not in TOOLS:
         raise ToolError(f"없는 명령: {name}")
     props = TOOLS[name]["inputSchema"]["properties"]
     if unknown := args.keys() - props.keys():
         raise ToolError(f"받지 않는 항목: {', '.join(sorted(unknown))}")
-    config = load_config(home)
+    config = load_config()
     names, groups = args.get("repos") or [], args.get("groups") or []
     for key, value in (("repos", names), ("groups", groups)):
         if not isinstance(value, list) or not all(isinstance(n, str) for n in value):

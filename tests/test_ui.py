@@ -2,7 +2,7 @@
 import time
 
 import pytest
-from conftest import commit, g, remote_change, write
+from conftest import commit, g, register, remote_change, write
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QThreadPool, Qt  # noqa: E402
@@ -35,7 +35,8 @@ def wait(cond, timeout=20):
 def window(app, world, monkeypatch):
     monkeypatch.setattr(GH, "availability", lambda: (False, "테스트: gh 없음"))
     monkeypatch.setattr(dialogs, "warn", lambda *a: None)
-    w = MainWindow(world.home)
+    register(world.mine)
+    w = MainWindow()
     # 정기작업 전의 최신 확인을 화면 스레드에서 바로 끝내, 물음 창이 곧바로 뜨게 한다
     w._check_pending = lambda repos, done: done(S.check_all(repos()))
     wait(lambda: len(w.explorer.statuses) == 1 and w.gh_state is not None)
@@ -298,9 +299,10 @@ def run_sync(window, world, action="sync"):
 def test_sync_dialog_lists_results(window, world):
     remote_change(world, "r.txt", "r\n")
     write(world.mine, "local.txt", "l\n")
-    # 창을 띄운 뒤에 생긴 저장소도 실행할 때 다시 훑어 찾는다
+    # 창을 띄운 뒤에 등록한 저장소도 실행할 때 다시 읽어 찾는다
     late = world.home / "late"
     g(world.tmp, "init", "-q", str(late))
+    window.config.add_repo(late)
     dialog = run_sync(window, world)
     rows = {dialog.tree.topLevelItem(i).text(0): (dialog.tree.topLevelItem(i).text(1),
                                                   dialog.tree.topLevelItem(i).text(2))
@@ -346,7 +348,7 @@ def test_create_dialog_makes_local_repo(window, world):
     d._create()
     wait(lambda: d.created is not None)
     assert (world.home / "새 프로젝트" / "README.md").exists()
-    window.refresh()
+    window._register_new([d.created])
     wait(lambda: len(window.explorer.statuses) == 2)
 
 
@@ -528,14 +530,15 @@ def test_file_history_compare_versions(window, world):
     d2.close()
 
 
-def add_repo(world, name):
+def add_repo(window, world, name):
     r = world.home / name
     g(world.home, "clone", "-q", str(world.remote), name)
+    window.config.add_repo(r)
     return r
 
 
 def test_find_and_filter_repos(window, world):
-    second = add_repo(world, "second")
+    second = add_repo(window, world, "second")
     write(second, "x.txt", "x\n")
     window.refresh()
     ex = window.explorer
@@ -600,7 +603,7 @@ def test_journal_dialog_and_ignore_menu(window, world, monkeypatch):
     wait(lambda: "성공" in window.statusBar().currentMessage())
     window.run_repo_action(world.mine, "push")
     wait(lambda: len(journal.load()) == 2)
-    d = dialogs.JournalDialog(window, window.config)
+    d = dialogs.JournalDialog(window)
     assert d.tree.topLevelItemCount() == 2
     row = d.tree.topLevelItem(1)
     assert (row.text(1), row.text(2), row.text(3)) == ("mine", "커밋 + Push", "성공")
@@ -744,6 +747,7 @@ def test_stop_sync_after_current_repo(window, world, monkeypatch, quitting):
     from repo_sync.core import schedule
     from repo_sync.ui import main_window as MW
     g(world.tmp, "clone", "-q", str(world.remote), str(world.home / "zz"))
+    window.config.add_repo(world.home / "zz")
     quits, done, run_action = [], [], S.run_action
     monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
     entered, go = threading.Event(), threading.Event()
@@ -1022,6 +1026,7 @@ def test_settings_dialog_saves_update_check(window):
 @pytest.fixture
 def two_repos(window, world):
     g(world.tmp, "clone", "-q", str(world.remote), str(world.home / "zz"))
+    window.config.add_repo(world.home / "zz")
     window.show()
     yield window
     window.hide()
@@ -1188,6 +1193,7 @@ def _menu(window, monkeypatch, item):
 
 def test_delete_menu_only_on_repo_folder(window, world, monkeypatch):
     g(world.mine, "worktree", "add", "-q", str(world.home / "wt"), "-b", "side")
+    window.config.add_repo(world.home / "wt")
     commit(world.mine, "docs/b.txt", "b\n")
     window.show()
     window.refresh()
@@ -1304,10 +1310,10 @@ def test_nothing_starts_while_deleting(window, world, deletable, monkeypatch):
 
 def test_deleting_selected_repo_does_not_jump_to_neighbor(window, world, deletable):
     for name in ("aaa", "zzz"):
-        add_repo(world, name)
+        add_repo(window, world, name)
     window.refresh()
     wait(lambda: len(window.explorer.statuses) == 3)
-    window.explorer.tree.setCurrentItem(top(window, 1))
+    window.explorer.tree.setCurrentItem(top(window, 0))  # 등록한 순서라 mine 이 맨 위, 옆에 aaa·zzz
     chosen = []
     window.explorer.repoChanged.connect(chosen.append)
     _answer("아니요, 폴더만 삭제")

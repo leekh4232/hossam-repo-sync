@@ -65,6 +65,15 @@ def world(tmp_path):
     return w
 
 
+def register(*repos):
+    """저장소를 앱 설정에 등록한다(창·명령줄·MCP 가 읽는 관리 대상)."""
+    from repo_sync.core import repos as R
+    config = R.load()
+    for repo in repos:
+        config.add_repo(repo)
+    R.save(config)
+
+
 def remote_change(w, name, text, msg="remote change"):
     commit(w.other, name, text, msg)
     g(w.other, "push", "-q")
