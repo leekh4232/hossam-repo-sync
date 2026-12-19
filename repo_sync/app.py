@@ -1,6 +1,7 @@
 """프로그램 시작점."""
 from __future__ import annotations
 
+import os
 import sys
 
 from PySide6.QtCore import QTimer
@@ -9,7 +10,17 @@ from PySide6.QtWidgets import QApplication
 from .core import settings
 
 
+def isolate_children() -> None:
+    """이 프로그램이 띄운 Claude·터미널·VS Code 가 다시 띄운 이 실행 파일(hrs MCP 서버, 명령줄)이 이 프로세스의
+    임시 폴더(윈도우의 _MEI…)를 함께 쓰지 않게 한다. 함께 쓰면 업데이트로 이 프로그램이 끝나 폴더가 지워질 때
+    …\\base_library.zip 을 못 찾아 깨진다. os.startfile·Qt 처럼 환경을 따로 줄 수 없는 경로가 있어 이 프로세스 환경에 넣는다.
+    """
+    if getattr(sys, "frozen", False):
+        os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+
+
 def main() -> int:
+    isolate_children()
     from . import cli
 
     # 명령(status, sync, mcp …)으로 부르면 창을 띄우지 않고 명령줄로 처리한다. 앱 이름 바꾸기·중복 실행 막기도 거치지 않는다
