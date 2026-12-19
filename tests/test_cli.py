@@ -191,10 +191,10 @@ def test_clone_tool_registers_and_never_overwrites(world, tmp_path):
     assert data["outcome"] == "success" and data["path"] == str(path) and (path / "a.txt").exists()
     assert registered() == [path]
     marker = path / "a.txt"
-    marker.write_text("내 변경\n")
+    marker.write_text("내 변경\n", encoding="utf-8")
     again = tools.call("clone", {"url": str(world.remote), "parent": str(parent)})
     assert again["outcome"] == "failed" and "이미 있는 폴더" in again["detail"]
-    assert marker.read_text() == "내 변경\n" and registered() == [path]  # 덮어쓰지 않고 두 번 등록하지도 않는다
+    assert marker.read_text(encoding="utf-8") == "내 변경\n" and registered() == [path]  # 덮어쓰지 않고 두 번 등록하지도 않는다
     failed = tools.call("clone", {"url": str(tmp_path / "없는원격.git"), "parent": str(parent), "name": "x"})
     assert failed["outcome"] == "failed" and not (parent / "x").exists()
     for args, words in (({"url": str(world.remote)}, "빠진 항목: parent"),
