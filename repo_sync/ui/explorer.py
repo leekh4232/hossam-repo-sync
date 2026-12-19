@@ -7,9 +7,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy, QToolButton,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy,
+                               QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import opener, remove
 from ..core import repos as R
@@ -19,6 +19,7 @@ from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegat
 from .theme import warning_icon
 
 _PATH = Qt.ItemDataRole.UserRole
+_MISSING = Qt.ItemDataRole.UserRole + 1  # 없는 폴더 줄의 등록 경로. 오른쪽 클릭 「등록 해제」에만 쓴다
 
 
 def status_badges(st: RepoStatus) -> list[tuple[str, object]]:
@@ -66,13 +67,13 @@ class Explorer(QWidget):
     repoChanged = Signal(object)  # Path | None
     fileSelected = Signal(object)  # Path
     fileOpened = Signal(object)  # Path, 두 번 눌러 연 파일
-    actionRequested = Signal(object, str)  # 저장소, 작업 종류(sync / pull / commit / push / commit_push)
+    actionRequested = Signal(object, str)  # list[Path] 저장소들, 작업 종류(sync / pull / commit / push / commit_push)
     sshKeyRequested = Signal(object, bool)  # 저장소, True 지정 / False 해제
     deleteRequested = Signal(object)  # 저장소
     discardRequested = Signal(object, object)  # 저장소, 파일
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
-    unregisterRequested = Signal(object)  # 저장소. 관리 대상에서만 빼고 파일은 그대로 둔다
+    unregisterRequested = Signal(object)  # list[Path] 저장소들. 관리 대상에서만 빼고 파일은 그대로 둔다
     foldersAdded = Signal(object)  # list[Path], 끌어다 놓거나 「저장소 추가」로 고른 폴더. 저장소로 등록한다
 
     def __init__(self):
@@ -228,9 +229,9 @@ class Explorer(QWidget):
         self._sync_check_all()
 
     def drop_repo(self, repo: Path) -> None:
-        """지운 저장소를 목록과 「뒤로」 기록에서 뺀다."""
+        """지운 저장소를 목록(없는 폴더 줄 포함)과 「뒤로」 기록에서 뺀다."""
         self._history = [p for p in self._history if p is None or (p != repo and repo not in p.parents)]
-        self.set_repos([st for p, st in self.statuses.items() if p != repo])
+        self.set_repos([st for p, st in self.statuses.items() if p != repo], [p for p in self.missing if p != repo])
 
     def current_repo(self) -> Path | None:
         return self._repo
@@ -278,6 +279,9 @@ class Explorer(QWidget):
             for item in self._entries(self.root):
                 self.tree.addTopLevelItem(item)
         self._filling = False
+        # 저장소 목록에서만 Ctrl(macOS 는 ⌘)·Shift 클릭으로 여러 저장소를 고른다
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection if at_home
+                                   else QAbstractItemView.SelectionMode.SingleSelection)
         self.check_all.setVisible(at_home)
         self.find_row.setVisible(at_home)
         self._apply_filter()
@@ -303,12 +307,13 @@ class Explorer(QWidget):
         return item
 
     def _missing_item(self, path: Path) -> QTreeWidgetItem:
-        """폴더가 없는 등록 경로의 경고 줄. 경로를 담지 않아 고르기·열기·오른쪽 클릭 메뉴·체크에서 빠진다."""
+        """폴더가 없는 등록 경로의 경고 줄. _PATH 를 담지 않아 열기·체크에서 빠지고, 오른쪽 클릭 메뉴는 등록 해제만 둔다."""
         item = QTreeWidgetItem([path.name or str(path), ""])
         item.setIcon(0, warning_icon())
+        item.setData(0, _MISSING, path)
         item.setData(1, BADGES, [("폴더 없음", ORANGE)])
         tip = (f"폴더를 찾을 수 없음: {path}\n등록되어 있지만 폴더가 없어 동기화·상태 확인에서 건너뜁니다.\n"
-               "폴더가 다시 생기면 새로 고칠 때 경고가 사라집니다. 등록은 「관리 대상」에서 풀 수 있습니다.")
+               "폴더가 다시 생기면 새로 고칠 때 경고가 사라집니다. 등록은 오른쪽 클릭 「등록 해제…」나 「관리 대상」에서 풀 수 있습니다.")
         for col in range(self.tree.columnCount()):
             item.setToolTip(col, tip)
         return item
@@ -406,11 +411,20 @@ class Explorer(QWidget):
         """저장소를 오른쪽 클릭하면 그 저장소 하나에 할 작업을, 파일·폴더는 밖에서 여는 메뉴를 보여 준다.
 
         항목이 없는 빈 곳이면 저장소 추가 메뉴를, 저장소 안의 파일이면 변경 버리기와 .gitignore 에 더하기도 보여 준다.
+        저장소 목록에서 여러 저장소를 골라 그중 하나를 누르면 여럿에 쓸 수 있는 메뉴(_multi_menu)를 보여 준다.
         """
         item = self.tree.itemAt(pos)
         menu = QMenu(self)
         if item is None:  # 항목이 없는 빈 곳: 「+ 저장소 추가」 단추와 같은 일을 한다
             menu.addAction("저장소 추가…").triggered.connect(self._choose_repo)
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            return
+        if not item.isSelected():  # 고르지 않은 항목을 누르면 그 항목 하나로 고른다
+            self.tree.setCurrentItem(item)
+        # 펼친 저장소 안의 파일·폴더는 빼고 저장소 줄(없는 폴더 줄 포함)만 여럿의 대상으로 본다
+        repos = [r for i in self.tree.selectedItems() if not i.isHidden() and (r := self._repo_row(i))]
+        if self._repo_row(item) and (len(repos) > 1 or item.data(0, _MISSING) is not None):
+            self._multi_menu(menu, repos)
             menu.exec(self.tree.viewport().mapToGlobal(pos))
             return
         path = item.data(0, _PATH)
@@ -426,7 +440,7 @@ class Explorer(QWidget):
         if is_repo:
             for key, (text, _needs_message) in ACTIONS.items():
                 menu.addAction(text).triggered.connect(
-                    lambda _checked=False, k=key: self.actionRequested.emit(path, k))
+                    lambda _checked=False, k=key: self.actionRequested.emit([path], k))
             menu.addSeparator()
         menu.addAction(opener.REVEAL_LABEL).triggered.connect(lambda _checked=False: opener.reveal(path))
         menu.addAction("터미널에서 열기").triggered.connect(lambda _checked=False: opener.open_terminal(path))
@@ -445,6 +459,25 @@ class Explorer(QWidget):
         menu.addSeparator()
         menu.addAction("속성").triggered.connect(lambda _checked=False: self._show_properties(path))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _repo_row(self, item: QTreeWidgetItem) -> Path | None:
+        """저장소 줄이면 그 저장소, 없는 폴더 줄이면 등록 경로, 그 밖이면 None."""
+        path = item.data(0, _PATH)
+        return path if path in self.statuses else item.data(0, _MISSING)
+
+    def _multi_menu(self, menu: QMenu, repos: list[Path]) -> None:
+        """여러 저장소를 고른 메뉴. 한 개 메뉴의 묶음 순서에서 여럿에 쓸 수 있는 것만 둔다.
+
+        고른 것 중에 폴더가 없는 저장소가 있으면 git 을 부를 수 없으니 등록 해제만 둔다.
+        """
+        if all(r.exists() for r in repos):
+            for key, (text, _needs_message) in ACTIONS.items():
+                menu.addAction(text).triggered.connect(
+                    lambda _checked=False, k=key: self.actionRequested.emit(repos, k))
+            menu.addSeparator()
+            self._add_group_menu(menu, repos)
+            menu.addSeparator()
+        menu.addAction("등록 해제…").triggered.connect(lambda _checked=False: self.unregisterRequested.emit(repos))
 
     def _show_properties(self, path: Path) -> None:
         if not path.exists():
@@ -502,18 +535,25 @@ class Explorer(QWidget):
                 return
             stack.extend(item.child(i) for i in range(item.childCount()))
 
-    def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
-        menu.addSeparator()
+    def _add_group_menu(self, menu: QMenu, repos: list[Path]) -> None:
+        """「그룹」 하위 메뉴. 고른 저장소가 모두 든 그룹에 체크하고, 누르면 모두 넣거나 뺀다."""
         groups = menu.addMenu("그룹")
-        mine = set(self.config.groups_of(repo))
         for g in self.config.groups:
             act = groups.addAction(g.name)
             act.setCheckable(True)
-            act.setChecked(g.name in mine)
-            act.toggled.connect(lambda on, n=g.name: self.groupToggled.emit(repo, n, on))
+            act.setChecked(all(g.name in self.config.groups_of(r) for r in repos))
+            act.toggled.connect(lambda on, n=g.name: self._toggle_group(repos, n, on))
         if self.config.groups:
             groups.addSeparator()
-        groups.addAction("새 그룹 만들어 넣기…").triggered.connect(lambda _checked=False: self._new_group(repo))
+        groups.addAction("새 그룹 만들어 넣기…").triggered.connect(lambda _checked=False: self._new_group(repos))
+
+    def _toggle_group(self, repos: list[Path], name: str, on: bool) -> None:
+        for repo in repos:
+            self.groupToggled.emit(repo, name, on)
+
+    def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
+        menu.addSeparator()
+        self._add_group_menu(menu, [repo])
         menu.addAction("이 저장소의 SSH 키 지정…").triggered.connect(
             lambda _checked=False: self.sshKeyRequested.emit(repo, True))
         unset = menu.addAction("이 저장소의 키 지정 해제")
@@ -521,7 +561,7 @@ class Explorer(QWidget):
         unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(repo, False))
         menu.addSeparator()
         menu.addAction("등록 해제…").triggered.connect(
-            lambda _checked=False: self.unregisterRequested.emit(repo))
+            lambda _checked=False: self.unregisterRequested.emit([repo]))
         if remove.can_delete(repo):
             menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(repo))
 
@@ -540,7 +580,7 @@ class Explorer(QWidget):
         if chosen:  # 취소하면 빈 글자가 온다
             self.foldersAdded.emit([Path(chosen)])
 
-    def _new_group(self, repo: Path) -> None:
+    def _new_group(self, repos: list[Path]) -> None:
         name, ok = QInputDialog.getText(self, "새 그룹", "그룹 이름")
         name = name.strip()
         if not ok or not name:
@@ -548,7 +588,7 @@ class Explorer(QWidget):
         if self.config.group(name) is not None:
             QMessageBox.warning(self, "새 그룹", f"「{name}」 그룹이 이미 있습니다. 「그룹」 메뉴에서 고르세요.")
             return
-        self.groupToggled.emit(repo, name, True)
+        self._toggle_group(repos, name, True)
 
     def _set_repo(self, repo: Path | None) -> None:
         if repo != self._repo:

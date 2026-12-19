@@ -96,13 +96,13 @@ class MainWindow(QMainWindow):
         self.explorer.fileOpened.connect(lambda p: self.panel.show_file(p, switch=True))
         self.panel.statusChanged.connect(self._repo_status_changed)
         self.panel.conflictRequested.connect(self.open_conflict)
-        self.explorer.actionRequested.connect(self.run_repo_action)
+        self.explorer.actionRequested.connect(self.run_repos_action)
         self.explorer.sshKeyRequested.connect(self.choose_repo_ssh_key)
         self.explorer.deleteRequested.connect(self.delete_repo)
         self.explorer.discardRequested.connect(self.discard_file)
         self.explorer.ignoreRequested.connect(self.ignore_file)
         self.explorer.groupToggled.connect(self.set_group_member)
-        self.explorer.unregisterRequested.connect(self.unregister_repo)
+        self.explorer.unregisterRequested.connect(self.unregister_repos)
         self.explorer.foldersAdded.connect(self.register_folders)
         self._deleting = False
 
@@ -184,17 +184,26 @@ class MainWindow(QMainWindow):
         self._save_config()
         self.explorer.set_config(self.config, keep=True)
 
-    def unregister_repo(self, repo: Path) -> None:
-        """저장소를 관리 대상에서 뺀다. 폴더와 파일은 그대로 둔다."""
+    @staticmethod
+    def _repos_label(repos: list[Path]) -> str:
+        """물음 창·상태 줄에 쓸 이름. 하나면 저장소 이름, 여럿이면 개수."""
+        return repos[0].name if len(repos) == 1 else f"저장소 {len(repos)}개"
+
+    def unregister_repos(self, repos: list[Path]) -> None:
+        """저장소들을 관리 대상에서 뺀다. 한 번만 묻고, 폴더와 파일은 그대로 둔다."""
+        if len(repos) == 1:
+            what = f"「{repos[0].name}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repos[0]}"
+        else:
+            what = f"저장소 {len(repos)}개의 등록을 해제해 목록에서 뺍니다.\n" + "\n".join(f"· {r}" for r in repos)
         answer = QMessageBox.question(
             self, "등록 해제",
-            f"「{repo.name}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repo}\n\n"
-            "폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. "
+            f"{what}\n\n폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. "
             "「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다.")
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self._forget(repo)
-        self.statusBar().showMessage(f"{repo.name}: 등록을 해제했습니다 (파일은 그대로)")
+        for repo in repos:
+            self._forget(repo)
+        self.statusBar().showMessage(f"{self._repos_label(repos)}: 등록을 해제했습니다 (파일은 그대로)")
 
     def _forget(self, repo: Path) -> None:
         """저장소의 등록을 풀고(그룹 소속도) 목록에서 뺀다. 폴더는 건드리지 않는다."""
@@ -727,17 +736,24 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self._register_new([dialog.created])
 
-    def run_repo_action(self, repo: Path, action: str, message: str | None = None) -> None:
-        """저장소 하나에 작업(동기화·pull·커밋·push·커밋+push)을 한다."""
+    def run_repos_action(self, repos: list[Path], action: str) -> None:
+        """오른쪽 클릭 메뉴에서 고른 저장소들에 같은 작업을 한다. 커밋 메시지는 한 번만 묻는다."""
         name, needs_message = S.ACTIONS[action]
-        if needs_message and message is None:
+        message = None
+        if needs_message:
             prefill = S.new_commit_message()
             message, ok = QInputDialog.getText(
-                self, f"{repo.name} — {name}",
+                self, f"{self._repos_label(repos)} — {name}",
                 "커밋 메시지" if prefill else "커밋 메시지 (비워 두면 Claude Code 가 씀)",
                 QLineEdit.EchoMode.Normal, prefill)
             if not ok or (prefill and not message.strip()):
                 return
+        for repo in repos:
+            self.run_repo_action(repo, action, message)
+
+    def run_repo_action(self, repo: Path, action: str, message: str | None = None) -> None:
+        """저장소 하나에 작업(동기화·pull·커밋·push·커밋+push)을 한다."""
+        name = S.ACTIONS[action][0]
         message = (message or "").strip()
         # 저장소 하나를 직접 고른 push 는 추적 브랜치가 없으면 origin 에 올리며 추적을 건다
         def push():
