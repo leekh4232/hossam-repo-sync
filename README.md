@@ -430,9 +430,16 @@ hossam-repo-sync sync hossam-blog -m "글 추가"  # pull → 커밋 → push
 hossam-repo-sync pull --all
 hossam-repo-sync push hossam-blog soriamp --json
 hossam-repo-sync sync --group 블로그 --group 앱   # 그룹 단위, 겹치는 저장소는 한 번만
+hossam-repo-sync register ~/workspace/soriamp   # 폴더를 저장소로 등록
+hossam-repo-sync unregister soriamp             # 관리 대상에서만 뺌(파일은 그대로)
+hossam-repo-sync clone git@github.com:me/repo.git ~/workspace --name repo   # 받고 바로 등록
 ```
 
-- 명령: `list`, `status`, `sync`, `pull`, `commit`, `push`, `commit-push`, `mcp`, `help`. 인자 없이 실행하면 지금처럼 창이 열립니다.
+- 명령: `list`, `status`, `sync`, `pull`, `commit`, `push`, `commit-push`, `register`, `unregister`, `clone`, `mcp`, `help`. 인자 없이 실행하면 지금처럼 창이 열립니다.
+- 0.20.0 부터 `register`(폴더 등록), `unregister`(등록 해제), `clone`(원격 저장소를 받아 바로 등록) 명령이 있음. 창의 「저장소 추가」·등록 해제·「저장소 클론」과 같은 기능을 부름
+  - `register`: git 저장소의 맨 위 폴더만 실경로로 등록함. 저장소가 아닌 폴더, 이미 등록한 폴더, 숨김 폴더(`.` 으로 시작) 안, Git 워크트리·서브모듈(`.git` 이 파일)은 까닭을 적고 건너뜀(종료 코드 1)
+  - `unregister`: 관리 대상과 그룹에서만 뺌. 폴더와 파일, 원격 저장소는 지우지 않음. 하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않음(종료 코드 2)
+  - `clone`: 부모 폴더는 이미 있어야 함. 받을 폴더가 이미 있으면 덮어쓰지 않고 실패함(종료 코드 1). 창에서 지정한 SSH 키를 씀
 - 바꾸는 명령(`sync`·`pull`·`commit`·`push`·`commit-push`)은 저장소 이름이나 `--all` 을 꼭 줘야 합니다. 저장소 이름은 폴더 이름이나 저장소 경로입니다. 이름이 같은 저장소가 여럿이면 경로로 줍니다. `--group` 으로 그룹 단위로도 고를 수 있습니다(0.18.0 부터).
 - 묻거나 기다리며 멈추지 않습니다. 커밋 메시지는 `-m` 으로 주고, 빼면 `auto commit <날짜 시각> (<컴퓨터 이름>)` 을 씁니다.
 - `--json` 은 기계가 읽는 결과를 냄. 대상은 앱에 등록한 저장소이며, 폴더 하나를 훑던 `--home` 은 0.19.0 부터 없어짐
@@ -448,7 +455,9 @@ hossam-repo-sync sync --group 블로그 --group 앱   # 그룹 단위, 겹치는
 
 AI(Claude Code, Codex)에게 저장소 일을 시키면 git 명령을 직접 치는 대신 이 프로그램을 쓰게 할 수 있습니다. `hossam-repo-sync mcp` 가 MCP 서버(AI 가 다른 프로그램의 기능을 불러 쓰는 연결 규격)로 동작합니다.
 
-- 도구: `list`, `status`(읽기만 함), `sync`, `pull`, `commit`, `push`, `commit_push`(저장소를 바꿈). 0.18.0 부터 `list` 가 그룹도 보여 주고, 나머지 도구는 `groups` 로 그룹 단위로 고를 수 있습니다. 도구 설명에 언제 쓰는지, 무엇을 바꾸는지, 되돌리기 어려운 것이 무엇인지 적혀 있습니다.
+- 도구: `list`, `status`(읽기만 함), `sync`, `pull`, `commit`, `push`, `commit_push`(저장소를 바꿈), `register`, `unregister`, `clone`(관리 대상을 바꿈). 0.18.0 부터 `list` 가 그룹도 보여 주고, 나머지 도구는 `groups` 로 그룹 단위로 고를 수 있습니다. 도구 설명에 언제 쓰는지, 무엇을 바꾸는지, 되돌리기 어려운 것이 무엇인지 적혀 있습니다.
+- 0.20.0 부터 AI 가 저장소 폴더를 등록(`register`, 절대 경로 `paths`)하고 등록을 풀며(`unregister`, `repos`), 원격 저장소를 받아 바로 등록(`clone`, `url`·`parent` 필수, `name` 선택)할 수 있음. 규칙은 명령줄과 같고, `unregister` 는 파일을 지우지 않음
+- 앱이 켜져 있어도 명령줄·MCP 가 바꾼 관리 대상을 30초 안에(창을 앞으로 가져오거나 새로 고칠 때는 바로) 목록에 반영하며, 창이 저장할 때 덮어쓰지 않음(0.20.0 부터)
 - 위쪽의 「MCP 등록」 단추로 등록하거나 등록을 풉니다(0.13.0 부터). 이 컴퓨터의 Claude Code·Codex 와 Orca 가 따로 둔 Claude Code 프로필·Codex 계정 설정 폴더를 찾아 상태(등록됨, 경로가 다름, 등록 안 됨, 없음)를 보여 주고, 체크한 대상에 지금 실행 중인 앱의 경로로 등록합니다. 경로가 다르면 지우고 다시 등록합니다. 도구가 설치돼 있지 않거나 설정 폴더가 없는 대상은 고를 수 없습니다.
 - 등록은 각 도구의 등록 명령(`claude mcp add`, `codex mcp add`)으로 하므로 설정 파일의 다른 내용은 바뀌지 않습니다. 이미 열려 있는 AI 대화는 새로 시작해야 반영됩니다.
 - 앱을 업데이트해도 이미 떠 있던 MCP 서버가 깨지지 않습니다(0.13.0 부터). macOS 는 다음 요청을 받을 때 새 판으로 스스로 다시 실행하고, Windows 는 옛 판으로 계속 답합니다. 그래도 처리하지 못하면 앱이 업데이트되었으니 대화를 새로 시작하라는 글을 돌려줍니다.

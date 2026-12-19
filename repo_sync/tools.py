@@ -1,15 +1,19 @@
 """명령줄(cli)과 AI 도구(MCP)가 함께 쓰는 저장소 명령. 결과는 JSON 으로 바꿀 수 있는 dict 다.
 
 화면(GUI)과 같은 core 함수를 부른다. 저장소를 지우거나 강제로 덮어쓰는 동작(강제 push, 변경 버리기,
-되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다.
+되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다. 등록 해제(unregister)는
+관리 대상에서 빼기만 하고 파일은 지우지 않는다.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from .core import repos as R
+from .core import ssh
 from .core import sync as S
 from .core.batch import run_many
+from .core.create import clone_repo, name_from_url
+from .core.git import GitError
 
 
 class ToolError(Exception):
@@ -39,17 +43,23 @@ def pick(config: R.Config, repos: list[Path], names: list[str], all_repos: bool,
             raise ToolError(f"없는 그룹: {g}. 있는 그룹: " + (", ".join(x.name for x in config.groups) or "(없음)"))
     out = config.group_repos(groups, repos)
     for n in names:
-        found = [r for r in repos if r.name == n]
-        if not found and Path(n).expanduser().exists():
-            target = R.real(n)
-            found = [r for r in repos if R.real(r) == target]
-        if not found:
-            raise ToolError(f"관리 대상에 없는 저장소: {n}")
-        if len(found) > 1:
-            raise ToolError(f"이름이 같은 저장소가 여럿임: {n} → " + ", ".join(str(r) for r in found))
-        if found[0] not in out:
-            out.append(found[0])
+        if (found := _find_one(repos, n)) not in out:
+            out.append(found)
     return out
+
+
+def _find_one(repos: list[Path], n: str) -> Path:
+    """이름(폴더 이름)이나 경로로 저장소 하나를 찾는다. 절대 경로는 폴더가 없어진 저장소도 찾는다."""
+    found = [r for r in repos if r.name == n]
+    p = Path(n).expanduser()
+    if not found and (p.is_absolute() or p.exists()):
+        target = R.real(p)
+        found = [r for r in repos if R.real(r) == target]
+    if not found:
+        raise ToolError(f"관리 대상에 없는 저장소: {n}")
+    if len(found) > 1:
+        raise ToolError(f"이름이 같은 저장소가 여럿임: {n} → " + ", ".join(str(r) for r in found))
+    return found[0]
 
 
 def list_repos(config: R.Config) -> dict:
@@ -110,6 +120,82 @@ def run(config: R.Config, action: str, names: list[str] | None = None, all_repos
             "summary": summary, "results": results}
 
 
+# ---------------------------------------------------------------- 관리 대상 바꾸기
+
+def _absolute(path: str, what: str) -> Path:
+    """AI 도구는 어느 폴더에서 떴는지 모르므로 상대 경로를 받지 않는다. 명령줄은 미리 절대 경로로 바꿔 준다."""
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        raise ToolError(f"{what}는 절대 경로여야 함: {path}")
+    return p
+
+
+def _refusal(p: Path) -> str | None:
+    """창의 등록(Config.register)이 받더라도 이 도구로는 등록하지 않는 폴더의 까닭."""
+    if any(part.startswith(".") for part in p.parts[1:]):
+        return "숨김 폴더(이름이 . 으로 시작) 안이라 등록하지 않음"
+    if (p / ".git").is_file():
+        return "Git 워크트리·서브모듈(.git 이 파일)이라 등록하지 않음. 저장소의 기본 폴더를 등록함"
+    return None
+
+
+def register(paths: list[str]) -> dict:
+    """폴더를 저장소로 등록한다. 창에서 끌어다 놓거나 「저장소 추가」로 고를 때와 같은 Config.register 를 쓴다."""
+    if not paths:
+        raise ToolError("등록할 폴더 경로를 하나 이상 줌")
+    config = R.load()
+    registered, skipped = [], []
+    for raw in paths:
+        p = R.real(_absolute(raw, "경로"))
+        reason = (_refusal(p) if p.is_dir() else None) or config.register(p)
+        if reason:
+            skipped.append({"path": str(p), "reason": reason})
+        else:
+            registered.append({"name": p.name, "path": str(p)})
+    if registered:
+        R.save(config)
+    return {"registered": registered, "skipped": skipped}
+
+
+def unregister(names: list[str]) -> dict:
+    """저장소의 등록을 풀고 그룹 소속도 지운다(Config.unregister). 폴더·파일·원격은 건드리지 않는다.
+
+    하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않는다. 폴더가 없어진 저장소도 경로로 풀 수 있다.
+    """
+    if not names:
+        raise ToolError("등록을 풀 저장소 이름이나 경로를 하나 이상 줌")
+    config = R.load()
+    chosen: list[Path] = []
+    for n in names:
+        if (found := _find_one(config.repos, n)) not in chosen:  # 폴더가 없어진 저장소도 고른다
+            chosen.append(found)
+    done = [{"name": r.name, "path": str(r), "groups": config.groups_of(r)} for r in chosen]
+    for r in chosen:
+        config.unregister(r)
+    R.save(config)
+    return {"unregistered": done, "detail": "관리 대상에서만 뺌. 폴더와 파일, 원격 저장소는 그대로임"}
+
+
+def clone(url: str, parent: str, name: str = "") -> dict:
+    """원격 저장소를 parent 안으로 받고 바로 등록한다. 창의 「저장소 클론」과 같은 clone_repo 와 앱의 SSH 키를 쓴다."""
+    url = url.strip()
+    home = R.real(_absolute(parent, "parent"))
+    if not home.is_dir():
+        raise ToolError(f"받을 부모 폴더가 없음: {home}")
+    target = home / (name.strip() or name_from_url(url))
+    if not target.exists() and (reason := _refusal(target)):  # 이미 있는 폴더는 clone_repo 가 실패로 알린다
+        raise ToolError(f"{reason}: {target}")
+    ssh.load_saved()  # 창에서 지정한 SSH 키. 없으면 시스템 기본값(ssh 설정·ssh-agent)
+    try:
+        path = clone_repo(home, url, name)
+    except GitError as e:
+        return {"outcome": "failed", "url": url, "detail": str(e)}
+    config = R.load()
+    config.add_repo(path)  # 창에서 받은 저장소를 등록할 때와 같다
+    R.save(config)
+    return {"outcome": "success", "url": url, "name": path.name, "path": str(path), "registered": True}
+
+
 # ---------------------------------------------------------------- AI 도구(MCP) 설명
 
 def _repos(what: str) -> dict:
@@ -125,12 +211,14 @@ _MESSAGE = {"type": "string", "description": "커밋 메시지. 빼면 auto comm
             "환경설정에서 「Claude Code로 커밋 메시지 쓰기」를 켰고 claude 가 설치되어 있으면 Claude Code 가 씀"}
 
 
-def _tool(name: str, description: str, props: dict, read_only: bool = False) -> dict:
+def _tool(name: str, description: str, props: dict, read_only: bool = False, required: tuple = (), **hints) -> dict:
+    schema = {"type": "object", "properties": props, "additionalProperties": False}
+    if required:
+        schema["required"] = list(required)
     return {
-        "name": name, "description": description,
-        "inputSchema": {"type": "object", "properties": props, "additionalProperties": False},
+        "name": name, "description": description, "inputSchema": schema,
         "annotations": {"readOnlyHint": read_only, "destructiveHint": False, "idempotentHint": read_only,
-                        "openWorldHint": not read_only or name == "status"},
+                        "openWorldHint": not read_only or name == "status", **hints},
     }
 
 
@@ -173,7 +261,29 @@ TOOLS = {t["name"]: t for t in (
     _tool("commit_push", "커밋 안 된 변경을 모두 커밋하고 push 함. 서브모듈은 sync 처럼 먼저 커밋·push 함. pull 은 하지 않으므로 원격이 앞서 있으면 push 가 실패함. "
           "보통은 sync 를 씀. 원격에 올라간 커밋은 되돌리기 어려움",
           {"repos": _repos("커밋하고 올릴 저장소"), "groups": _GROUPS, "all": _ALL, "message": _MESSAGE}),
+    _tool("register", "로컬 폴더를 관리 대상 저장소로 등록함(창의 「저장소 추가」·끌어다 놓기와 같음). 사용자가 저장소 폴더 등록·추가를 시킬 때 씀. "
+          "심볼릭 링크는 실경로로 풀어 저장함. git 저장소의 맨 위 폴더가 아니거나, 이미 등록됐거나, 숨김 폴더(. 으로 시작) 안이거나, "
+          "Git 워크트리·서브모듈(.git 이 파일)이면 등록하지 않고 skipped 에 까닭을 적음. 파일과 git 은 바꾸지 않음",
+          {"paths": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                     "description": "등록할 저장소 폴더의 절대 경로. 예: /Users/me/workspace/hossam-blog"}},
+          required=("paths",), idempotentHint=True, openWorldHint=False),
+    _tool("unregister", "저장소를 관리 대상에서 빼고(등록 해제) 그룹 소속도 지움. 폴더와 파일, 원격 저장소는 지우지 않음. "
+          "사용자가 저장소를 목록·관리 대상에서 빼거나 삭제하라고 할 때 씀. 파일까지 지우는 일은 이 도구에 없으므로 그런 요청은 사용자에게 창에서 하도록 안내함. "
+          "하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않음. 폴더가 없어진 저장소도 경로로 풀 수 있음",
+          {"repos": _repos("등록을 풀 저장소")}, required=("repos",), idempotentHint=True, openWorldHint=False),
+    _tool("clone", "원격 저장소를 parent 폴더 안으로 받고(git clone) 바로 관리 대상에 등록함(창의 「저장소 클론」과 같음). "
+          "창에서 지정한 SSH 키가 있으면 그것을 씀. 받을 폴더가 이미 있으면 덮어쓰지 않고 실패함. 비밀번호를 묻지 않으므로 인증이 필요하면 실패함. "
+          "큰 저장소는 끝날 때까지 오래 걸릴 수 있음. outcome 이 failed 면 detail 을 사용자에게 그대로 전함",
+          {"url": {"type": "string", "minLength": 1, "description": "받을 원격 주소. 예: git@github.com:me/repo.git, https://github.com/me/repo.git"},
+           "parent": {"type": "string", "minLength": 1, "description": "받을 부모 폴더의 절대 경로(이미 있어야 함). 예: /Users/me/workspace"},
+           "name": {"type": "string", "description": "만들 폴더 이름. 빼면 주소의 저장소 이름(.git 뺌)"}},
+          required=("url", "parent")),
 )}
+
+# 등록한 저장소가 없어도 쓰는 도구(관리 대상 자체를 바꿈)
+_CHANGE_TARGETS = {"register": lambda a: register(a.get("paths") or []),
+                   "unregister": lambda a: unregister(a.get("repos") or []),
+                   "clone": lambda a: clone(a["url"], a["parent"], a.get("name") or "")}
 
 
 def call(name: str, args: dict) -> dict:
@@ -183,13 +293,19 @@ def call(name: str, args: dict) -> dict:
     props = TOOLS[name]["inputSchema"]["properties"]
     if unknown := args.keys() - props.keys():
         raise ToolError(f"받지 않는 항목: {', '.join(sorted(unknown))}")
-    config = load_config()
-    names, groups = args.get("repos") or [], args.get("groups") or []
-    for key, value in (("repos", names), ("groups", groups)):
+    if missing := [k for k in TOOLS[name]["inputSchema"].get("required", []) if not args.get(k)]:
+        raise ToolError(f"빠진 항목: {', '.join(missing)}")
+    for key in ("repos", "groups", "paths"):
+        value = args.get(key) or []
         if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
             raise ToolError(f"{key} 는 글자 목록이어야 함")
-    if not isinstance(args.get("message", ""), str):
-        raise ToolError("message 는 글자여야 함")
+    for key in ("message", "url", "parent", "name"):
+        if not isinstance(args.get(key, ""), str):
+            raise ToolError(f"{key} 는 글자여야 함")
+    if name in _CHANGE_TARGETS:
+        return _CHANGE_TARGETS[name](args)
+    config = load_config()
+    names, groups = args.get("repos") or [], args.get("groups") or []
     if name == "list":
         return list_repos(config)
     if name == "status":

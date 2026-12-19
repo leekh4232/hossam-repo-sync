@@ -23,10 +23,14 @@ from .tools import TOOLS, ToolError, call
 
 INSTRUCTIONS = (
     "이 컴퓨터에서 Hossam Repo Sync 가 관리하는 git 저장소(등록한 저장소)의 상태를 보고 "
-    "동기화(pull → 커밋 → push), pull, 커밋, push 를 함. 저장소를 묶은 그룹 단위로도 고를 수 있음. 사용자가 이런 저장소 일을 시키면 git 명령을 직접 치지 않고 이 도구를 씀. "
-    "먼저 status 로 할 일을 보고, 바꾸는 도구(sync, pull, commit, push, commit_push)는 사용자가 시킨 저장소에만 씀. "
+    "동기화(pull → 커밋 → push), pull, 커밋, push 를 함. 저장소를 묶은 그룹 단위로도 고를 수 있음. "
+    "저장소 폴더를 관리 대상에 등록(register)·등록 해제(unregister)하고, 원격 저장소를 받아 바로 등록(clone)할 수도 있음. "
+    "사용자가 이런 저장소 일을 시키면 git 명령을 직접 치지 않고 이 도구를 씀. "
+    "먼저 status 로 할 일을 보고, 바꾸는 도구(sync, pull, commit, push, commit_push, register, unregister, clone)는 "
+    "사용자가 시킨 저장소·폴더·주소에만 씀. "
     "결과의 outcome 이 conflict 이면 충돌을 직접 풀지 말고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알림. "
-    "강제 push, 변경 버리기, 되돌리기, 저장소 삭제는 이 도구에 없음. 그런 요청은 사용자에게 창에서 하도록 안내함"
+    "unregister 는 관리 대상에서 빼기만 하고 폴더와 파일, 원격 저장소는 지우지 않음. "
+    "강제 push, 변경 버리기, 되돌리기, 폴더·저장소 삭제는 이 도구에 없음. 그런 요청은 사용자에게 창에서 하도록 안내함"
 )
 
 

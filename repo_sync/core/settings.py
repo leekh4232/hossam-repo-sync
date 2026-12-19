@@ -32,7 +32,19 @@ def load() -> dict:
         return {}
 
 
+def stamp() -> tuple[int, int] | None:
+    """설정 파일이 바뀌었는지 볼 값(고친 시각, 크기). 파일이 없으면 None."""
+    try:
+        st = _file().stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def save(data: dict) -> None:
+    """창과 명령줄·AI 도구(MCP)가 함께 쓰는 파일이라, 다른 쪽이 반쯤 쓴 파일을 읽지 않게 다 쓴 뒤 바꿔 넣는다."""
     config_dir().mkdir(parents=True, exist_ok=True)
-    _file().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = _file().with_name(f"settings.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, _file())
 

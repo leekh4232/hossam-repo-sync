@@ -2,6 +2,8 @@
 import io
 import json
 
+import pytest
+
 from conftest import commit, g, register, remote_change, write
 
 from repo_sync import cli, mcp, tools
@@ -83,7 +85,7 @@ def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
     answers = [json.loads(s) for s in capsys.readouterr().out.splitlines()]
     assert [a["id"] for a in answers] == [1, 2, 3, 4]  # 알림에는 답하지 않는다
     names = {t["name"] for t in answers[1]["result"]["tools"]}
-    assert names == {"list", "status", "sync", "pull", "commit", "push", "commit_push"}
+    assert names == {"list", "status", "sync", "pull", "commit", "push", "commit_push", "register", "unregister", "clone"}
     read_only = {t["name"] for t in answers[1]["result"]["tools"] if t["annotations"]["readOnlyHint"]}
     assert read_only == {"list", "status"}
     status = json.loads(answers[2]["result"]["content"][0]["text"])
@@ -132,3 +134,97 @@ def test_mcp_explains_errors_after_the_app_was_replaced(monkeypatch):
     monkeypatch.setattr(mcp, "call", lambda name, args: (_ for _ in ()).throw(ImportError("bad local file header")))
     result = mcp._answer("tools/call", {"name": "status"})
     assert result["isError"] and result["content"][0]["text"].startswith(mcp.REPLACED)
+
+
+# ---------------------------------------------------------------- 등록·등록 해제·클론
+
+def registered():
+    from repo_sync.core import repos as R
+    return R.load().repos
+
+
+def test_register_tool_refuses_what_should_not_be_managed(world, tmp_path):
+    """git 저장소만 실경로로 한 번 등록하고, 아닌 폴더·숨김 폴더·워크트리·중복은 까닭과 함께 건너뛴다."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    hidden = tmp_path / ".hidden" / "repo"
+    g(tmp_path, "clone", "-q", str(world.remote), str(hidden))
+    worktree = tmp_path / "wt"
+    g(world.mine, "worktree", "add", "-q", "-b", "wt", str(worktree))
+    link = tmp_path / "link"
+    link.symlink_to(world.mine)
+    data = tools.call("register", {"paths": [str(link), str(world.mine), str(plain), str(hidden), str(worktree),
+                                             str(tmp_path / "없음")]})
+    real_mine = world.mine.resolve()
+    assert data["registered"] == [{"name": "mine", "path": str(real_mine)}]
+    reasons = [s["reason"] for s in data["skipped"]]
+    assert reasons[0] == "이미 관리 대상임" and "Git 저장소" in reasons[1] and "숨김 폴더" in reasons[2]
+    assert "워크트리" in reasons[3] and reasons[4] == "폴더가 아님"
+    assert registered() == [real_mine]
+    with pytest.raises(tools.ToolError, match="절대 경로"):  # AI 도구는 어느 폴더에서 떴는지 모르므로 상대 경로를 받지 않는다
+        tools.call("register", {"paths": ["mine"]})
+
+
+def test_unregister_keeps_files_and_cleans_groups(world, tmp_path):
+    from repo_sync.core import repos as R
+    gone = tmp_path / "gone"
+    register(world.mine, world.other)
+    config = R.load()
+    config.add_repo(gone)  # 폴더가 없어진 저장소
+    config.groups.append(R.Group("묶음", [str(world.mine.resolve()), str(world.other.resolve())]))
+    R.save(config)
+    with pytest.raises(tools.ToolError, match="없는것"):
+        tools.call("unregister", {"repos": ["mine", "없는것"]})
+    assert len(registered()) == 3  # 하나라도 못 찾으면 아무것도 풀지 않는다
+    data = tools.call("unregister", {"repos": ["mine", str(gone), "mine"]})
+    assert [r["name"] for r in data["unregistered"]] == ["mine", "gone"] and data["unregistered"][0]["groups"] == ["묶음"]
+    assert registered() == [world.other.resolve()]
+    assert R.load().group("묶음").repos == [str(world.other.resolve())]
+    assert (world.mine / "a.txt").read_text() == "one\n"  # 파일은 그대로
+
+
+def test_clone_tool_registers_and_never_overwrites(world, tmp_path):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    data = tools.call("clone", {"url": str(world.remote), "parent": str(parent)})
+    path = parent.resolve() / "remote"
+    assert data["outcome"] == "success" and data["path"] == str(path) and (path / "a.txt").exists()
+    assert registered() == [path]
+    marker = path / "a.txt"
+    marker.write_text("내 변경\n")
+    again = tools.call("clone", {"url": str(world.remote), "parent": str(parent)})
+    assert again["outcome"] == "failed" and "이미 있는 폴더" in again["detail"]
+    assert marker.read_text() == "내 변경\n" and registered() == [path]  # 덮어쓰지 않고 두 번 등록하지도 않는다
+    failed = tools.call("clone", {"url": str(tmp_path / "없는원격.git"), "parent": str(parent), "name": "x"})
+    assert failed["outcome"] == "failed" and not (parent / "x").exists()
+    for args, words in (({"url": str(world.remote)}, "빠진 항목: parent"),
+                        ({"url": str(world.remote), "parent": str(tmp_path / "없음")}, "부모 폴더가 없음"),
+                        ({"url": str(world.remote), "parent": str(parent), "name": ".숨김"}, "숨김 폴더")):
+        with pytest.raises(tools.ToolError, match=words):
+            tools.call("clone", args)
+
+
+def test_cli_register_unregister_clone(world, tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(world.mine.parent)
+    code, out, _ = run_cli(capsys, "register", "mine")  # 명령줄은 상대 경로를 지금 폴더 기준으로 받는다
+    assert code == cli.EXIT_OK and out.startswith("mine  등록함")
+    code, out, _ = run_cli(capsys, "register", "mine")
+    assert code == cli.EXIT_FAILED and "이미 관리 대상임" in out
+    code, out, _ = run_cli(capsys, "clone", str(world.remote), str(tmp_path), "--name", "받은것", "--json")
+    assert code == cli.EXIT_OK and json.loads(out)["name"] == "받은것"
+    code, out, _ = run_cli(capsys, "clone", str(world.remote), str(tmp_path), "--name", "받은것")
+    assert code == cli.EXIT_FAILED and out.startswith("실패")
+    code, out, _ = run_cli(capsys, "unregister", "받은것", "mine")
+    assert code == cli.EXIT_OK and "그대로임" in out
+    assert registered() == [] and (tmp_path / "받은것" / "a.txt").exists()
+    code, _, err = run_cli(capsys, "unregister", "없는것")
+    assert code == cli.EXIT_USAGE and "관리 대상에 없는 저장소" in err
+
+
+def test_mcp_change_tools_schema():
+    t = tools.TOOLS
+    assert t["register"]["inputSchema"]["required"] == ["paths"]
+    assert t["unregister"]["inputSchema"]["required"] == ["repos"]
+    assert t["clone"]["inputSchema"]["required"] == ["url", "parent"]
+    assert "지우지 않음" in t["unregister"]["description"]
+    assert not t["register"]["annotations"]["openWorldHint"] and t["clone"]["annotations"]["openWorldHint"]

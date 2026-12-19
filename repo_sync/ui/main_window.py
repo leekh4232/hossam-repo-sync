@@ -40,6 +40,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.config = R.load()  # 관리 대상: 등록한 저장소와 그룹
+        self._config_stamp = settings.stamp()  # 창이 마지막으로 읽거나 쓴 설정 파일
         self.gh_state: tuple[bool, str] | None = None
         self.version = __version__
         self._update_checking = False
@@ -161,19 +162,22 @@ class MainWindow(QMainWindow):
 
     def _save_config(self) -> None:
         R.save(self.config)
+        self._config_stamp = settings.stamp()
         self._show_config()
 
     def open_manage(self) -> None:
+        self._reload_config()
         dialog = ManageDialog(self, self.config, list(self.explorer.statuses))
         if dialog.exec():
             self.config = dialog.config
-            R.save(self.config)
+            self._save_config()
             # 그룹 자동 동기화의 기준 시각을 새로 잡는다(환경설정을 저장할 때와 같이)
             self._group_checked, self._group_base = {}, datetime.now()
             self._apply_home()
 
     def set_group_member(self, repo: Path, name: str, on: bool) -> None:
         """왼쪽 목록의 오른쪽 클릭 메뉴에서 저장소를 그룹에 넣거나 뺀다. 새 그룹이면 만든다."""
+        self._reload_config()
         if self.config.group(name) is None:
             self.config.groups.append(R.Group(name))
         self.config.set_member(name, repo, on)
@@ -194,12 +198,14 @@ class MainWindow(QMainWindow):
 
     def _forget(self, repo: Path) -> None:
         """저장소의 등록을 풀고(그룹 소속도) 목록에서 뺀다. 폴더는 건드리지 않는다."""
+        self._reload_config()
         self.config.unregister(repo)
         self._save_config()
         self.explorer.drop_repo(repo)
 
     def register_folders(self, paths: list[Path]) -> None:
         """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 저장소로 등록한다."""
+        self._reload_config()
         added, refused = [], []
         for path in paths:
             label = path.name or str(path)
@@ -215,7 +221,26 @@ class MainWindow(QMainWindow):
         if refused:
             QMessageBox.information(self, "등록하지 못한 항목", "\n".join(refused))
 
+    def _reload_config(self) -> bool:
+        """명령줄·AI 도구(MCP)가 설정 파일에 바꿔 둔 등록 저장소와 그룹을 받아들인다. 바뀌었으면 True.
+
+        받지 않으면 창이 다음에 저장할 때 그 변경을 덮어쓴다. 그래서 관리 대상을 바꾸기 전과 훑기 전에 부른다.
+        창이 마지막으로 읽거나 쓴 뒤로 파일이 그대로이면 읽지 않는다.
+        """
+        stamp = settings.stamp()
+        if stamp == self._config_stamp:
+            return False
+        self._config_stamp = stamp
+        saved = R.load()
+        if (saved.repos, saved.groups) == (self.config.repos, self.config.groups):
+            return False
+        self.config = saved
+        self._show_config()
+        self.explorer.set_config(saved)
+        return True
+
     def refresh(self, fetch: bool = False) -> None:
+        self._reload_config()
         config = self.config
         self._scan_id += 1
         scan_id = self._scan_id
@@ -377,6 +402,8 @@ class MainWindow(QMainWindow):
         now = now or datetime.now()
         if not self._idle():
             return  # 다음 틱에 다시 본다. 확인 시각을 옮기지 않으므로 예약을 놓치지 않는다
+        if self._reload_config():
+            self.refresh()
         due = schedule.sync_due(self.automation, self._sync_checked, now)
         self._sync_checked = now if self.automation.sync_mode != "interval" or due else self._sync_checked
         groups = self._due_groups(now)
@@ -674,6 +701,7 @@ class MainWindow(QMainWindow):
 
     def _register_new(self, paths: list[Path]) -> None:
         """받거나 만든 저장소를 등록하고 목록을 새로 고친다."""
+        self._reload_config()
         for path in paths:
             self.config.add_repo(path)
         self._save_config()

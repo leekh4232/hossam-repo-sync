@@ -1537,3 +1537,14 @@ def test_delete_github_missing_is_quiet(window, world, deletable, monkeypatch):
 
 def test_app_name_is_shown(window):
     assert window.windowTitle().startswith("Hossam Repo Sync ")
+
+
+def test_window_picks_up_repos_registered_outside(window, world):
+    """명령줄·AI 도구(MCP)가 등록한 저장소를 받아들여, 창이 다음에 저장할 때 덮어쓰지 않는다."""
+    from repo_sync import tools
+    from repo_sync.core import repos as R
+    tools.call("register", {"paths": [str(world.other)]})
+    window.automation_tick()
+    wait(lambda: len(window.explorer.statuses) == 2)
+    window.set_group_member(world.mine, "새 그룹", True)  # 창이 관리 대상을 저장한다
+    assert world.other.resolve() in R.load().repos

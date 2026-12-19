@@ -1,4 +1,4 @@
-"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 를 한다.
+"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 와 등록·등록 해제·클론을 한다.
 
 창과 같은 core 함수와 같은 작업 기록을 쓴다. 묻거나 기다리며 멈추지 않는다. 바꾸는 명령은 저장소 이름이나
 --all 을 꼭 받는다. 창이 같은 저장소를 작업하는 중이면 그 저장소는 기다리지 않고 건너뛴다.
@@ -6,6 +6,7 @@
 종료 코드
   0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
   1  실패하거나 부분 성공(서브모듈 일부를 받지 못함)한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
+     (register 는 등록하지 못한 폴더가 있음, clone 은 받지 못함)
   2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음)
   3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
   4  올리거나 받을 것이 있는 저장소가 있음 (status)
@@ -15,11 +16,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from .core.git import ignored_tracked_text
-from .tools import TOOLS, ToolError, list_repos, load_config, run, status
+from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, run, status, unregister
 
-COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "mcp", "help")
+COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "register", "unregister", "clone",
+            "mcp", "help")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
 
 _STATE_TEXT = {"clean": "최신", "pending": "할 일 있음", "skip": "건너뜀", "unknown": "확인 실패"}
@@ -52,9 +55,22 @@ def _parser() -> _Parser:
         if "message" in tool["inputSchema"]["properties"]:
             a.add_argument("-m", "--message", help="커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>), "
                            "환경설정에서 Claude Code 로 쓰기를 켰으면 Claude Code 가 씀")
+    reg = sub.add_parser("register", parents=[common], help="폴더를 저장소로 등록")
+    reg.add_argument("paths", nargs="+", metavar="폴더", help="등록할 저장소 폴더")
+    unreg = sub.add_parser("unregister", parents=[common], help="저장소를 관리 대상에서 뺌(파일은 지우지 않음)")
+    unreg.add_argument("repos", nargs="+", metavar="저장소", help="등록을 풀 저장소 이름(폴더 이름) 또는 경로")
+    cl = sub.add_parser("clone", parents=[common], help="원격 저장소를 받아 바로 등록")
+    cl.add_argument("url", metavar="주소", help="받을 원격 주소")
+    cl.add_argument("parent", metavar="부모폴더", help="받을 부모 폴더(이미 있어야 함)")
+    cl.add_argument("--name", default="", metavar="이름", help="만들 폴더 이름. 빼면 주소의 저장소 이름")
     sub.add_parser("mcp", help="Claude Code·Codex 가 연결하는 MCP 서버(표준 입출력)")
     sub.add_parser("help", help="이 도움말")
     return p
+
+
+def _absolute(path: str) -> str:
+    """명령줄의 상대 경로는 지금 폴더 기준이다. 도구(tools)는 절대 경로만 받는다."""
+    return str(Path(path).expanduser().absolute())
 
 
 def _print(data: dict, as_json: bool, text: str) -> None:
@@ -71,6 +87,22 @@ def _run(argv: list[str]) -> int:
         from .mcp import serve
         serve()
         return EXIT_OK
+    if a.command == "register":
+        data = register([_absolute(p) for p in a.paths])
+        lines = [f"{r['name']}  등록함  {r['path']}" for r in data["registered"]]
+        lines += [f"{r['path']}  건너뜀  {r['reason']}" for r in data["skipped"]]
+        _print(data, a.json, "\n".join(lines))
+        return EXIT_FAILED if data["skipped"] else EXIT_OK
+    if a.command == "unregister":
+        data = unregister(a.repos)
+        lines = [f"{r['name']}  등록 해제함  {r['path']}" for r in data["unregistered"]]
+        _print(data, a.json, "\n".join(lines + [data["detail"]]))
+        return EXIT_OK
+    if a.command == "clone":
+        data = clone(a.url, _absolute(a.parent), a.name)
+        ok = data["outcome"] == "success"
+        _print(data, a.json, f"{data['name']}  받고 등록함  {data['path']}" if ok else f"실패  {data['detail']}")
+        return EXIT_OK if ok else EXIT_FAILED
     config = load_config()
     if a.command == "list":
         data = list_repos(config)

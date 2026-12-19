@@ -1,6 +1,6 @@
 # Hossam Repo Sync AI 연결
 
-AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·push 를 시킬 때 git 명령 대신 이 프로그램을 쓰게 하는 방법입니다. MCP 서버로 등록하거나, 등록 없이 명령줄을 쓰게 지침에 적습니다. 0.10.0 부터 쓸 수 있습니다.
+AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·push 와 저장소 등록·등록 해제·클론(0.20.0 부터)을 시킬 때 git 명령 대신 이 프로그램을 쓰게 하는 방법입니다. MCP 서버로 등록하거나, 등록 없이 명령줄을 쓰게 지침에 적습니다. 0.10.0 부터 쓸 수 있습니다.
 
 ## 도구
 
@@ -11,10 +11,15 @@ AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·p
 | `list`, `status` | 저장소 목록, 올릴 것·받을 것 | 없음(`status` 는 원격 추적 정보만 받음) |
 | `sync`, `pull`, `commit` | 동기화, 받기, 커밋 | 로컬 저장소 |
 | `push`, `commit_push` | 올리기, 커밋하고 올리기 | 원격 저장소(되돌리기 어려움) |
+| `register`, `unregister` | 폴더 등록, 등록 해제(0.20.0 부터) | 관리 대상만(파일은 지우지 않음) |
+| `clone` | 원격 저장소를 받아 바로 등록(0.20.0 부터) | 새 폴더, 관리 대상 |
 
 - 저장소는 `repos`(폴더 이름이나 경로 목록), `groups`(그룹 이름 목록, 0.18.0 부터) 또는 `all: true` 로 고릅니다. 바꾸는 도구는 셋 중 하나가 꼭 있어야 하고, `repos` 와 `groups` 는 함께 줄 수 있습니다. 여러 그룹에 든 저장소도 한 번만 합니다.
 - 대상은 앱에 하나씩 등록한 저장소입니다. 0.19.0 부터 관리 폴더(그 아래 저장소 자동 발견, 관리 제외)와 명령줄의 `--home` 은 없어졌고, 저장소 이름은 폴더 이름입니다. 저장소는 앱의 「+ 저장소 추가」 단추(0.18.1 부터)나 왼쪽 목록으로 끌어다 놓기로 등록합니다. `list` 는 저장소마다 소속 `groups` 와 전체 그룹 목록을 함께 돌려줍니다.
-- 강제 push, 변경 버리기, 되돌리기, 충돌 취소, 저장소 삭제는 없습니다. 충돌이 나면 저장소를 병합 중으로 멈춰 두고 `conflict` 를 돌려주며, 충돌은 사람이 창에서 풉니다.
+- `register` 는 `paths`(절대 경로 목록)를 받아 git 저장소의 맨 위 폴더만 실경로로 등록합니다. 저장소가 아닌 폴더, 이미 등록한 폴더, 숨김 폴더 안, Git 워크트리·서브모듈(`.git` 이 파일)은 `skipped` 에 까닭을 담습니다.
+- `unregister` 는 `repos`(이름이나 경로)를 관리 대상과 그룹에서 뺍니다. 폴더와 파일, 원격 저장소는 지우지 않습니다. 하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않습니다.
+- `clone` 은 `url`, `parent`(이미 있는 부모 폴더의 절대 경로), `name`(선택)을 받아 받은 뒤 바로 등록합니다. 받을 폴더가 이미 있으면 덮어쓰지 않고 `outcome: failed` 를 돌려줍니다. 앱에서 지정한 SSH 키를 쓰고, 비밀번호는 묻지 않습니다.
+- 강제 push, 변경 버리기, 되돌리기, 충돌 취소, 폴더·저장소 삭제는 없습니다. 충돌이 나면 저장소를 병합 중으로 멈춰 두고 `conflict` 를 돌려주며, 충돌은 사람이 창에서 풉니다.
 - 여러 저장소를 주면 서로 상관없는 저장소는 8개까지 동시에 하고(0.16.1 부터), `results` 는 저장소 순서로 돌려줍니다. 같은 저장소의 워크트리, 같은 원격을 받아 둔 저장소, 서브모듈로 이어진 저장소는 차례로 합니다.
 - 창이나 다른 명령이 같은 저장소를 작업하고 있으면 그 저장소는 기다리지 않고 `skipped` 로 넘어갑니다.
 - 결과는 창에서 한 작업과 같은 「작업 기록」에 남습니다.
@@ -63,15 +68,16 @@ codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
 ```markdown
 ## git 저장소 작업 (Hossam Repo Sync)
 
-사용자가 Hossam Repo Sync 에 등록한 git 저장소의 상태 확인, 동기화, pull, 커밋, push 를 시키면 git 명령을 직접 치지 않고 Hossam Repo Sync 를 쓴다.
+사용자가 Hossam Repo Sync 에 등록한 git 저장소의 상태 확인, 동기화, pull, 커밋, push 나 저장소 폴더 등록·등록 해제·클론을 시키면 git 명령을 직접 치지 않고 Hossam Repo Sync 를 쓴다.
 
 - `hrs` MCP 도구가 있으면 그것을 쓴다. 없으면 명령줄 `hossam-repo-sync <명령> --json` 을 쓴다.
 - 먼저 `status` 로 할 일을 본다. state 가 clean 이면 할 일이 없고, pending 이면 올릴 것이나 받을 것이 있고, skip 이면 병합 중·충돌·추적 브랜치 없음 등으로 동기화가 건너뛰는 저장소이고, unknown 이면 원격 확인에 실패한 것이다.
-- 바꾸는 명령(sync, pull, commit, push, commit_push)은 사용자가 시킨 저장소에만 쓴다. 전체(all, --all)는 사용자가 모든 저장소를 시켰을 때만 쓴다.
+- 바꾸는 명령(sync, pull, commit, push, commit_push, register, unregister, clone)은 사용자가 시킨 저장소·폴더·주소에만 쓴다. 전체(all, --all)는 사용자가 모든 저장소를 시켰을 때만 쓴다.
 - push 와 sync 는 원격에 커밋을 올려 되돌리기 어렵다. 사용자가 올리라고 하지 않았으면 commit 이나 pull 까지만 한다.
 - 커밋 메시지는 바뀐 내용을 한 줄로 적어 message(-m)로 준다.
 - 결과가 conflict 이면 충돌을 직접 풀지 않고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알린다. failed 이면 detail 을 그대로 전한다. skipped 이면 까닭(detail)을 전한다.
-- 강제 push, 변경 버리기, 되돌리기, 저장소 삭제는 이 프로그램에 없다. 그런 요청은 사용자에게 창에서 직접 하도록 안내하고 git 으로 대신 하지 않는다.
+- unregister 는 관리 대상에서 빼기만 하고 폴더와 파일은 지우지 않는다.
+- 강제 push, 변경 버리기, 되돌리기, 폴더·저장소 삭제는 이 프로그램에 없다. 그런 요청은 사용자에게 창에서 직접 하도록 안내하고 git 으로 대신 하지 않는다.
 - 관리 대상 밖의 저장소이거나 브랜치 만들기·전환처럼 이 프로그램에 없는 일은 평소처럼 git 으로 한다.
 
 명령줄 예
@@ -79,6 +85,7 @@ codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
     hossam-repo-sync status --json
     hossam-repo-sync sync hossam-blog -m "글 추가" --json
     hossam-repo-sync pull --all --json
+    hossam-repo-sync clone git@github.com:me/repo.git ~/workspace --json
 
 종료 코드: 0 문제 없음, 1 실패·부분 성공, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)
 ```
