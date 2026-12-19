@@ -117,7 +117,8 @@ class Explorer(QWidget):
         self.filter.addItems([name for name, _match in _FILTERS])
         self.filter.setToolTip("목록에 보일 저장소를 상태나 그룹으로 고름")
         self.filter.currentIndexChanged.connect(lambda _i: self._apply_filter())
-        add_btn = QToolButton(text="+  저장소 추가")
+        add_btn = QToolButton(text="+ 저장소 추가")
+        add_btn.setObjectName("addRepo")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.setToolTip("폴더 선택창에서 Git 저장소를 골라 등록함")
         add_btn.clicked.connect(self._choose_repo)
@@ -404,13 +405,17 @@ class Explorer(QWidget):
     def _context_menu(self, pos) -> None:
         """저장소를 오른쪽 클릭하면 그 저장소 하나에 할 작업을, 파일·폴더는 밖에서 여는 메뉴를 보여 준다.
 
-        저장소 안의 파일이면 변경 버리기와 .gitignore 에 더하기도 보여 준다.
+        항목이 없는 빈 곳이면 저장소 추가 메뉴를, 저장소 안의 파일이면 변경 버리기와 .gitignore 에 더하기도 보여 준다.
         """
         item = self.tree.itemAt(pos)
-        path = item.data(0, _PATH) if item else None
+        menu = QMenu(self)
+        if item is None:  # 항목이 없는 빈 곳: 「+ 저장소 추가」 단추와 같은 일을 한다
+            menu.addAction("저장소 추가…").triggered.connect(self._choose_repo)
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            return
+        path = item.data(0, _PATH)
         if path is None:
             return
-        menu = QMenu(self)
         is_repo = path in self.statuses
         if is_repo and not path.exists():
             # 폴더가 이미 지워진 저장소는 git 을 부를 수 없으니 목록에서 빼는 메뉴만 둔다

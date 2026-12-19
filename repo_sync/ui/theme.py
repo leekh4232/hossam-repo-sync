@@ -44,6 +44,7 @@ QPushButton[danger="true"] {{ color: {danger}; border-color: {danger}; }}
 QToolButton#nav {{ background: transparent; border: none; padding: 5px 9px; font-weight: 600; }}
 QToolButton#nav:hover {{ background: {hover}; }}
 QToolButton#nav:disabled {{ color: {muted}; }}
+QToolButton#addRepo {{ padding: 3px 8px; font-size: 12px; border-radius: 6px; }}
 
 QMenu {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; padding: 5px; }}
 QMenu::item {{ padding: 7px 22px 7px 14px; border-radius: 5px; }}
