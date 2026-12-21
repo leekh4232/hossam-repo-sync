@@ -19,6 +19,7 @@ from ..core import github as GH
 from ..core import journal
 from ..core import remove
 from ..core import repos as R
+from ..core import reset
 from ..core import schedule
 from ..core import settings
 from ..core import ssh as SSH
@@ -99,12 +100,13 @@ class MainWindow(QMainWindow):
         self.explorer.actionRequested.connect(self.run_repos_action)
         self.explorer.sshKeyRequested.connect(self.choose_repos_ssh_key)
         self.explorer.deleteRequested.connect(self.delete_repos)
+        self.explorer.resetRequested.connect(self.reset_histories)
         self.explorer.discardRequested.connect(self.discard_files)
         self.explorer.ignoreRequested.connect(self.ignore_file)
         self.explorer.groupToggled.connect(self.set_group_member)
         self.explorer.unregisterRequested.connect(self.unregister_repos)
         self.explorer.foldersAdded.connect(self.register_folders)
-        self._deleting = False
+        self._deleting = False  # 폴더 삭제나 이력 초기화를 하는 중
 
         self._sync_task = Task("정기작업")
         self._sync_stop = threading.Event()
@@ -336,8 +338,8 @@ class MainWindow(QMainWindow):
         """
         if self._quitting or self._asking_quit:
             return
-        if self._deleting:  # 절반만 지운 채 끝나지 않게 한다. 몇 초면 끝난다
-            self.statusBar().showMessage("폴더 삭제를 마친 뒤에 다시 종료하세요.")
+        if self._deleting:  # 절반만 한 채 끝나지 않게 한다
+            self.statusBar().showMessage("폴더 삭제·이력 초기화를 마친 뒤에 다시 종료하세요.")
             return
         if self.automation.sync_on_quit and not self._auto_syncing:
             # 모든 저장소가 최신이면 묻지 않고 그대로 끝낸다
@@ -829,26 +831,58 @@ class MainWindow(QMainWindow):
         repos = [r for r in repos if r.exists()]
         if not repos:
             return
-        label = self._repos_label(repos)
-        title = f"{label}: 폴더 삭제"
-        busy = "이 저장소에서 다른 작업(일괄 작업·정기작업, pull·push, 원격 확인 등)을 하는 중입니다.\n끝난 뒤 다시 시도하세요."
-
-        def refuse() -> bool:
-            working = [r.name for r in repos if is_busy(r)]
-            if working:
-                warn(self, title, busy if len(repos) == 1 else f"{', '.join(working)}\n\n{busy}")
-            return bool(working)
-        if refuse():
+        if self._refuse_busy("폴더 삭제", repos):
             return
         infos = {r: remove.inspect(r) for r in repos}
         answer = self._ask_delete(infos)
-        if answer is None or refuse():  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
+        if answer is None or self._refuse_busy("폴더 삭제", repos):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
             return
-        # 지우는 동안은 다른 작업을 시작하지 못하게 한다. 저장소마다 차례로 지운다
+
+        def finished(result: S.SyncResult) -> None:
+            journal.record("폴더 삭제", result)
+            if not result.path.exists():
+                self._forget(result.path)
+        self._run_alone("폴더 삭제", repos, lambda r: remove.delete(r, infos[r].slug if answer else None), finished)
+
+    def reset_histories(self, repos: list[Path]) -> None:
+        """저장소들의 커밋 이력을 초기화한다. 고른 것 전체를 보여 주고 한 번만 묻는다."""
+        if self._refuse_busy(reset.ACTION, repos):
+            return
+        plans = [reset.inspect(r) for r in repos]
+        blocked = [p for p in plans if p.blocked]
+        if blocked:
+            warn(self, reset.ACTION, "이력을 초기화할 수 없는 저장소가 있어 아무것도 바꾸지 않았습니다.\n\n"
+                 + "\n".join(f"· {p.repo.name}: {p.blocked}" for p in blocked))
+            return
+        box = QMessageBox(QMessageBox.Icon.Warning, reset.ACTION,
+                          f"「{self._repos_label(repos)}」의 커밋 이력을 지우고 지금 파일로 최초 커밋부터 다시 시작합니다.", parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText("\n\n".join(["\n".join(p.lines()) for p in plans] + [reset.WARNING]))
+        go = box.addButton("이력 초기화", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is not go or self._refuse_busy(reset.ACTION, repos):
+            return
+        self._run_alone(reset.ACTION, repos, reset.reset_history, lambda result: self._file_changed(result.path))
+
+    def _refuse_busy(self, name: str, repos: list[Path]) -> bool:
+        """다른 작업을 하는 저장소가 있으면 알리고 True."""
+        working = [r.name for r in repos if is_busy(r)]
+        if working:
+            busy = "이 저장소에서 다른 작업(일괄 작업·정기작업, pull·push, 원격 확인 등)을 하는 중입니다.\n끝난 뒤 다시 시도하세요."
+            warn(self, f"{self._repos_label(repos)}: {name}",
+                 busy if len(repos) == 1 else f"{', '.join(working)}\n\n{busy}")
+        return bool(working)
+
+    def _run_alone(self, name: str, repos: list[Path], work, finished) -> None:
+        """저장소마다 차례로 work(repo) 를 한다. 그동안은 다른 작업을 시작하지 못하게 하고, 끝나면 결과마다 finished 를 부른다."""
+        label = self._repos_label(repos)
         self._deleting = True
         self.centralWidget().setEnabled(False)
-        self.statusBar().showMessage(f"{label}: 폴더를 삭제하는 중…")
-        task = Task("폴더 삭제")
+        self.statusBar().showMessage(f"{label}: {name} 하는 중…")
+        task = Task(name)
         task.update(detail=label)
 
         def done(results: list[S.SyncResult]) -> None:
@@ -856,24 +890,22 @@ class MainWindow(QMainWindow):
             self._deleting = False
             self.centralWidget().setEnabled(True)
             for result in results:
-                journal.record("폴더 삭제", result)
-                if not result.path.exists():
-                    self._forget(result.path)
+                finished(result)
             failed = [r for r in results if r.outcome is not Outcome.SUCCESS]
             if len(results) == 1:
                 summary, problems = f"{results[0].outcome.value} — {results[0].detail}", results[0].detail
             else:
-                summary = f"삭제 {len(results) - len(failed)}개, 실패 {len(failed)}개"
+                summary = f"{name} {len(results) - len(failed)}개, 하지 못함 {len(failed)}개"
                 problems = "\n\n".join(f"{r.path.name}: {r.detail}" for r in failed)
             self.statusBar().showMessage(f"{label}: {summary}")
             if failed:
-                warn(self, title, problems)
+                warn(self, f"{label}: {name}", problems)
 
         def job() -> list[S.SyncResult]:
             results = []
             for repo in repos:
                 try:
-                    results.append(remove.delete(repo, infos[repo].slug if answer else None))
+                    results.append(work(repo))
                 except Exception as e:  # noqa: BLE001 - 하나가 깨져도 나머지 결과는 알린다
                     results.append(S.SyncResult(repo, Outcome.FAILED, str(e) or type(e).__name__))
             return results

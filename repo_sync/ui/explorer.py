@@ -72,6 +72,7 @@ class Explorer(QWidget):
     actionRequested = Signal(object, str)  # list[Path] 저장소들, 작업 종류(sync / pull / commit / push / commit_push)
     sshKeyRequested = Signal(object, bool)  # list[Path] 저장소들, True 지정 / False 해제
     deleteRequested = Signal(object)  # list[Path] 저장소들. 한 번만 묻는다
+    resetRequested = Signal(object)  # list[Path] 저장소들. 커밋 이력을 초기화한다. 한 번만 묻는다
     discardRequested = Signal(object)  # list[Path] 파일들. 한 번만 묻는다
     ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일들(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
@@ -451,7 +452,7 @@ class Explorer(QWidget):
         return out
 
     def _fill_menu(self, menu: QMenu, paths: list[Path], is_repo: bool) -> None:
-        # 묶음 순서: git 작업 → 밖에서 열기 → 파일 작업 → 그룹·SSH 키 → 등록 해제·삭제 → 속성
+        # 묶음 순서: git 작업 → 밖에서 열기 → 파일 작업 → 그룹·SSH 키 → 등록 해제·이력 초기화·삭제 → 속성
         if is_repo:
             for key, (text, _needs_message) in ACTIONS.items():
                 menu.addAction(text).triggered.connect(
@@ -581,6 +582,7 @@ class Explorer(QWidget):
         menu.addAction("등록 해제…").triggered.connect(
             lambda _checked=False: self.unregisterRequested.emit(repos))
         if all(remove.can_delete(r) for r in repos):  # worktree·서브모듈이 섞이면 한 개일 때처럼 두지 않는다
+            menu.addAction("이력 초기화…").triggered.connect(lambda _checked=False: self.resetRequested.emit(repos))
             menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(repos))
 
     def dragEnterEvent(self, event) -> None:

@@ -1,14 +1,16 @@
 """명령줄(cli)과 AI 도구(MCP)가 함께 쓰는 저장소 명령. 결과는 JSON 으로 바꿀 수 있는 dict 다.
 
 화면(GUI)과 같은 core 함수를 부른다. 저장소를 지우거나 강제로 덮어쓰는 동작(강제 push, 변경 버리기,
-되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다. 등록 해제(unregister)는
-관리 대상에서 빼기만 하고 파일은 지우지 않는다.
+되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다. 하나뿐인 예외인 이력 초기화
+(reset_history)는 confirm 없이는 무엇이 지워지는지만 알려 준다. 등록 해제(unregister)는 관리 대상에서 빼기만 하고
+파일은 지우지 않는다.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from .core import repos as R
+from .core import reset
 from .core import ssh
 from .core import sync as S
 from .core.batch import run_many
@@ -114,10 +116,28 @@ def run(config: R.Config, action: str, names: list[str] | None = None, all_repos
         message = (message or "").strip() or S.new_commit_message()
     shown = (lambda r: on_result(_result_dict(r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
+    return {"action": action, "message": (message or "(Claude Code 가 저장소마다 씀)") if needs_message else None,
+            **_results(done)}
+
+
+def _results(done: list[S.SyncResult]) -> dict:
     results = [_result_dict(r) for r in done]
     summary = {o: sum(r["outcome"] == o for r in results) for o in (x.name.lower() for x in S.Outcome)}
-    return {"action": action, "message": (message or "(Claude Code 가 저장소마다 씀)") if needs_message else None,
-            "summary": summary, "results": results}
+    return {"summary": summary, "results": results}
+
+
+def reset_history(config: R.Config, names: list[str], confirm: bool = False) -> dict:
+    """저장소의 커밋 이력을 지우고 지금 파일로 최초 커밋을 만들어 원격까지 덮어쓴다(core.reset).
+
+    confirm 이 참이 아니면 아무것도 바꾸지 않고, 저장소마다 무엇이 지워지는지만 돌려준다.
+    """
+    repos = pick(config, config.managed(), names, False)
+    if not confirm:
+        return {"action": "reset_history", "executed": False, "warning": reset.WARNING,
+                "targets": [{"name": p.repo.name, "path": str(p.repo), "blocked": p.blocked, "detail": p.lines()}
+                            for p in map(reset.inspect, repos)]}
+    ssh.load_saved()  # 창에서 지정한 SSH 키로 push 한다
+    return {"action": "reset_history", "executed": True, **_results(run_many(repos, reset.reset_history))}
 
 
 # ---------------------------------------------------------------- 관리 대상 바꾸기
@@ -278,6 +298,18 @@ TOOLS = {t["name"]: t for t in (
            "parent": {"type": "string", "minLength": 1, "description": "받을 부모 폴더의 절대 경로(이미 있어야 함). 예: /Users/me/workspace"},
            "name": {"type": "string", "description": "만들 폴더 이름. 빼면 주소의 저장소 이름(.git 뺌)"}},
           required=("url", "parent")),
+    _tool("reset_history", "되돌릴 수 없음. 저장소의 커밋 이력을 모두 지우고(git init) 지금 파일을 담은 최초 커밋 하나로 다시 시작한 뒤, "
+          "원래 원격에 다시 연결해 강제 push 로 원격 브랜치의 이력까지 덮어씀. 원격이 없으면 최초 커밋까지만 함. "
+          "사용자가 이력 초기화를 분명히 시킨 저장소에만 쓰고, 다른 저장소로 넓히거나 동기화·push 실패를 풀려고 쓰지 않음. "
+          "먼저 confirm 없이 불러 폴더·원격 주소·지워질 이력을 사용자에게 보여 주고, 사용자가 확인한 뒤에만 confirm: true 로 다시 부름. "
+          "로컬의 다른 브랜치·태그·임시 보관(stash)은 없어지고, 원격의 다른 브랜치·태그·릴리스는 그대로 남음. "
+          "다른 컴퓨터의 사본은 동기화되지 않아 다시 클론해야 함. "
+          "이전 .git 은 휴지통(쓸 수 없으면 새 .git 안)에 두고 자리를 detail 에 적음. 병합 중·충돌, 연결된 worktree, 숨긴 파일(sparse-checkout 등), "
+          "비밀 파일로 보이는 새 파일, 동기화할 것이 남은 서브모듈이 있으면 건너뜀(skipped). 원격에만 있는 커밋이 있거나 push 가 거절되면 "
+          "이력을 그대로 두고 failed 를 돌려줌. detail 을 사용자에게 그대로 전함",
+          {"repos": {**_repos("이력을 초기화할 저장소"), "minItems": 1},
+           "confirm": {"type": "boolean", "description": "true 여야 실행함. 빼거나 false 면 아무것도 바꾸지 않고 지워질 것만 알려 줌"}},
+          required=("repos",), destructiveHint=True),
 )}
 
 # 등록한 저장소가 없어도 쓰는 도구(관리 대상 자체를 바꿈)
@@ -310,4 +342,6 @@ def call(name: str, args: dict) -> dict:
         return list_repos(config)
     if name == "status":
         return status(config, names, bool(args.get("fetch", True)), groups)
+    if name == "reset_history":
+        return reset_history(config, names, args.get("confirm") is True)
     return run(config, name, names, bool(args.get("all", False)), args.get("message"), groups=groups)
