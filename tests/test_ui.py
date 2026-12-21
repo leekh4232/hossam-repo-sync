@@ -443,7 +443,7 @@ def test_repo_ssh_key_from_context_menu(window, world, tmp_path):
     assert st.ssh_key == key.as_posix() and [b[0] for b in status_badges(st)] == ["키", "최신"]
     assert top(window).text(1) == "최신" and "id_work" in top(window).toolTip(1)
     assert "id_work" in window.statusBar().currentMessage()
-    window.explorer.sshKeyRequested.emit(world.mine, False)  # 우클릭 메뉴의 「해제」
+    window.explorer.sshKeyRequested.emit([world.mine], False)  # 우클릭 메뉴의 「해제」
     st = window.explorer.statuses[world.mine]
     assert st.ssh_key is None and [b[0] for b in status_badges(st)] == ["최신"]
 
@@ -1216,7 +1216,7 @@ def test_delete_enter_means_folder_only(window, world, deletable):
     write(world.mine, "new.txt", "n\n")
     window.explorer.tree.setCurrentItem(top(window))
     _box(act)
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: not window.explorer.statuses)
     assert deletable == [("trash", world.mine)]
     assert window.panel.repo is None
@@ -1231,14 +1231,14 @@ def test_delete_enter_means_folder_only(window, world, deletable):
                                  lambda box: next(b for b in box.buttons() if b.text() == "취소").click()])
 def test_delete_cancel_keeps_everything(window, world, deletable, act):
     _box(act)
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     QThreadPool.globalInstance().waitForDone()
     assert deletable == [] and world.mine.exists()
 
 
 def test_delete_yes_also_deletes_github(window, world, deletable):
     _answer("예, GitHub 저장소도 삭제")
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: not window.explorer.statuses)
     assert deletable == [("check", "me/real-name"), ("trash", world.mine), ("github", "me/real-name")]
 
@@ -1247,7 +1247,7 @@ def test_delete_without_github_remote_has_no_github_choice(window, world, deleta
     g(world.mine, "remote", "set-url", "origin", str(world.remote))
     texts = []
     _box(lambda box: (texts.extend(b.text() for b in box.buttons()), _key(Qt.Key.Key_Return)(box)))
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: not window.explorer.statuses)
     assert sorted(texts) == sorted(["폴더 삭제", "취소"]) and deletable == [("trash", world.mine)]
 
@@ -1257,7 +1257,7 @@ def test_delete_half_done_is_told_and_list_updated(window, world, deletable, mon
         raise GH.GitHubError("거절됨")
     monkeypatch.setattr(GH, "delete_repo", fail)
     _answer("예, GitHub 저장소도 삭제")
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: any(c[0] == "warn" for c in deletable) and not window.explorer.statuses)
     assert "거절됨" in deletable[-1][1] and "휴지통" in deletable[-1][1]
 
@@ -1276,7 +1276,7 @@ def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypa
         go.clear()
         deletable.clear()
         start()
-        window.delete_repo(world.mine)  # 물음 창도 띄우지 않는다
+        window.delete_repos([world.mine])  # 물음 창도 띄우지 않는다
         assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
         go.set()
         wait(lambda: finished in window.statusBar().currentMessage())
@@ -1284,7 +1284,7 @@ def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypa
     go.clear()
     deletable.clear()
     _box(lambda box: (window.run_scheduled_sync(), _key(Qt.Key.Key_Return)(box)))
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
     go.set()
     wait(lambda: not window._auto_syncing)
@@ -1298,7 +1298,7 @@ def test_nothing_starts_while_deleting(window, world, deletable, monkeypatch):
     monkeypatch.setattr(MW.QApplication, "quit", lambda: quits.append(1))
     monkeypatch.setattr(R, "move_to_trash", lambda p: (go.wait(10), trash(p)))
     _answer("아니요, 폴더만 삭제")
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     assert not window.centralWidget().isEnabled() and not window._idle()
     window.run_scheduled_sync()
     window.quit()
@@ -1317,7 +1317,7 @@ def test_deleting_selected_repo_does_not_jump_to_neighbor(window, world, deletab
     chosen = []
     window.explorer.repoChanged.connect(chosen.append)
     _answer("아니요, 폴더만 삭제")
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: len(window.explorer.statuses) == 2)
     assert chosen == [None]  # 목록을 다시 그리는 도중에 옆 저장소를 고르지 않는다
 
@@ -1453,7 +1453,7 @@ def test_ignore_tracked_file_asks_to_untrack(window, world, monkeypatch):
     assert "이미 .gitignore 에 있습니다" in said[0] and asked == [["x.log"]]
     assert [tab.staged.item(i).text() for i in range(tab.staged.count())] == ["[삭제] x.log"]
     # 탐색기 메뉴(창이 받음): 새로 더한 줄에 걸린 추적 파일을 묻는다
-    window.ignore_file(world.mine, ["*.log"], "notes.log")
+    window.ignore_file(world.mine, ["*.log"], ["notes.log"])
     assert asked[1] == ["notes.log"] and len(said) == 1
     assert (world.mine / ".gitignore").read_text() == "/x.log\n*.log\n"
     assert sorted(c.path for c in G.get_status(world.mine).staged) == ["notes.log", "x.log"]
@@ -1521,7 +1521,7 @@ def test_delete_folder_already_gone_only_drops_from_list(window, world, deletabl
     QThreadPool.globalInstance().waitForDone()  # 윈도우에서는 폴더를 쓰는 백그라운드 작업이 남아 있으면 옮기지 못한다
     world.mine.rename(world.tmp / "moved")  # 윈도우에서는 읽기 전용인 .git/objects 때문에 rmtree 가 막힌다
     assert _menu(window, monkeypatch, top(window)) == ["폴더 삭제…"]  # git 을 부르는 메뉴는 두지 않는다
-    window.delete_repo(world.mine)  # 묻지도, 오류를 알리지도 않는다
+    window.delete_repos([world.mine])  # 묻지도, 오류를 알리지도 않는다
     assert not window.explorer.statuses and deletable == []
 
 
@@ -1530,7 +1530,7 @@ def test_delete_github_missing_is_quiet(window, world, deletable, monkeypatch):
         raise GH.RepoNotFound("없음")
     monkeypatch.setattr(GH, "check_deletable", missing)
     _answer("예, GitHub 저장소도 삭제")
-    window.delete_repo(world.mine)
+    window.delete_repos([world.mine])
     wait(lambda: not window.explorer.statuses)
     assert deletable == [("trash", world.mine)]  # 경고 없이 폴더만 옮긴다
     assert "건너뜀" in window.statusBar().currentMessage()

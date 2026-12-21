@@ -97,9 +97,9 @@ class MainWindow(QMainWindow):
         self.panel.statusChanged.connect(self._repo_status_changed)
         self.panel.conflictRequested.connect(self.open_conflict)
         self.explorer.actionRequested.connect(self.run_repos_action)
-        self.explorer.sshKeyRequested.connect(self.choose_repo_ssh_key)
-        self.explorer.deleteRequested.connect(self.delete_repo)
-        self.explorer.discardRequested.connect(self.discard_file)
+        self.explorer.sshKeyRequested.connect(self.choose_repos_ssh_key)
+        self.explorer.deleteRequested.connect(self.delete_repos)
+        self.explorer.discardRequested.connect(self.discard_files)
         self.explorer.ignoreRequested.connect(self.ignore_file)
         self.explorer.groupToggled.connect(self.set_group_member)
         self.explorer.unregisterRequested.connect(self.unregister_repos)
@@ -676,15 +676,17 @@ class MainWindow(QMainWindow):
     def open_ssh(self) -> None:
         SshDialog(self, self.gh_state).exec()
 
-    def choose_repo_ssh_key(self, repo: Path, choose: bool) -> None:
-        """저장소 하나에만 쓸 SSH 키를 고르게 하거나(choose), 지정을 푼다."""
+    def choose_repos_ssh_key(self, repos: list[Path], choose: bool) -> None:
+        """그 저장소들에만 쓸 SSH 키를 한 번 고르게 해 모두에 지정하거나(choose), 지정을 푼다."""
         path = None
         if choose:
             start = SSH.ssh_dir() if SSH.ssh_dir().is_dir() else Path.home()
-            path, _ = QFileDialog.getOpenFileName(self, f"{repo.name} — SSH 개인 키 파일 선택", str(start))
+            path, _ = QFileDialog.getOpenFileName(
+                self, f"{self._repos_label(repos)} — SSH 개인 키 파일 선택", str(start))
             if not path:
                 return
-        self.set_repo_ssh_key(repo, path)
+        for repo in repos:
+            self.set_repo_ssh_key(repo, path)
 
     def set_repo_ssh_key(self, repo: Path, path: Path | str | None) -> None:
         try:
@@ -785,88 +787,127 @@ class MainWindow(QMainWindow):
         elif result.outcome is not Outcome.SUCCESS:
             warn(self, f"{repo.name}: {result.outcome.value}", result.detail)
 
-    def _file_changed(self, repo: Path, path: Path | None = None) -> None:
+    def _file_changed(self, repo: Path) -> None:
         """파일을 고친 뒤 왼쪽 목록과 오른쪽 패널을 새 상태로 맞춘다."""
         self.explorer.update_status(G.get_status(repo))
-        if path is not None:
-            self.explorer.forget_missing(path)
         if self.panel.repo == repo:
             self.panel.reload()
 
-    def discard_file(self, repo: Path, path: Path) -> None:
-        """왼쪽 파일 탐색기에서 고른 파일의 변경을 버린다. 「변경 버리기」 버튼과 같은 확인을 거친다."""
-        rel = path.relative_to(repo).as_posix()
-        changes = [c for c in G.get_status(repo).unstaged if c.path == rel and c.code != "U"]
-        chosen = ask_discard(self, changes)
-        if chosen:
-            try:
-                G.discard(repo, chosen)
-            except G.GitError as e:
-                warn(self, "변경 버리기", str(e))
-        self._file_changed(repo, path)
+    def discard_files(self, paths: list[Path]) -> None:
+        """왼쪽 파일 탐색기에서 고른 파일들의 변경을 버린다. 「변경 버리기」 버튼과 같은 확인을 한 번만 거친다."""
+        rels: dict[Path, set[str]] = {}
+        repos = list(self.explorer.statuses)
+        for path in paths:
+            repo = G.repo_of(path, repos)
+            rels.setdefault(repo, set()).add(path.relative_to(repo).as_posix())
+        by_repo = {repo: [c for c in G.get_status(repo).unstaged if c.path in mine and c.code != "U"]
+                   for repo, mine in rels.items()}
+        chosen = {id(c) for c in ask_discard(self, [c for changes in by_repo.values() for c in changes])}
+        for repo, changes in by_repo.items():
+            mine = [c for c in changes if id(c) in chosen]  # 저장소가 달라도 경로가 같을 수 있어 객체로 가린다
+            if mine:
+                try:
+                    G.discard(repo, mine)
+                except G.GitError as e:
+                    warn(self, "변경 버리기", str(e))
+            self._file_changed(repo)
+        for path in paths:
+            self.explorer.forget_missing(path)
 
-    def ignore_file(self, repo: Path, patterns: list[str], file: str) -> None:
-        add_ignores(self, repo, patterns, [file])
+    def ignore_file(self, repo: Path, patterns: list[str], files: list[str]) -> None:
+        add_ignores(self, repo, patterns, files)
         self._file_changed(repo)
 
-    def delete_repo(self, repo: Path) -> None:
-        """저장소 폴더를 휴지통으로 보낸다. 물음 창에서 고르면 GitHub 저장소도 지운다.
+    def delete_repos(self, repos: list[Path]) -> None:
+        """저장소 폴더들을 휴지통으로 보낸다. 고른 것 전체를 보여 주고 한 번만 묻고, 고르면 GitHub 저장소도 지운다.
 
-        폴더가 이미 없으면 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 등록도 푼다.
+        폴더가 이미 없는 저장소는 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 등록도 푼다.
         """
-        if not repo.exists():
+        for repo in [r for r in repos if not r.exists()]:
             self._forget(repo)
             self.statusBar().showMessage(f"{repo.name}: 폴더가 이미 없어 목록에서 뺐습니다")
+        repos = [r for r in repos if r.exists()]
+        if not repos:
             return
-        title = f"{repo.name}: 폴더 삭제"
+        label = self._repos_label(repos)
+        title = f"{label}: 폴더 삭제"
         busy = "이 저장소에서 다른 작업(일괄 작업·정기작업, pull·push, 원격 확인 등)을 하는 중입니다.\n끝난 뒤 다시 시도하세요."
-        if is_busy(repo):
-            warn(self, title, busy)
+
+        def refuse() -> bool:
+            working = [r.name for r in repos if is_busy(r)]
+            if working:
+                warn(self, title, busy if len(repos) == 1 else f"{', '.join(working)}\n\n{busy}")
+            return bool(working)
+        if refuse():
             return
-        info = remove.inspect(repo)
-        answer = self._ask_delete(repo, info)
-        if answer is None:
+        infos = {r: remove.inspect(r) for r in repos}
+        answer = self._ask_delete(infos)
+        if answer is None or refuse():  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
             return
-        if is_busy(repo):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
-            warn(self, title, busy)
-            return
-        # 지우는 몇 초 동안은 다른 작업을 시작하지 못하게 한다
+        # 지우는 동안은 다른 작업을 시작하지 못하게 한다. 저장소마다 차례로 지운다
         self._deleting = True
         self.centralWidget().setEnabled(False)
-        self.statusBar().showMessage(f"{repo.name}: 폴더를 삭제하는 중…")
+        self.statusBar().showMessage(f"{label}: 폴더를 삭제하는 중…")
         task = Task("폴더 삭제")
-        task.update(detail=repo.name)
+        task.update(detail=label)
 
-        def done(result: S.SyncResult) -> None:
+        def done(results: list[S.SyncResult]) -> None:
             task.end()
             self._deleting = False
             self.centralWidget().setEnabled(True)
-            journal.record("폴더 삭제", result)
-            if not repo.exists():
-                self._forget(repo)
-            self.statusBar().showMessage(f"{repo.name}: {result.outcome.value} — {result.detail}")
-            if result.outcome is not Outcome.SUCCESS:
-                warn(self, title, result.detail)
+            for result in results:
+                journal.record("폴더 삭제", result)
+                if not result.path.exists():
+                    self._forget(result.path)
+            failed = [r for r in results if r.outcome is not Outcome.SUCCESS]
+            if len(results) == 1:
+                summary, problems = f"{results[0].outcome.value} — {results[0].detail}", results[0].detail
+            else:
+                summary = f"삭제 {len(results) - len(failed)}개, 실패 {len(failed)}개"
+                problems = "\n\n".join(f"{r.path.name}: {r.detail}" for r in failed)
+            self.statusBar().showMessage(f"{label}: {summary}")
+            if failed:
+                warn(self, title, problems)
 
-        run_async(lambda: remove.delete(repo, info.slug if answer else None), done,
-                  lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)), target=repo)
+        def job() -> list[S.SyncResult]:
+            results = []
+            for repo in repos:
+                try:
+                    results.append(remove.delete(repo, infos[repo].slug if answer else None))
+                except Exception as e:  # noqa: BLE001 - 하나가 깨져도 나머지 결과는 알린다
+                    results.append(S.SyncResult(repo, Outcome.FAILED, str(e) or type(e).__name__))
+            return results
 
-    def _ask_delete(self, repo: Path, info: remove.Info) -> bool | None:
-        """GitHub 저장소도 지우면 True, 폴더만 지우면 False, 그만두면(Esc·창 닫기 포함) None."""
-        text, where = f"「{repo.name}」 폴더를 삭제합니다.", f"폴더: {repo}"
+        run_async(job, done, lambda msg: done([S.SyncResult(r, Outcome.FAILED, msg) for r in repos]), target=repos)
+
+    def _ask_delete(self, infos: dict[Path, remove.Info]) -> bool | None:
+        """GitHub 저장소도 지우면 True, 폴더만 지우면 False, 그만두면(Esc·창 닫기 포함) None.
+
+        여럿이면 지울 폴더·GitHub 저장소·지우기 전에 확인할 것을 저장소마다 모두 적는다.
+        """
+        repos = list(infos)
+        slugs = [i.slug for i in infos.values() if i.slug]
         notes = "폴더는 휴지통으로 옮깁니다. 휴지통을 비우기 전에는 되살릴 수 있습니다."
-        if info.slug:
-            text += "\nGitHub 저장소도 함께 삭제할까요?"
-            where += f"\nGitHub 저장소: {info.slug}"
+        if len(repos) == 1:
+            repo, info = repos[0], infos[repos[0]]
+            text, where = f"「{repo.name}」 폴더를 삭제합니다.", f"폴더: {repo}"
+            if info.slug:
+                where += f"\nGitHub 저장소: {info.slug}"
+            only_here = "\n".join(f"· {line}" for line in info.local_only())
+        else:
+            text = f"저장소 {len(repos)}개의 폴더를 삭제합니다."
+            where = "\n".join(f"· {r}" + (f"  (GitHub: {i.slug})" if i.slug else "") for r, i in infos.items())
+            only_here = "\n".join(f"· {r.name}: {line}" for r, i in infos.items() for line in i.local_only())
+        if slugs:
+            text += f"\nGitHub 저장소{'' if len(repos) == 1 else f' {len(slugs)}개'}도 함께 삭제할까요?"
             notes += "\n\nGitHub 저장소 삭제는 되돌리기 어렵습니다. 이슈·릴리스·Pages 도 함께 사라집니다."
-        only_here = "\n".join(f"· {line}" for line in info.local_only())
         if only_here:
             where += f"\n\n지우기 전에 확인하세요.\n{only_here}"
         box = QMessageBox(QMessageBox.Icon.Warning, "폴더 삭제", text, parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setInformativeText(f"{where}\n\n{notes}")
-        folder = box.addButton("아니요, 폴더만 삭제" if info.slug else "폴더 삭제", QMessageBox.ButtonRole.AcceptRole)
-        both = box.addButton("예, GitHub 저장소도 삭제", QMessageBox.ButtonRole.DestructiveRole) if info.slug else None
+        folder = box.addButton("아니요, 폴더만 삭제" if slugs else "폴더 삭제", QMessageBox.ButtonRole.AcceptRole)
+        both = box.addButton("예, GitHub 저장소도 삭제", QMessageBox.ButtonRole.DestructiveRole) if slugs else None
         cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(folder)
         box.setEscapeButton(cancel)

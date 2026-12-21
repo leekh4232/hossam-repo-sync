@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 
 from ..core import opener, remove
 from ..core import repos as R
-from ..core.git import RepoStatus, ignore_choices, is_tracked, repo_of, skip_reason, status_text
+from ..core.git import RepoStatus, is_tracked, repo_of, skip_reason, status_text
+from ..core.gitignore import file_pattern
 from ..core.sync import ACTIONS
 from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, run_async
+from .repo_panel import ignore_menu
 from .theme import warning_icon
 
 _PATH = Qt.ItemDataRole.UserRole
@@ -68,10 +70,10 @@ class Explorer(QWidget):
     fileSelected = Signal(object)  # Path
     fileOpened = Signal(object)  # Path, 두 번 눌러 연 파일
     actionRequested = Signal(object, str)  # list[Path] 저장소들, 작업 종류(sync / pull / commit / push / commit_push)
-    sshKeyRequested = Signal(object, bool)  # 저장소, True 지정 / False 해제
-    deleteRequested = Signal(object)  # 저장소
-    discardRequested = Signal(object, object)  # 저장소, 파일
-    ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일(저장소 기준 경로)
+    sshKeyRequested = Signal(object, bool)  # list[Path] 저장소들, True 지정 / False 해제
+    deleteRequested = Signal(object)  # list[Path] 저장소들. 한 번만 묻는다
+    discardRequested = Signal(object)  # list[Path] 파일들. 한 번만 묻는다
+    ignoreRequested = Signal(object, object, object)  # 저장소, .gitignore 에 더할 줄 목록, 고른 파일들(저장소 기준 경로)
     groupToggled = Signal(object, str, bool)  # 저장소, 그룹 이름(없으면 새로 만듦), 넣기 / 빼기
     unregisterRequested = Signal(object)  # list[Path] 저장소들. 관리 대상에서만 빼고 파일은 그대로 둔다
     foldersAdded = Signal(object)  # list[Path], 끌어다 놓거나 「저장소 추가」로 고른 폴더. 저장소로 등록한다
@@ -408,10 +410,10 @@ class Explorer(QWidget):
             self.fileSelected.emit(path)
 
     def _context_menu(self, pos) -> None:
-        """저장소를 오른쪽 클릭하면 그 저장소 하나에 할 작업을, 파일·폴더는 밖에서 여는 메뉴를 보여 준다.
+        """오른쪽 클릭 메뉴. 여러 개를 골라도 한 개 메뉴와 같은 항목을 같은 순서로 두고, 고른 것 모두에 적용한다.
 
         항목이 없는 빈 곳이면 저장소 추가 메뉴를, 저장소 안의 파일이면 변경 버리기와 .gitignore 에 더하기도 보여 준다.
-        저장소 목록에서 여러 저장소를 골라 그중 하나를 누르면 여럿에 쓸 수 있는 메뉴(_multi_menu)를 보여 준다.
+        누른 줄이 저장소 줄이면 고른 저장소 줄만, 파일·폴더 줄이면 고른 파일·폴더 줄만 대상으로 본다.
         """
         item = self.tree.itemAt(pos)
         menu = QMenu(self)
@@ -421,63 +423,65 @@ class Explorer(QWidget):
             return
         if not item.isSelected():  # 고르지 않은 항목을 누르면 그 항목 하나로 고른다
             self.tree.setCurrentItem(item)
-        # 펼친 저장소 안의 파일·폴더는 빼고 저장소 줄(없는 폴더 줄 포함)만 여럿의 대상으로 본다
-        repos = [r for i in self.tree.selectedItems() if not i.isHidden() and (r := self._repo_row(i))]
-        if self._repo_row(item) and (len(repos) > 1 or item.data(0, _MISSING) is not None):
-            self._multi_menu(menu, repos)
-            menu.exec(self.tree.viewport().mapToGlobal(pos))
+        is_repo = self._repo_row(item) is not None
+        paths = self._chosen(is_repo)
+        if not paths or (not is_repo and item.data(0, _PATH) is None):  # 펼치기 전 자리 표시 줄
             return
-        path = item.data(0, _PATH)
-        if path is None:
-            return
-        is_repo = path in self.statuses
-        if is_repo and not path.exists():
+        if is_repo and len(paths) == 1 and item.data(0, _MISSING) is None and not paths[0].exists():
             # 폴더가 이미 지워진 저장소는 git 을 부를 수 없으니 목록에서 빼는 메뉴만 둔다
-            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(path))
-            menu.exec(self.tree.viewport().mapToGlobal(pos))
-            return
+            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(paths))
+        elif is_repo and not all(p.exists() for p in paths):
+            # 없는 폴더 줄이 섞이면 경고 줄 하나를 누를 때와 같이 등록 해제만 둔다. 폴더와 파일은 지우지 않는다
+            menu.addAction("등록 해제…").triggered.connect(lambda _checked=False: self.unregisterRequested.emit(paths))
+        else:
+            self._fill_menu(menu, paths, is_repo)
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _chosen(self, repos: bool) -> list[Path]:
+        """고른 줄 가운데 보이는 저장소 줄(repos) 또는 파일·폴더 줄의 경로. 접힌 저장소 안에 남은 선택은 뺀다."""
+        out = []
+        for i in self.tree.selectedItems():
+            parent, shown = i.parent(), not i.isHidden()
+            while shown and parent is not None:
+                shown, parent = parent.isExpanded() and not parent.isHidden(), parent.parent()
+            repo = self._repo_row(i)
+            path = repo if repos else i.data(0, _PATH)
+            if shown and path is not None and (repo is not None) == repos:
+                out.append(path)
+        return out
+
+    def _fill_menu(self, menu: QMenu, paths: list[Path], is_repo: bool) -> None:
         # 묶음 순서: git 작업 → 밖에서 열기 → 파일 작업 → 그룹·SSH 키 → 등록 해제·삭제 → 속성
         if is_repo:
             for key, (text, _needs_message) in ACTIONS.items():
                 menu.addAction(text).triggered.connect(
-                    lambda _checked=False, k=key: self.actionRequested.emit([path], k))
+                    lambda _checked=False, k=key: self.actionRequested.emit(paths, k))
             menu.addSeparator()
-        menu.addAction(opener.REVEAL_LABEL).triggered.connect(lambda _checked=False: opener.reveal(path))
-        menu.addAction("터미널에서 열기").triggered.connect(lambda _checked=False: opener.open_terminal(path))
+        self._each(menu, opener.REVEAL_LABEL, opener.reveal, paths)
+        self._each(menu, "터미널에서 열기", opener.open_terminal, paths)
         if is_repo:
-            menu.addAction("VS Code로 열기").triggered.connect(lambda _checked=False: self._open_vscode(path))
-            menu.addAction("Claude Code로 열기").triggered.connect(lambda _checked=False: self._open_claude(path))
-            url = opener.github_url(path)
-            web = menu.addAction("GitHub 페이지 열기")
-            web.setEnabled(bool(url))
-            web.triggered.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
-            self._add_repo_actions(menu, path)
+            menu.addAction("VS Code로 열기").triggered.connect(lambda _checked=False: self._open_vscode(paths))
+            menu.addAction("Claude Code로 열기").triggered.connect(lambda _checked=False: self._open_claude(paths))
+            urls = [QUrl(u) for p in paths if (u := opener.github_url(p))]
+            web = self._each(menu, "GitHub 페이지 열기", QDesktopServices.openUrl, urls)
+            web.setEnabled(bool(urls))  # GitHub 저장소가 하나라도 있으면 그것만 연다
+            self._add_repo_actions(menu, paths)
         else:
-            repo = repo_of(path, list(self.statuses))
-            if repo is not None and path.is_file():
-                self._add_file_actions(menu, repo, path)
+            self._add_file_actions(menu, paths)
         menu.addSeparator()
-        menu.addAction("속성").triggered.connect(lambda _checked=False: self._show_properties(path))
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
+        self._each(menu, "속성", self._show_properties, paths)
+
+    @staticmethod
+    def _each(menu: QMenu, text: str, fn, targets: list):
+        """누르면 targets 마다 fn 을 차례로 부르는 메뉴 항목."""
+        act = menu.addAction(text)
+        act.triggered.connect(lambda _checked=False: [fn(t) for t in targets])
+        return act
 
     def _repo_row(self, item: QTreeWidgetItem) -> Path | None:
         """저장소 줄이면 그 저장소, 없는 폴더 줄이면 등록 경로, 그 밖이면 None."""
         path = item.data(0, _PATH)
         return path if path in self.statuses else item.data(0, _MISSING)
-
-    def _multi_menu(self, menu: QMenu, repos: list[Path]) -> None:
-        """여러 저장소를 고른 메뉴. 한 개 메뉴의 묶음 순서에서 여럿에 쓸 수 있는 것만 둔다.
-
-        고른 것 중에 폴더가 없는 저장소가 있으면 git 을 부를 수 없으니 등록 해제만 둔다.
-        """
-        if all(r.exists() for r in repos):
-            for key, (text, _needs_message) in ACTIONS.items():
-                menu.addAction(text).triggered.connect(
-                    lambda _checked=False, k=key: self.actionRequested.emit(repos, k))
-            menu.addSeparator()
-            self._add_group_menu(menu, repos)
-            menu.addSeparator()
-        menu.addAction("등록 해제…").triggered.connect(lambda _checked=False: self.unregisterRequested.emit(repos))
 
     def _show_properties(self, path: Path) -> None:
         if not path.exists():
@@ -494,30 +498,43 @@ class Explorer(QWidget):
         else:  # macOS 는 Finder 가 답할 때까지 기다리므로 화면이 멈추지 않게 밖에서 부른다
             run_async(lambda: opener.show_properties(path), on_error=failed)
 
-    def _open_vscode(self, repo: Path) -> None:
-        if not opener.open_vscode(repo):
-            QMessageBox.warning(self, "VS Code로 열기", "VS Code를 찾지 못했습니다. VS Code를 설치한 뒤 다시 해 보세요.")
+    def _open_vscode(self, repos: list[Path]) -> None:
+        for repo in repos:
+            if not opener.open_vscode(repo):  # 설치 여부는 저장소마다 같으니 한 번만 알린다
+                QMessageBox.warning(self, "VS Code로 열기", "VS Code를 찾지 못했습니다. VS Code를 설치한 뒤 다시 해 보세요.")
+                return
 
-    def _open_claude(self, repo: Path) -> None:
+    def _open_claude(self, repos: list[Path]) -> None:
         # 데스크탑 앱이 없으면 터미널에서 claude CLI 를 띄우므로, 그것마저 없으면 미리 알린다
         if not opener.claude_desktop_installed() and not opener.claude_cli_installed():
             QMessageBox.warning(self, "Claude Code로 열기",
                                 "Claude 데스크탑 앱도, claude 명령(Claude Code CLI)도 찾지 못했습니다.\n"
                                 "둘 중 하나를 설치한 뒤 다시 해 보세요.")
             return
-        opener.open_claude(repo)
+        for repo in repos:
+            opener.open_claude(repo)
 
-    def _add_file_actions(self, menu: QMenu, repo: Path, path: Path) -> None:
-        rel = path.relative_to(repo).as_posix()
-        st = self.statuses[repo]
+    def _add_file_actions(self, menu: QMenu, paths: list[Path]) -> None:
+        """저장소 안의 파일만 고른 때(하나든 여럿이든) 변경 버리기와 .gitignore 에 더하기를 둔다."""
+        by_repo: dict[Path, list[str]] = {}  # 저장소마다 고른 파일(저장소 기준 경로)
+        repos = list(self.statuses)
+        for path in paths:
+            repo = repo_of(path, repos)
+            if repo is None or not path.is_file():
+                return
+            by_repo.setdefault(repo, []).append(path.relative_to(repo).as_posix())
         menu.addSeparator()
         discard = menu.addAction("변경 버리기…")
-        discard.setEnabled(any(c.path == rel and c.code != "U" for c in st.unstaged))  # 버릴 변경이 있을 때만
-        discard.triggered.connect(lambda _checked=False: self.discardRequested.emit(repo, path))
-        sub = menu.addMenu(".gitignore에 추가")
-        for text, pattern in ignore_choices(rel):
-            sub.addAction(text).triggered.connect(
-                lambda _checked=False, p=pattern: self.ignoreRequested.emit(repo, [p], rel))
+        discard.setEnabled(any(c.path in rels and c.code != "U"  # 버릴 변경이 있을 때만
+                               for repo, rels in by_repo.items() for c in self.statuses[repo].unstaged))
+        discard.triggered.connect(lambda _checked=False: self.discardRequested.emit(paths))
+        if len(by_repo) == 1:  # 변경 사항 탭과 같은 메뉴: 하나면 무시하는 방법을 고르고, 여럿이면 그 파일들만
+            (repo, rels), = by_repo.items()
+            ignore_menu(menu, rels, lambda patterns, files: self.ignoreRequested.emit(repo, patterns, files))
+        else:  # 저장소가 여럿이면 고른 파일들만 무시하는 줄을 저장소마다 더한다
+            menu.addAction(f".gitignore에 추가 ({len(paths)}개 파일)").triggered.connect(
+                lambda _checked=False: [self.ignoreRequested.emit(repo, [file_pattern("", r) for r in rels], rels)
+                                        for repo, rels in by_repo.items()])
 
     def forget_missing(self, path: Path) -> None:
         """지워진 파일의 줄을 트리에서 뺀다."""
@@ -551,19 +568,20 @@ class Explorer(QWidget):
         for repo in repos:
             self.groupToggled.emit(repo, name, on)
 
-    def _add_repo_actions(self, menu: QMenu, repo: Path) -> None:
+    def _add_repo_actions(self, menu: QMenu, repos: list[Path]) -> None:
         menu.addSeparator()
-        self._add_group_menu(menu, [repo])
+        self._add_group_menu(menu, repos)
         menu.addAction("이 저장소의 SSH 키 지정…").triggered.connect(
-            lambda _checked=False: self.sshKeyRequested.emit(repo, True))
+            lambda _checked=False: self.sshKeyRequested.emit(repos, True))
+        keyed = [r for r in repos if self.statuses[r].ssh_key]  # 키를 지정한 저장소만 푼다
         unset = menu.addAction("이 저장소의 키 지정 해제")
-        unset.setEnabled(bool(self.statuses[repo].ssh_key))
-        unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(repo, False))
+        unset.setEnabled(bool(keyed))
+        unset.triggered.connect(lambda _checked=False: self.sshKeyRequested.emit(keyed, False))
         menu.addSeparator()
         menu.addAction("등록 해제…").triggered.connect(
-            lambda _checked=False: self.unregisterRequested.emit([repo]))
-        if remove.can_delete(repo):
-            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(repo))
+            lambda _checked=False: self.unregisterRequested.emit(repos))
+        if all(remove.can_delete(r) for r in repos):  # worktree·서브모듈이 섞이면 한 개일 때처럼 두지 않는다
+            menu.addAction("폴더 삭제…").triggered.connect(lambda _checked=False: self.deleteRequested.emit(repos))
 
     def dragEnterEvent(self, event) -> None:
         if any(u.isLocalFile() for u in event.mimeData().urls()):
