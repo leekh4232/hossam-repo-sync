@@ -1,4 +1,4 @@
-"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 와 등록·등록 해제·클론을 한다.
+"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 와 등록·등록 해제·클론·이력 초기화를 한다.
 
 창과 같은 core 함수와 같은 작업 기록을 쓴다. 묻거나 기다리며 멈추지 않는다. 바꾸는 명령은 저장소 이름이나
 --all 을 꼭 받는다. 창이 같은 저장소를 작업하는 중이면 그 저장소는 기다리지 않고 건너뛴다.
@@ -7,7 +7,7 @@
   0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
   1  실패하거나 부분 성공(서브모듈 일부를 받지 못함)한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
      (register 는 등록하지 못한 폴더가 있음, clone 은 받지 못함)
-  2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음)
+  2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음, --yes 없이 부른 reset-history)
   3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
   4  올리거나 받을 것이 있는 저장소가 있음 (status)
 """
@@ -19,10 +19,10 @@ import sys
 from pathlib import Path
 
 from .core.git import ignored_tracked_text
-from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, run, status, unregister
+from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, reset_history, run, status, unregister
 
 COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "register", "unregister", "clone",
-            "mcp", "help")
+            "reset-history", "mcp", "help")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
 
 _STATE_TEXT = {"clean": "최신", "pending": "할 일 있음", "skip": "건너뜀", "unknown": "확인 실패"}
@@ -63,6 +63,10 @@ def _parser() -> _Parser:
     cl.add_argument("url", metavar="주소", help="받을 원격 주소")
     cl.add_argument("parent", metavar="부모폴더", help="받을 부모 폴더(이미 있어야 함)")
     cl.add_argument("--name", default="", metavar="이름", help="만들 폴더 이름. 빼면 주소의 저장소 이름")
+    rs = sub.add_parser("reset-history", parents=[common],
+                        help="커밋 이력을 지우고 최초 커밋부터 다시 시작해 원격까지 덮어씀(되돌릴 수 없음)")
+    rs.add_argument("repos", nargs="+", metavar="저장소", help="이력을 초기화할 저장소 이름(폴더 이름) 또는 경로")
+    rs.add_argument("--yes", action="store_true", help="실제로 실행함. 빼면 지워질 것만 보여 줌")
     sub.add_parser("mcp", help="Claude Code·Codex 가 연결하는 MCP 서버(표준 입출력)")
     sub.add_parser("help", help="이 도움말")
     return p
@@ -75,6 +79,10 @@ def _absolute(path: str) -> str:
 
 def _print(data: dict, as_json: bool, text: str) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else text)
+
+
+def _result_line(r: dict) -> str:
+    return f"{r['name']}  {_OUTCOME_TEXT[r['outcome']]}  {r['detail']}"
 
 
 def _run(argv: list[str]) -> int:
@@ -123,10 +131,18 @@ def _run(argv: list[str]) -> int:
         _print(data, a.json, "\n".join(lines) or "(저장소 없음)")
         states = {r["state"] for r in data["repos"]}
         return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK
+    if a.command == "reset-history":
+        data = reset_history(config, a.repos, a.yes)
+        if not data["executed"]:
+            lines = ["\n".join(t["detail"]) for t in data["targets"]]
+            _print(data, a.json, "\n\n".join(lines + [data["warning"], "아무것도 바꾸지 않음. 실행하려면 --yes 를 붙임"]))
+            return EXIT_USAGE
+        _print(data, a.json, "\n".join(_result_line(r) for r in data["results"]))
+        return EXIT_OK if data["summary"]["success"] == len(data["results"]) else EXIT_FAILED
 
     def show(r: dict) -> None:  # 사람이 볼 때는 저장소 하나가 끝날 때마다 바로 보여 준다
         if not a.json:
-            print(f"{r['name']}  {_OUTCOME_TEXT[r['outcome']]}  {r['detail']}", flush=True)
+            print(_result_line(r), flush=True)
 
     data = run(config, a.command.replace("-", "_"), a.repos, a.all, getattr(a, "message", None), show, a.group)
     if a.json:

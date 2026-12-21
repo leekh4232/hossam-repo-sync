@@ -702,14 +702,14 @@ class _FetchFailed(Exception):
 def _own_changes(repo: Path, st: RepoStatus) -> int:
     """저장소 자신의 커밋 안 된 변경 수. 작업 폴더에서만 달라진 서브모듈 포인터는 빼고 센다.
 
-    서브모듈 쪽 변경(안쪽 파일, 바뀌거나 뒤처진 포인터)은 _submodule_todo 가 서브모듈마다 따로 센다.
+    서브모듈 쪽 변경(안쪽 파일, 바뀌거나 뒤처진 포인터)은 submodule_todo 가 서브모듈마다 따로 센다.
     """
     gitlinks = {sub.path for sub in submodule.listing(repo)}
     unstaged = {c.path for c in st.unstaged} - gitlinks
     return len({c.path for c in st.staged} | unstaged | set(st.conflicted))
 
 
-def _submodule_todo(top: Path, repo: Path, fetch: bool) -> list[str]:
+def submodule_todo(top: Path, repo: Path, fetch: bool) -> list[str]:
     """동기화가 서브모듈에서 할 일. 안쪽 서브모듈까지. fetch 가 참이면 서브모듈마다 원격을 먼저 확인한다.
 
     동기화가 하는 일(받기, 원격 최신으로 올리기, 커밋, push, 포인터 커밋)과 같은 기준으로 센다.
@@ -748,7 +748,7 @@ def _submodule_todo(top: Path, repo: Path, fetch: bool) -> list[str]:
             parts.append(f"받을 커밋 {behind}개")
         if parts:
             out.append(f"서브모듈 {name}({', '.join(parts)})")
-        out += _submodule_todo(top, sub.dir, fetch)
+        out += submodule_todo(top, sub.dir, fetch)
     return out
 
 
@@ -780,7 +780,7 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
         blocked = submodule_blocker(repo, repo, secrets=True)
         if blocked:
             return Check(repo, "unknown" if blocked.outcome is Outcome.FAILED else "skip", blocked.detail, st)
-        subs = _submodule_todo(repo, repo, fetch)
+        subs = submodule_todo(repo, repo, fetch)
         changes = _own_changes(repo, st)
     except _FetchFailed as e:
         return Check(repo, "unknown", f"서브모듈 {e} 원격 확인(fetch) 실패", st)

@@ -55,6 +55,11 @@ def _unpushed(repo: Path, *revs: str) -> int:
     return int(git(repo, "rev-list", "--count", *revs, "--not", "--remotes"))
 
 
+def linked_worktrees(repo: Path) -> int:
+    listed = git(repo, "worktree", "list", "--porcelain").splitlines()
+    return sum(line.startswith("worktree ") for line in listed) - 1  # 첫 줄은 저장소 자신
+
+
 def inspect(repo: Path) -> Info:
     info = Info(GH.repo_slug(repo))
     st = get_status(repo)
@@ -68,8 +73,7 @@ def inspect(repo: Path) -> Info:
             heads = git(repo, "for-each-ref", "--format=%(refname)", "refs/heads").split()
             info.branches = [h.removeprefix("refs/heads/") for h in heads if _unpushed(repo, h)]
         info.stashes = len(stash_list(repo))
-        listed = git(repo, "worktree", "list", "--porcelain").splitlines()
-        info.worktrees = sum(line.startswith("worktree ") for line in listed) - 1  # 첫 줄은 저장소 자신
+        info.worktrees = linked_worktrees(repo)
     except GitError as e:
         info.error = str(e)
     return info

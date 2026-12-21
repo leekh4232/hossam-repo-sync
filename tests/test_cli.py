@@ -85,7 +85,8 @@ def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
     answers = [json.loads(s) for s in capsys.readouterr().out.splitlines()]
     assert [a["id"] for a in answers] == [1, 2, 3, 4]  # 알림에는 답하지 않는다
     names = {t["name"] for t in answers[1]["result"]["tools"]}
-    assert names == {"list", "status", "sync", "pull", "commit", "push", "commit_push", "register", "unregister", "clone"}
+    assert names == {"list", "status", "sync", "pull", "commit", "push", "commit_push", "register", "unregister", "clone",
+                     "reset_history"}
     read_only = {t["name"] for t in answers[1]["result"]["tools"] if t["annotations"]["readOnlyHint"]}
     assert read_only == {"list", "status"}
     status = json.loads(answers[2]["result"]["content"][0]["text"])
@@ -99,6 +100,7 @@ def test_no_registered_repos_is_usage_error(capsys):
 
 
 def test_tools_never_offer_destructive_actions():
+    assert [n for n, t in tools.TOOLS.items() if t["annotations"]["destructiveHint"]] == ["reset_history"]
     assert not {"force", "discard", "reset", "abort", "delete"} & {
         k for t in tools.TOOLS.values() for k in t["inputSchema"]["properties"]}
 
