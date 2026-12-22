@@ -13,6 +13,7 @@ PyInstaller 로 묶은 프로그램은 처음 쓰는 모듈을 그때 번들 파
 """
 from __future__ import annotations
 
+import errno
 import itertools
 import json
 import os
@@ -121,6 +122,20 @@ def _answer(method: str, params: dict) -> dict | None:
     return None
 
 
+def _send(text: str) -> bool:
+    """답 한 줄을 쓴다. 윈도우에서 AI 도구가 이미 연결을 닫아 쓸 수 없으면 False."""
+    try:
+        print(text, flush=True)
+    except OSError as e:
+        # 윈도우는 상대가 닫은 파이프에 쓰면 EPIPE 대신 EINVAL 을 내기도 한다
+        if sys.platform != "win32" or e.errno not in (errno.EINVAL, errno.EPIPE):
+            raise
+        # 못 쓴 답이 버퍼에 남아 있어, 끝날 때 파이썬이 다시 쓰다 같은 오류를 내지 않게 버린다
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return False
+    return True
+
+
 def serve() -> None:
     _preload()
     pending = os.environ.pop(_PENDING, None)
@@ -143,4 +158,5 @@ def serve() -> None:
                 out["error"] = {"code": -32601, "message": f"없는 메서드: {m.get('method')}"}
             else:
                 out["result"] = result
-        print(json.dumps(out, ensure_ascii=False), flush=True)
+        if not _send(json.dumps(out, ensure_ascii=False)):
+            return
