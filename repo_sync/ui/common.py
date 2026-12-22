@@ -1,6 +1,7 @@
 """화면 공통 도구: 백그라운드 실행, diff 보기."""
 from __future__ import annotations
 
+import ctypes
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, Signal, Slot
@@ -109,6 +110,23 @@ def button(text: str, slot=None, kind: str = "") -> QPushButton:
 def app_icon() -> QIcon:
     """프로그램 아이콘. 창·작업 표시줄·트레이가 모두 같은 그림을 쓴다 (tools/make_icon.py 로 만든 것)."""
     return QIcon(str(Path(__file__).resolve().parent.parent / "assets" / "icon.png"))
+
+
+def show_in_dock(on: bool) -> None:
+    """맥의 Dock 에 이 앱을 두거나 뺀다. 다른 운영체제에서는 아무것도 하지 않는다.
+
+    Qt 에는 이 기능이 없어 AppKit 의 [NSApp setActivationPolicy:] 를 직접 부른다.
+    """
+    if QGuiApplication.platformName() != "cocoa":
+        return
+    objc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+    pointer = ctypes.c_void_p
+    objc.objc_getClass.restype = objc.sel_registerName.restype = pointer
+    # objc_msgSend 는 부르는 메서드의 인자 형식 그대로 불러야 하므로 메서드마다 형식을 따로 만든다
+    get_app = ctypes.CFUNCTYPE(pointer, pointer, pointer)(("objc_msgSend", objc))
+    set_policy = ctypes.CFUNCTYPE(ctypes.c_bool, pointer, pointer, ctypes.c_long)(("objc_msgSend", objc))
+    app = get_app(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    set_policy(app, objc.sel_registerName(b"setActivationPolicy:"), 0 if on else 1)  # 0: 일반 앱, 1: Dock 에 없는 앱
 
 
 _live: set = set()  # 실행 중인 작업이 수거되지 않게 잡아 둔다
