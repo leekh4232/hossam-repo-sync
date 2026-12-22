@@ -27,7 +27,7 @@ from ..core import sync as S
 from ..core import update as U
 from ..core.batch import PARALLEL
 from ..core.sync import Outcome
-from .common import app_icon, button, is_busy, label, run_async, warn
+from .common import app_icon, button, is_busy, label, run_async, show_in_dock, warn
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, ManageDialog, McpDialog,
                       QuitSyncDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
@@ -143,7 +143,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._asking_quit = False
         self._quit_box: QuitSyncDialog | None = None
-        self._started = datetime.now()
+        self._hidden_at = datetime.now()  # 트레이로 숨은 시각(창 없이 시작했으면 시작한 시각)
         QApplication.instance().setQuitOnLastWindowClosed(False)  # 끝내는 것은 quit() 이 맡는다
         self._apply_tray()
 
@@ -312,14 +312,21 @@ class MainWindow(QMainWindow):
             self.show_window()
 
     def show_window(self) -> None:
-        minimized = self.isMinimized()
+        reactivate = sys.platform == "darwin" and (self.isMinimized() or not self.isVisible())
+        show_in_dock(True)
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
-        if minimized and sys.platform == "darwin":
-            # 맥은 Dock 에서 펼치는 중인 창의 활성화 요청을 무시하므로, 펼치기 시작한 뒤 한 번 더 요청한다
+        if reactivate:
+            # 맥은 Dock 에서 펼치는 중이거나 Dock 에 막 다시 나타난 앱의 활성화 요청을 무시할 수 있어, 조금 뒤 한 번 더 요청한다
             QTimer.singleShot(200, self, lambda: (self.raise_(), self.activateWindow()))
+
+    def hide_to_tray(self) -> None:
+        """창을 숨기고 트레이에만 남는다. 작업 표시줄에서는 창을 숨기면 빠지고, 맥의 Dock 에서는 따로 빼야 한다."""
+        self._hidden_at = datetime.now()
+        self.hide()
+        show_in_dock(False)
 
     def closeEvent(self, event) -> None:
         if self._quitting:
@@ -327,7 +334,7 @@ class MainWindow(QMainWindow):
             return
         event.ignore()
         if self.tray is not None:
-            self.hide()  # 트레이에 남는다
+            self.hide_to_tray()
         else:
             self.quit()
 
@@ -397,12 +404,12 @@ class MainWindow(QMainWindow):
 
     def _app_state_changed(self, state) -> None:
         now = datetime.now()
-        # 맥: 창을 닫아 숨겨 둔 채 Dock 아이콘을 누르면 창을 다시 연다.
-        # 시작 직후의 활성화는 건너뛴다(트레이로만 시작했을 때 창이 뜨지 않게)
+        # 맥: 창을 닫아 숨겨 둔 채 앱을 다시 열면(Dock 에 고정한 아이콘, Finder 등) 창을 다시 연다.
+        # 트레이로 숨은(또는 창 없이 시작한) 직후의 활성화는 건너뛴다(Dock 에서 빠지는 사이에 창이 도로 뜨지 않게)
         if (state == Qt.ApplicationState.ApplicationActive and sys.platform == "darwin"
                 and self.tray is not None and not self.isVisible() and not self._quitting
                 and QApplication.activeModalWidget() is None  # 트레이에서 뜬 물음 창을 누른 것은 빼고
-                and (now - self._started).total_seconds() >= 3):
+                and (now - self._hidden_at).total_seconds() >= 3):
             self.show_window()
         if (state == Qt.ApplicationState.ApplicationActive and self.automation.refresh_on_focus
                 and self._idle() and (now - self._last_focus_refresh).total_seconds() >= 5):

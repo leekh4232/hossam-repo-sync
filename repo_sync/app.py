@@ -63,7 +63,9 @@ def main() -> int:
     window = MainWindow()
     instance.on_message(lambda m: window.show_window() if m == b"open" else None)
     # 컴퓨터를 켤 때 자동으로 시작한 경우에는 트레이에만 둔다
-    if not (autostart.TRAY_FLAG in sys.argv and window.tray is not None):
+    if autostart.TRAY_FLAG in sys.argv and window.tray is not None:
+        window.hide_to_tray()
+    else:
         window.show()
     # 창이 뜬 뒤에 지난 업데이트의 실패를 알리고, 새 버전을 백그라운드에서 확인한다
     # 시작할 때의 정기작업은 그 알림을 닫은 뒤에 할지 묻는다
