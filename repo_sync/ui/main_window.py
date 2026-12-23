@@ -31,6 +31,7 @@ from .common import app_icon, button, is_busy, label, run_async, show_in_dock, w
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, ManageDialog, McpDialog,
                       QuitSyncDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
+from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
 
@@ -114,6 +115,11 @@ class MainWindow(QMainWindow):
         self.stop_btn.setToolTip("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 정기작업을 멈춤")
         self.stop_btn.hide()
         self.statusBar().addPermanentWidget(self.stop_btn)
+        self._feedback: FeedbackDialog | None = None
+        tell = button("불편한 점 보내기", self.open_feedback)
+        tell.setFlat(True)
+        tell.setToolTip("불편한 점이나 바라는 점을 적어 이 앱의 GitHub 이슈로 등록")
+        self.statusBar().addPermanentWidget(tell)
         check = button(f"v{__version__} · 업데이트 확인", lambda: self.check_update(manual=True))
         check.setFlat(True)
         check.setToolTip("새 버전이 나왔는지 지금 확인")
@@ -585,6 +591,11 @@ class MainWindow(QMainWindow):
 
     def open_mcp(self) -> None:
         McpDialog(self).exec()
+
+    def open_feedback(self) -> None:
+        if self._feedback is None:
+            self._feedback = FeedbackDialog(self)
+        self._feedback.exec()
 
     def open_settings(self) -> None:
         if SettingsDialog(self).exec():
