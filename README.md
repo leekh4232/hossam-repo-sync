@@ -529,3 +529,9 @@ pyinstaller --noconfirm hossam-repo-sync.spec
 git tag v0.4.0
 git push origin v0.4.0
 ```
+
+## 라이선스
+
+무료로 배포하는 오픈소스 프로그램입니다. 소스 코드에는 [GNU AGPL-3.0](LICENSE) 라이선스를 적용합니다.
+
+실행 파일에는 Qt와 PySide6(LGPL-3.0), Pygments(BSD-2-Clause), truststore(MIT)가 함께 들어 있으며 각각의 라이선스를 따릅니다.
