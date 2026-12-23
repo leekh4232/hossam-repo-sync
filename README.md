@@ -14,7 +14,7 @@ Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관�
 ## 준비물
 
 - `git`: 프로그램이 시스템의 `git` 명령을 그대로 부릅니다.
-- `gh` (GitHub CLI): GitHub 저장소 만들기, Pages 설정, 릴리스 만들기, Actions 보기에 씁니다. `gh auth login` 으로 로그인해 둔 상태를 그대로 이용하며, 프로그램은 토큰을 저장하지 않습니다.
+- `gh` (GitHub CLI): GitHub 저장소 만들기, Pages 설정, 릴리스 만들기, Actions 보기에 씁니다. `gh auth login` 으로 로그인해 둔 상태를 그대로 이용하며, 프로그램은 `gh` 의 토큰을 저장하지 않습니다.
 - `gh` 가 없거나 로그인되어 있지 않으면 GitHub 기능만 꺼지고 안내 문구가 보입니다. 나머지 기능은 그대로 쓸 수 있습니다.
 
 ## 설치와 실행
@@ -335,6 +335,10 @@ python -m repo_sync
   - macOS 에서 받은 앱을 옮기지 않고 그대로 열었을 때. 앱을 응용 프로그램 폴더로 옮긴 뒤 다시 열면 됩니다.
 
 ![새 버전 받는 중](docs/screenshots/20-update-downloading.png)
+
+### 불편한 점 보내기
+
+창 오른쪽 아래의 「불편한 점 보내기」에서 제목과 내용을 적어 전송하면 이 저장소의 공개 이슈로 등록합니다. 처음 보낼 때 브라우저에서 GitHub 에 로그인하며, 로그인 정보는 운영체제의 자격 증명 저장소에만 보관합니다. 동작 규격은 [docs/feedback-spec.md](docs/feedback-spec.md) 에 있습니다.
 
 ### 작업 기록
 
