@@ -43,6 +43,15 @@ Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관�
 > [!NOTE]
 > **Windows 에서는** 처음 실행할 때 「Windows 의 PC 보호」 창이 뜹니다. 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
 
+### Homebrew로 설치
+
+맥에서는 [Homebrew](https://brew.sh/)로도 설치할 수 있습니다. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행합니다. 이 명령은 macOS의 확인 절차를 건너뛰므로 믿을 수 있을 때만 씁니다.
+
+```sh
+brew install --cask leekh4232/tap/hossam-repo-sync
+xattr -dr com.apple.quarantine "/Applications/Hossam Repo Sync.app"
+```
+
 ### 프로그램 이름
 
 0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 0.9.3 부터는 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다. 0.8.0·0.9.2 에서 자동 업데이트로 넘어와도 따로 할 일은 없습니다.

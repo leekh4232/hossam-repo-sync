@@ -182,6 +182,9 @@
         <a class="btn" href="https://github.com/leekh4232/hossam-repo-sync/releases/latest/download/hossam-repo-sync-macos-arm64.zip">macOS용 zip 받기</a>
         <p class="first">Apple 서명이 없어 처음에는 차단됩니다. 앱을 응용 프로그램 폴더로 옮긴 뒤 터미널에서 아래 명령을 한 번 실행해 주세요.</p>
         <pre class="cmd" tabindex="0">xattr -dr com.apple.quarantine /Applications/hossam-repo-sync.app</pre>
+        <p class="first">Homebrew로 설치하려면 아래 두 명령을 차례로 실행해 주세요. 둘째 명령은 같은 차단을 푸는 것입니다.</p>
+        <pre class="cmd" tabindex="0">brew install --cask leekh4232/tap/hossam-repo-sync
+xattr -dr com.apple.quarantine "/Applications/Hossam Repo Sync.app"</pre>
         <p class="first">0.9.3부터 처음 켤 때 앱 이름이 「Hossam Repo Sync」로 바뀝니다. Dock에 고정해 두었다면 다시 고정해 주세요.</p>
       </div>
       <div>
