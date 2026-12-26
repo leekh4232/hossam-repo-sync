@@ -17,7 +17,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from . import claude, journal, lock, schedule, submodule
+from . import claude, journal, lock, schedule, submodule, textfile
 from .batch import PARALLEL, run_many
 from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
                   in_progress, is_binary, on_remote, skip_reason)
@@ -914,14 +914,42 @@ def resolve_with(repo: Path | str, file: str, side: str) -> None:
     _remember_choice(repo, file, side)
 
 
+def _manual(repo: Path | str, file: str) -> tuple[str, str, str | None]:
+    """직접 편집할 (글, 인코딩, 막는 까닭). 까닭이 None 일 때만 원래 모양대로 되돌려 적을 수 있다.
+
+    병합 결과에는 양쪽 글이 함께 들어가므로, 양쪽 인코딩이 서로 다르면 한 가지로 풀렸더라도 믿지 않는다.
+    """
+    data = read_side(repo, file, "result")
+    if data is None or is_binary(data):
+        return "", "", "글 파일이 아니거나 작업 폴더에 없어 직접 편집할 수 없습니다."
+    found = textfile.decode(data)
+    sides = [d for d in (data, read_side(repo, file, "ours"), read_side(repo, file, "theirs"))
+             if d and not d.isascii() and not is_binary(d)]  # ASCII 만 든 쪽은 어느 인코딩과도 맞는다
+    encodings = {d and d[1].removesuffix("-sig") for d in map(textfile.decode, sides)}
+    if found is None or None in encodings or len(encodings) > 1:
+        return "", "", ("글자 인코딩을 확실히 알 수 없어(UTF-8·CP949 가 아니거나 서로 섞임) 글자가 깨지지 않게 직접 편집을 막았습니다. "
+                        "「내 것 사용」이나 「원격 것 사용」을 고르세요.")
+    text, encoding = found
+    return text, "cp949" if encodings == {"cp949"} else encoding, None
+
+
+def manual_text(repo: Path | str, file: str) -> tuple[str, str | None]:
+    """직접 편집 칸에 보일 (글, 편집을 막는 까닭)."""
+    text, _encoding, blocked = _manual(repo, file)
+    return decode_for_view(read_side(repo, file, "result")) if blocked else textfile.shown(text), blocked
+
+
 def resolve_manual(repo: Path | str, file: str, text: str) -> None:
-    """직접 고친 내용으로 저장하고 해결된 것으로 표시한다."""
-    target = Path(repo) / file
-    old = read_side(repo, file, "result") or b""
-    if b"\r\n" in old:
-        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(text.encode("utf-8"))
+    """직접 고친 내용을 원래 인코딩·BOM·줄바꿈대로 저장하고 해결된 것으로 표시한다. 그대로 적을 수 없으면 저장하지 않는다."""
+    original, encoding, blocked = _manual(repo, file)
+    if blocked:
+        raise GitError(blocked)
+    try:
+        data = textfile.with_endings(original, text).encode(encoding)
+    except UnicodeEncodeError as e:
+        raise GitError(f"이 파일의 인코딩({encoding.upper()})으로 적을 수 없는 글자가 있어 저장하지 않았습니다: "
+                       f"{e.object[e.start:e.end]}\n그 글자를 지우거나 바꾼 뒤 다시 저장하세요.") from e
+    (Path(repo) / file).write_bytes(data)
     git(repo, LITERAL, "add", "--", file)
     _remember_choice(repo, file, "manual")
 
@@ -992,13 +1020,13 @@ def auto_resolve(repo: Path | str, level: str, prefer: str) -> list[str]:
     return solved
 
 
-def decode_for_view(data: bytes | None) -> tuple[str, bool]:
-    """(보여 줄 글, 편집 가능 여부)"""
+def decode_for_view(data: bytes | None) -> str:
     if data is None:
-        return "(이쪽에는 파일이 없음 — 삭제됨)", False
+        return "(이쪽에는 파일이 없음 — 삭제됨)"
     if is_binary(data):
-        return "(바이너리 파일)", False
-    return data.decode("utf-8", errors="replace"), True
+        return "(바이너리 파일)"
+    found = textfile.decode(data)
+    return found[0] if found else data.decode("utf-8", errors="replace")
 
 
 def continue_after_conflict(repo: Path | str, message: str | None, push: bool = True) -> SyncResult:

@@ -306,6 +306,10 @@ class TextView(QPlainTextEdit):
         if diff:
             self._hl = _DiffHighlighter(self.document())
 
+    def raw_text(self) -> str:
+        """편집한 글. toPlainText 는 줄바꿈 없는 공백(U+00A0) 등을 보통 공백으로 바꾸므로, 파일에 되돌려 적을 글은 이것으로 읽는다."""
+        return self.document().toRawText().replace("\u2029", "\n")
+
     def set_code(self, text: str, filename: str) -> None:
         """소스 파일 내용을 파일 이름에 맞는 색으로 보여 준다."""
         text = text.replace("\r\n", "\n").replace("\r", "\n")  # 분석한 줄 번호와 화면의 줄이 어긋나지 않게

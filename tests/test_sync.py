@@ -158,6 +158,72 @@ def test_conflict_resolve_manual(world):
     assert g(world.remote, "show", "main:a.txt") == "both"
 
 
+def _byte_conflict(world, base, mine, theirs):
+    """바이트로 준 세 내용으로 k.txt 를 충돌시킨다."""
+    def put(repo, data, msg):
+        (repo / "k.txt").write_bytes(data)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", msg)
+
+    put(world.mine, base, "base")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    put(world.other, theirs, "theirs")
+    g(world.other, "push", "-q")
+    put(world.mine, mine, "mine")
+    assert S.pull_repo(world.mine).conflicts == ["k.txt"]
+    return world.mine / "k.txt"
+
+
+def _drop_markers(text):
+    return "".join(line for line in text.splitlines(True) if not line.startswith(("<<<<<<<", "=======", ">>>>>>>")))
+
+
+@pytest.mark.parametrize("encoding, bom", [("cp949", b""), ("utf-8", b""), ("utf-8", b"\xef\xbb\xbf")])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_manual_resolve_keeps_encoding_bom_and_newlines(world, encoding, bom, newline):
+    def data(*lines):
+        return bom + "".join(line + newline for line in lines).encode(encoding)
+
+    file = _byte_conflict(world, data("첫 줄", "가운데", "끝"), data("첫 줄", "내 것", "끝"), data("첫 줄", "원격 것", "끝"))
+    text, reason = S.manual_text(world.mine, "k.txt")
+    assert reason is None and "첫 줄" in text and "\ufeff" not in text and "\r" not in text
+    S.resolve_manual(world.mine, "k.txt", _drop_markers(text).replace("원격 것", "더한 글"))
+    assert file.read_bytes() == data("첫 줄", "내 것", "더한 글", "끝")
+    assert not S.unmerged_files(world.mine)
+
+
+def test_manual_resolve_keeps_mixed_newlines_of_untouched_lines(world):
+    file = _byte_conflict(world, b"a\r\nb\nc\r\nd\n", b"a\r\nb\nmine\r\nd\n", b"a\r\nb\ntheirs\r\nd\n")
+    text, _reason = S.manual_text(world.mine, "k.txt")
+    S.resolve_manual(world.mine, "k.txt", _drop_markers(text) + "new\n")
+    assert file.read_bytes() == b"a\r\nb\nmine\r\ntheirs\r\nd\nnew\n"
+
+
+def test_manual_resolve_refuses_letters_the_encoding_cannot_hold(world):
+    file = _byte_conflict(world, "가\n".encode("cp949"), "나\n".encode("cp949"), "다\n".encode("cp949"))
+    before = file.read_bytes()
+    with pytest.raises(G.GitError, match="CP949.*😀"):
+        S.resolve_manual(world.mine, "k.txt", "나 😀\n")
+    assert file.read_bytes() == before and S.unmerged_files(world.mine) == ["k.txt"]
+
+
+@pytest.mark.parametrize("mine, theirs", [
+    ("한글 나\n".encode("cp949"), "한글 다\n".encode("utf-8")),  # 한 파일에 두 인코딩이 섞임
+    (b"\xff\xff mine\n", b"\xff\xff theirs\n"),  # 알 수 없는 인코딩
+])
+def test_manual_resolve_is_blocked_when_encoding_is_unsure(world, mine, theirs):
+    file = _byte_conflict(world, b"base\n", mine, theirs)
+    before = file.read_bytes()
+    _text, reason = S.manual_text(world.mine, "k.txt")
+    assert reason and "직접 편집" in reason
+    with pytest.raises(G.GitError, match="직접 편집"):
+        S.resolve_manual(world.mine, "k.txt", "x\n")
+    assert file.read_bytes() == before
+    S.resolve_with(world.mine, "k.txt", "ours")  # 한쪽 것 고르기는 그대로 쓸 수 있고 바이트도 그대로다
+    assert file.read_bytes() == mine
+
+
 def _bracket_conflict(world, theirs):
     """[id].tsx 만 충돌하고, 글롭으로 풀면 맞는 i.tsx 에는 커밋 안 된 변경이 있는 상태. theirs 가 None 이면 원격에서 지움."""
     for name in ("[id].tsx", "i.tsx"):
@@ -241,7 +307,7 @@ def test_conflict_delete_vs_modify(world):
     commit(world.mine, "a.txt", "mine\n", "my edit")
     assert S.sync_repo(world.mine, MSG).outcome is Outcome.CONFLICT
     assert S.read_side(world.mine, "a.txt", "theirs") is None
-    assert S.decode_for_view(None)[1] is False
+    assert "삭제됨" in S.decode_for_view(None)
     S.resolve_with(world.mine, "a.txt", "theirs")
     assert not (world.mine / "a.txt").exists()
     assert S.continue_after_conflict(world.mine, MSG).outcome is Outcome.SUCCESS

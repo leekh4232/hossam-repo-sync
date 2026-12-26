@@ -385,6 +385,48 @@ def test_conflict_dialog_resolve_and_abort(window, world):
     assert g(world.remote, "show", "main:a.txt") == "mine"
 
 
+def test_conflict_dialog_keeps_special_letters_and_edits(window, world, monkeypatch):
+    """직접 편집은 고치지 않은 줄의 특수 공백과 인코딩을 지키고, 저장하지 못하면 고친 글을 화면에 남긴다."""
+    warned = []
+    monkeypatch.setattr(dialogs, "warn", lambda _p, _t, text: warned.append(text))
+    head = "넓은\u00a0공백\u2028줄\r\n"
+    for repo, text in ((world.other, "원격 것\r\n"), (world.mine, "내 것\r\n")):
+        write(repo, "n.txt", head + text)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", "n")
+    g(world.other, "push", "-q")
+    assert S.pull_repo(world.mine).outcome is Outcome.CONFLICT
+    d = dialogs.ConflictDialog(window, world.mine, None, push=False)
+    assert d.manual_btn.isEnabled()
+    cursor = d.merged.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    cursor.insertText("더함\n")
+    monkeypatch.setattr(dialogs.QMessageBox, "question", lambda *a: dialogs.QMessageBox.StandardButton.Yes)
+    d._save_manual()
+    saved = (world.mine / "n.txt").read_bytes()
+    assert saved.startswith(head.encode()) and saved.endswith("더함\r\n".encode()) and b"\r\r" not in saved
+
+    # 저장하지 못한 글은 화면에 그대로 남는다
+    monkeypatch.setattr(S, "resolve_manual", lambda *a: (_ for _ in ()).throw(G.GitError("적을 수 없음")))
+    d.merged.setPlainText("고치던 글")
+    d._save_manual()
+    assert warned == ["적을 수 없음"] and d.merged.toPlainText() == "고치던 글"
+
+
+def test_conflict_dialog_tells_why_manual_edit_is_blocked(window, world):
+    for repo, data in ((world.other, "한글 원격\n".encode()), (world.mine, "한글 내 것\n".encode("cp949"))):
+        (repo / "k.txt").write_bytes(data)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", "k")
+    g(world.other, "push", "-q")
+    assert S.pull_repo(world.mine).outcome is Outcome.CONFLICT
+    d = dialogs.ConflictDialog(window, world.mine, None, push=False)
+    assert "한글 내 것" in d.ours.toPlainText() and "한글 원격" in d.theirs.toPlainText()
+    assert not d.manual_btn.isEnabled() and d.merged.isReadOnly() and "직접 편집" in d.manual_note.text()
+    d._choose("ours")
+    assert (world.mine / "k.txt").read_bytes() == "한글 내 것\n".encode("cp949")
+
+
 def test_create_dialog_makes_local_repo(window, world):
     d = dialogs.CreateDialog(window, world.home, (False, "gh 없음"))
     assert not d.github.isEnabled() and d.notice.text() == "gh 없음"
