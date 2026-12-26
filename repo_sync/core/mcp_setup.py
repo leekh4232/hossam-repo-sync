@@ -10,13 +10,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .proc import build_env
+from .proc import Result, build_env, run
 
 NAME = "hrs"
 REGISTERED, DIFFERENT, MISSING, UNREADABLE, ABSENT = "등록됨", "경로가 다름", "등록 안 됨", "읽지 못함", "없음"
@@ -74,13 +73,9 @@ class Target:
     def usable(self) -> bool:
         return self.state != ABSENT
 
-    def env(self) -> dict[str, str]:
-        """등록 명령에 줄 환경. 기본 설정 폴더는 환경 변수를 빼야 이 프로그램을 띄운 쪽의 값을 물려받지 않는다."""
-        env = build_env()
-        env.pop(self.tool.env_var, None)
-        if self.orca:
-            env[self.tool.env_var] = str(self.folder)
-        return env
+    def env(self) -> dict[str, str | None]:
+        """등록 명령에 줄 환경 변수. 기본 설정 폴더는 변수를 빼야(None) 이 프로그램을 띄운 쪽의 값을 물려받지 않는다."""
+        return {self.tool.env_var: str(self.folder) if self.orca else None}
 
 
 def app_command() -> str | None:
@@ -155,20 +150,14 @@ def find_targets(command: str | None = None) -> list[Target]:
     return out
 
 
-def _run(target: Target, args: list[str]) -> subprocess.CompletedProcess:
-    kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-    return subprocess.run([target.program, *args], env=target.env(), capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL,
-                          cwd=str(Path.home()), **kwargs)
+def _run(target: Target, args: list[str]) -> Result:
+    return run([target.program, *args], cwd=str(Path.home()), timeout=60, env=target.env())
 
 
 def _check(target: Target, args: list[str]) -> None:
-    try:
-        p = _run(target, args)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"{target.tool.key} 명령을 실행하지 못함: {e}") from e
-    if p.returncode != 0:
-        raise RuntimeError((p.stderr.strip() or p.stdout.strip() or f"종료 코드 {p.returncode}"))
+    r = _run(target, args)
+    if not r.ok:
+        raise RuntimeError(r.message)
 
 
 def register(target: Target, command: str) -> None:

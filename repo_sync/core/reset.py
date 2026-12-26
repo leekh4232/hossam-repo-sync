@@ -76,7 +76,7 @@ def _blocker(repo: Path, st: RepoStatus) -> str | None:
         return skip_reason(st)
     if not st.has_commits:
         return "커밋이 없어 지울 이력이 없음"
-    if secrets := secret_candidates(st.untracked):
+    if secrets := secret_candidates(st.new_files):
         return "비밀 파일로 보이는 새 파일이 있어 커밋하지 않음: " + ", ".join(secrets)
     if remove.linked_worktrees(repo):
         return "연결된 worktree 가 있음. 초기화하면 쓸 수 없게 되므로 먼저 지움(git worktree remove)"
@@ -151,7 +151,8 @@ def _root_commit(repo: Path) -> str:
             if not r.ok:
                 raise GitError(r.message)
     finally:
-        index.unlink(missing_ok=True)
+        for left in (index, index.with_name(f"{index.name}.lock")):  # .lock 은 git 을 도중에 끊었을 때 남는다
+            left.unlink(missing_ok=True)
     return git(repo, "commit-tree", r.text.strip(), "-m", MESSAGE).strip()
 
 

@@ -41,7 +41,7 @@ class GitError(Exception):
 
 
 # 원격과 통신하는 명령. 저장소에 따로 지정한 키가 있는지 이 명령들에서만 확인한다.
-_REMOTE_COMMANDS = {"fetch", "pull", "push", "ls-remote"}
+_REMOTE_COMMANDS = {"fetch", "pull", "push", "ls-remote", "remote"}
 
 
 def ssh_command(key: Path | str) -> str:
@@ -68,8 +68,20 @@ def _env(repo: Path | str, args: tuple[str, ...]) -> dict[str, str]:
 
 def git_run(repo: Path | str, *args: str, input: bytes | None = None,
             timeout: float = LOCAL_TIMEOUT, env: dict[str, str] | None = None) -> Result:
-    return run(["git", "-c", "core.quotepath=false", *args], cwd=str(repo),
-               input=input, timeout=timeout, env={**_env(repo, args), **(env or {})})
+    return _with_lock_note(repo, run(["git", "-c", "core.quotepath=false", *args], cwd=str(repo),
+                                     input=input, timeout=timeout, env={**_env(repo, args), **(env or {})}))
+
+
+def _with_lock_note(repo: Path | str, r: Result) -> Result:
+    """시간이 넘어 끊은 git 이나 다른 git 이 남긴 잠금 파일 때문에 실패했으면, 무엇을 지울지 오류 글에 덧붙인다."""
+    if r.code != 124 and ".lock" not in r.err:
+        return r
+    where = run(["git", "rev-parse", "--absolute-git-dir"], cwd=str(repo), timeout=LOCAL_TIMEOUT, env=_GIT_ENV)
+    left = [p for name in ("index.lock", "HEAD.lock") if (p := Path(where.text.strip()) / name).exists()] if where.ok else []
+    if left:
+        r.err = (f"{r.err.strip()}\n\ngit 이 남긴 잠금 파일이 있어 다음 작업도 실패할 수 있습니다. 이 저장소에서 도는 다른 git 이 "
+                 f"없으면 지우고 다시 하세요: {', '.join(map(str, left))}")
+    return r
 
 
 def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeout: float = TRANSFER_TIMEOUT,
@@ -212,6 +224,11 @@ class RepoStatus:
     @property
     def untracked(self) -> list[str]:
         return [c.path for c in self.unstaged if c.code == "?"]
+
+    @property
+    def new_files(self) -> list[str]:
+        """지금 커밋하면 새로 올라갈 파일. 이미 스테이지한 것(A 추가, R 이름 변경, C 복사)도 든다."""
+        return sorted({c.path for c in self.staged + self.unstaged if c.code in "?ARC"})
 
     @property
     def dirty(self) -> bool:
@@ -593,6 +610,11 @@ def on_remote(repo: Path | str, sha: str = "HEAD") -> bool:
 
 def is_ancestor(repo: Path | str, old: str, new: str) -> bool:
     return git_run(repo, "merge-base", "--is-ancestor", old, new).ok
+
+
+def has_commit(repo: Path | str, sha: str) -> bool:
+    """이 컴퓨터에 받아 둔 커밋인지."""
+    return git_run(repo, "cat-file", "-e", f"{sha}^{{commit}}").ok
 
 
 def ensure_amendable(repo: Path | str) -> None:

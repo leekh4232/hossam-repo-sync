@@ -20,8 +20,9 @@ from pathlib import Path
 from . import claude, journal, lock, schedule, submodule, textfile
 from .batch import PARALLEL, run_many
 from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
-                  in_progress, is_ancestor, is_binary, on_remote, short_ref, skip_reason)
-from .proc import run
+                  has_commit, in_progress, is_ancestor, is_binary, on_remote, repo_ssh_command, short_ref,
+                  skip_reason)
+from .proc import Result, run
 from .progress import Transfer, transfer
 
 STATE_FILE = "repo-sync-state.json"
@@ -113,10 +114,10 @@ def unmerged_files(repo: Path | str) -> list[str]:
     return [f for f in out.split("\0") if f]
 
 
-def secret_candidates(untracked: list[str]) -> list[str]:
+def secret_candidates(new_files: list[str]) -> list[str]:
     """새 파일 중 비밀 파일로 보이는 것."""
     hits = []
-    for f in untracked:
+    for f in new_files:
         name = f.rsplit("/", 1)[-1]
         if name in _SECRET_ALLOWED:
             continue
@@ -126,7 +127,7 @@ def secret_candidates(untracked: list[str]) -> list[str]:
 
 
 def stale_submodules(repo: Path | str) -> list[str]:
-    """저장소에 기록된 커밋보다 뒤처진 서브모듈 폴더.
+    """저장소에 기록된 커밋보다 뒤처졌거나, 그 커밋을 아직 받지 않아 견줄 수 없는 서브모듈 폴더.
 
     그대로 git add -A 하면 포인터를 과거로 되돌리는 커밋이 만들어진다.
     """
@@ -142,7 +143,7 @@ def stale_submodules(repo: Path | str) -> list[str]:
         r = git_run(sub, "rev-parse", "HEAD")
         if not r.ok or r.text.strip() == recorded:
             continue
-        if git_run(sub, "merge-base", "--is-ancestor", "HEAD", recorded).ok:
+        if not has_commit(sub, recorded) or is_ancestor(sub, "HEAD", recorded):
             stale.append(path)
     return stale
 
@@ -152,8 +153,10 @@ def commit_all(repo: Path | str, message: str) -> bool:
 
     부르는 쪽이 _commit_blocker 로 미리 보지만, 그 뒤에 비밀 파일이 생겼더라도 커밋하지 않게 여기서 한 번 더 막는다.
     """
-    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-    if secrets := secret_candidates(untracked):
+    st = get_status(repo)
+    if st.error:
+        raise GitError(st.error)
+    if secrets := secret_candidates(st.new_files):
         raise GitError(_SECRET_FOUND + ", ".join(secrets))
     stale = stale_submodules(repo)
     git(repo, "add", "-A")
@@ -203,7 +206,7 @@ def submodule_blocker(top: Path, repo: Path, secrets: bool) -> SyncResult | None
                               [f"{name}/{f}" for f in files])
         if st.in_progress or st.conflicted:
             return SyncResult(top, Outcome.SKIPPED, f"서브모듈 {name}: {skip_reason(st)}")
-        found = secret_candidates(st.untracked) if secrets else []
+        found = secret_candidates(st.new_files) if secrets else []
         if found:
             return SyncResult(top, Outcome.SKIPPED,
                               f"서브모듈 {name}: {_SECRET_FOUND}" + ", ".join(found))
@@ -215,7 +218,7 @@ def submodule_blocker(top: Path, repo: Path, secrets: bool) -> SyncResult | None
 
 def _commit_blocker(repo: Path, st: RepoStatus) -> SyncResult | None:
     """자동 커밋을 시작하지 않을 까닭(비밀 파일, 서브모듈의 비밀 파일·진행 중 작업). 없으면 None."""
-    if secrets := secret_candidates(st.untracked):
+    if secrets := secret_candidates(st.new_files):
         return SyncResult(repo, Outcome.SKIPPED, _SECRET_FOUND + ", ".join(secrets))
     return submodule_blocker(repo, repo, secrets=True)
 
@@ -262,7 +265,13 @@ def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str
         return SyncResult(top, Outcome.FAILED,
                           f"서브모듈 {name}: 받지 않은 폴더에 파일이 남아 있어 받지 않음({shown}). "
                           "지우지 않았으니 직접 정리한 뒤 다시 하세요", steps)
-    r = git_run(parent, LITERAL, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
+    args = (LITERAL, "submodule", "update", "--init", "--", sub.path)
+    r = git_run(parent, *args, timeout=TRANSFER_TIMEOUT)
+    if not r.ok and (key := repo_ssh_command(parent)):  # 상위 저장소에만 지정한 키로 한 번 더. git 은 이것을 서브모듈에 쓰지 않는다
+        again = git_run(parent, *args, timeout=TRANSFER_TIMEOUT, env={"GIT_SSH_COMMAND": key})
+        if again.ok:
+            git(sub.dir, "config", "core.sshCommand", key)  # 다음에 받고 올릴 때도 쓰게
+            r = again
     if not r.ok:
         return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {r.message}", steps)
     steps.append(f"서브모듈 {name} 받기")
@@ -320,7 +329,7 @@ def _pull_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str
         st = get_status(sub.dir)
     if st.upstream is None:
         return None  # 원격 가지를 추적하지 않는 가지: 어디서 받을지 모르므로 건드리지 않는다
-    if not git_run(sub.dir, "cat-file", "-e", f"{sub.recorded}^{{commit}}").ok:
+    if not has_commit(sub.dir, sub.recorded):
         return SyncResult(top, Outcome.FAILED,
                           f"서브모듈 {name}: 상위 저장소가 가리키는 커밋({sub.recorded[:7]})이 서브모듈 원격에 없음", steps)
     sub_steps: list[str] = []
@@ -358,7 +367,8 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
             if push and message is not None and not is_ancestor(sub.dir, "HEAD", sub.recorded):
                 return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: 상위 저장소가 가리키는 커밋과 갈라져 있어 올리지 않음. "
                                   "먼저 pull 이나 동기화로 맞추세요. 상위 저장소는 커밋·push 하지 않음", steps)
-            continue  # 상위 저장소가 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
+            if push or not has_commit(sub.dir, sub.recorded) or is_ancestor(sub.dir, "HEAD", sub.recorded):
+                continue  # 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
         commit = message is not None and st.dirty
         if st.branch is None:
             if not commit and (not push or on_remote(sub.dir)):
@@ -382,7 +392,7 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
                 r = git_transfer(t, sub.dir, "push")
             if not r.ok:
                 return SyncResult(top, Outcome.FAILED,
-                                  f"서브모듈 {name} push 실패: {r.message} (상위 저장소는 커밋·push 하지 않음)", steps)
+                                  f"서브모듈 {name} push 실패: {_push_error(sub.dir, r)} (상위 저장소는 커밋·push 하지 않음)", steps)
             steps.append(f"서브모듈 {name} push")
     return None
 
@@ -405,7 +415,7 @@ def _pointer_blocker(top: Path, repo: Path, steps: list[str]) -> SyncResult | No
     missing = []
     for path, sha in sorted(_gitlinks(repo, "HEAD") - _gitlinks(repo, "@{u}")):
         sub = repo / path
-        if ((sub / ".git").exists() and git_run(sub, "cat-file", "-e", f"{sha}^{{commit}}").ok
+        if ((sub / ".git").exists() and has_commit(sub, sha)
                 and not on_remote(sub, sha)):
             missing.append(f"{sub_name(top, sub)}({sha[:7]})")
     if not missing:
@@ -525,6 +535,19 @@ def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncRe
                       steps)
 
 
+def _push_error(repo: Path, r: Result) -> str:
+    """push 가 실패한 까닭. git 은 추적하는 원격 가지의 이름이 다르면 기본 설정에서 올리지 않는데, 그때 할 일을 알린다."""
+    def config(key: str) -> str:
+        return git_run(repo, "config", "--get", key).text.strip()
+    branch = git_run(repo, "symbolic-ref", "-q", "HEAD").text.strip().removeprefix("refs/heads/")
+    remote, target = config(f"branch.{branch}.remote"), config(f"branch.{branch}.merge").removeprefix("refs/heads/")
+    if not target or target == branch or config("push.default") not in ("", "simple"):
+        return r.message
+    return (f"이 컴퓨터의 가지({branch})와 추적하는 원격 가지({remote}/{target})의 이름이 달라 git 이 올리지 않음. "
+            f"{target} 가지에 올리려면 이 저장소에서 「git config push.default upstream」을, "
+            f"{branch} 가지를 원격에 새로 만들려면 「git push -u {remote} {branch}」를 터미널에서 한 번 실행한 뒤 다시 하세요")
+
+
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
     # 받기나 충돌 해결에 걸린 동안 비밀 파일이 생기거나 무시 규칙에서 빠졌을 수 있어, 커밋하기 바로 전에 본다
     stopped = _commit_blocker(repo, get_status(repo)) if message is not None else None
@@ -546,7 +569,7 @@ def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncR
         with transfer(repo.name, "Push") as t:
             r = git_transfer(t, repo, "push")
         if not r.ok:
-            return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}", steps)
+            return SyncResult(repo, Outcome.FAILED, f"push 실패: {_push_error(repo, r)}", steps)
         steps.append("push")
     return SyncResult(repo, Outcome.SUCCESS, " → ".join(steps) or "변경 없음", steps)
 
@@ -614,7 +637,7 @@ def push_repo(repo: Path | str) -> SyncResult:
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
     if not r.ok:
-        return SyncResult(repo, Outcome.FAILED, f"push 실패: {r.message}", steps)
+        return SyncResult(repo, Outcome.FAILED, f"push 실패: {_push_error(repo, r)}", steps)
     steps.append("push")
     return SyncResult(repo, Outcome.SUCCESS, " → ".join(steps) if len(steps) > 1 else "push 완료", steps)
 
@@ -834,7 +857,7 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
         reason = skip_reason(st)
         if reason:
             return Check(repo, "skip", reason, st)
-    secrets = secret_candidates(st.untracked)
+    secrets = secret_candidates(st.new_files)
     if secrets:
         return Check(repo, "skip", "비밀 파일로 보이는 새 파일 있음: " + ", ".join(secrets), st)
     try:

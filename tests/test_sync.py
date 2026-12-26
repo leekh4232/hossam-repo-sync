@@ -798,3 +798,88 @@ def test_run_action_skips_repo_locked_elsewhere(world):
         assert r.outcome is Outcome.SKIPPED and "다른 곳" in r.detail
         assert S.push_repo(world.mine).outcome is Outcome.SKIPPED
     assert S.run_action(world.mine, "sync", MSG).steps == ["커밋", "push"]
+
+
+# ------------------------------------------------------------ 나-3, 나-34, 나-42, 판-2, 판-5
+
+def test_commit_only_reaches_a_submodule_that_diverged(world):
+    """기록된 커밋을 고쳐 쓴(amend) 서브모듈도 커밋만 할 때는 새 변경을 커밋한다."""
+    _add_lib(world)
+    lib = world.mine / "lib"
+    g(lib, "commit", "-q", "--amend", "-m", "lib1 고침")
+    write(lib, "new.txt", "n\n")
+    r = S.run_action(world.mine, "commit", MSG)
+    assert r.outcome is Outcome.SUCCESS and r.steps == ["서브모듈 lib 커밋", "커밋"], r.detail
+    assert not G.get_status(lib).dirty and g(world.mine, "rev-parse", "HEAD:lib") == g(lib, "rev-parse", "HEAD")
+    r = S.run_action(world.mine, "commit_push", MSG)  # 올리는 것은 여전히 막는다
+    assert r.outcome is not Outcome.SUCCESS
+
+
+def test_pointer_to_a_commit_not_fetched_yet_is_not_turned_back(world):
+    """상위 저장소만 git 으로 받아 서브모듈에 아직 없는 커밋을 가리킬 때, 옛 커밋을 가리키게 되돌려 커밋하지 않는다."""
+    work = _add_lib(world)
+    g(world.other, "-c", "submodule.recurse=true", "pull", "-q")
+    g(world.other, "submodule", "update", "-q", "--init")
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    assert S.sync_repo(world.mine, MSG).outcome is Outcome.SUCCESS  # 포인터가 lib2 로 올라간다
+    g(world.other, "-c", "fetch.recurseSubmodules=false", "pull", "-q")
+    recorded = g(world.other, "rev-parse", "HEAD:lib")
+    assert not G.has_commit(world.other / "lib", recorded)
+    write(world.other, "o.txt", "o\n")
+    S.run_action(world.other, "commit", MSG)
+    assert g(world.other, "rev-parse", "HEAD:lib") == recorded
+    assert g(world.other, "log", "-1", "--format=%s") == MSG
+
+
+def test_repo_key_is_tried_for_its_submodules(world, monkeypatch, tmp_path):
+    """앱 전체 키로 받지 못하면 상위 저장소에 지정한 키로 받고, 그 키를 서브모듈에도 적는다."""
+    _add_lib(world)
+    g(world.other, "pull", "-q")
+    key = G.ssh_command(tmp_path / "id_repo")
+    g(world.other, "config", "core.sshCommand", key)
+    monkeypatch.setattr(G, "SSH_KEY", tmp_path / "id_app")
+    real, used = G.run, []
+
+    def guarded(args, *a, env=None, **kw):
+        if "submodule" in args:
+            used.append((env or {}).get("GIT_SSH_COMMAND"))
+            if used[-1] != key:
+                return G.Result(1, b"", "Permission denied (publickey).")
+        return real(args, *a, env=env, **kw)
+    monkeypatch.setattr(G, "run", guarded)
+    r = S.pull_repo(world.other)
+    assert r.outcome is Outcome.SUCCESS, r.detail
+    assert used == [G.ssh_command(tmp_path / "id_app"), key]
+    assert G.repo_ssh_command(world.other / "lib") == key
+    # 저장소에 지정한 키가 있으면 원격과 통신하는 명령에 앱 전체 키를 넘기지 않는다
+    assert "GIT_SSH_COMMAND" not in G._env(world.other, ("remote", "set-head", "origin", "--auto"))
+
+
+def test_differently_named_upstream_is_explained(world):
+    g(world.mine, "switch", "-q", "-c", "work", "--track", "origin/main")
+    commit(world.mine, "w.txt", "w\n")
+    for r in (S.push_repo(world.mine), S.push_only(world.mine), S.sync_repo(world.mine, MSG)):
+        assert r.outcome is Outcome.FAILED
+        assert "이름이 달라" in r.detail and "push.default upstream" in r.detail and "origin/main" in r.detail
+    g(world.mine, "config", "push.default", "upstream")
+    assert S.push_only(world.mine).outcome is Outcome.SUCCESS
+    assert g(world.remote, "rev-parse", "main") == g(world.mine, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("how", ["add", "intent", "rename"])
+def test_staged_secret_is_not_committed_automatically(world, how):
+    if how == "rename":
+        g(world.mine, "mv", "a.txt", ".env")
+    else:
+        write(world.mine, ".env", "KEY=1\n")
+        g(world.mine, "add", *(["-N"] if how == "intent" else []), ".env")
+    head = g(world.mine, "rev-parse", "HEAD")
+    for action in ("sync", "commit", "commit_push"):
+        r = S.run_action(world.mine, action, MSG)
+        assert r.outcome is Outcome.SKIPPED and ".env" in r.detail
+    with pytest.raises(G.GitError, match="비밀 파일"):
+        S.commit_all(world.mine, MSG)
+    assert S.check_repo(world.mine).state == "skip" and g(world.mine, "rev-parse", "HEAD") == head
+    if how == "add":
+        G.commit(world.mine, "알고 커밋")  # 사용자가 직접 하는 커밋은 막지 않는다

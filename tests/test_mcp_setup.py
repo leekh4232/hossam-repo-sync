@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from repo_sync.core import mcp_setup as M
+from repo_sync.core.proc import Result
 
 APP = "/Apps/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync"
 CLAUDE, CODEX = M._TOOLS
@@ -47,10 +48,7 @@ def test_register_replaces_other_path_and_passes_config_folder(monkeypatch, tmp_
     tools = fake_tools(monkeypatch, tmp_path)
     calls = []
 
-    class Done:
-        returncode, stdout, stderr = 0, "", ""
-
-    monkeypatch.setattr(M, "_run", lambda t, args: calls.append((args, t.env().get("CODEX_HOME"))) or Done())
+    monkeypatch.setattr(M, "_run", lambda t, args: calls.append((args, t.env().get("CODEX_HOME"))) or Result(0, b"", ""))
     monkeypatch.setenv("CODEX_HOME", "/somewhere/else")
     folder = tmp_path / "orca" / "codex-accounts" / "a1" / "home"
     orca = M.Target(tools[1], "Codex (Orca)", folder, True, "/bin/codex", M.DIFFERENT)
@@ -68,10 +66,7 @@ def test_register_replaces_other_path_and_passes_config_folder(monkeypatch, tmp_
 def test_failed_command_reports_its_message(monkeypatch, tmp_path):
     tools = fake_tools(monkeypatch, tmp_path)
 
-    class Failed:
-        returncode, stdout, stderr = 1, "", "already exists"
-
-    monkeypatch.setattr(M, "_run", lambda t, args: Failed())
+    monkeypatch.setattr(M, "_run", lambda t, args: Result(1, b"", "already exists"))
     target = M.Target(tools[0], "Claude Code (기본)", Path("x"), False, "/bin/claude", M.MISSING)
     try:
         M.register(target, APP)
@@ -90,16 +85,15 @@ def test_failed_add_restores_the_previous_registration(monkeypatch, tmp_path):
     (folder / "config.toml").write_text('[mcp_servers.hrs]\ncommand = "/old/path"\nargs = ["mcp"]\n')
     calls = []
 
-    class Done:
-        def __init__(self, code):
-            self.returncode, self.stdout, self.stderr = code, "", "add 실패" if code else ""
+    def done(code):
+        return Result(code, b"", "add 실패" if code else "")
 
-    monkeypatch.setattr(M, "_run", lambda t, args: calls.append(args) or Done(int(APP in args)))
+    monkeypatch.setattr(M, "_run", lambda t, args: calls.append(args) or done(int(APP in args)))
     target = M.Target(tools[1], "Codex (기본)", folder, False, "/bin/codex", M.DIFFERENT)
     with pytest.raises(RuntimeError, match="add 실패") as e:
         M.register(target, APP)
     assert calls[-1] == ["mcp", "add", "hrs", "--", "/old/path", "mcp"] and "되돌려" in str(e.value)
-    monkeypatch.setattr(M, "_run", lambda t, args: Done(int("add" in args)))
+    monkeypatch.setattr(M, "_run", lambda t, args: done(int("add" in args)))
     with pytest.raises(RuntimeError, match="되돌리지 못"):
         M.register(target, APP)
 
