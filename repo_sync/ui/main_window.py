@@ -724,7 +724,13 @@ class MainWindow(QMainWindow):
         if release is None:
             self._update_checking = False
             if manual and error:
-                QMessageBox.warning(parent, "업데이트 확인", f"새 버전을 확인하지 못했습니다.\n{error}")
+                box = QMessageBox(QMessageBox.Icon.Warning, "업데이트 확인",
+                                  f"새 버전을 확인하지 못했습니다.\n{error}\n\n릴리스 페이지에서 직접 확인할 수 있습니다.",
+                                  QMessageBox.StandardButton.Close, parent)
+                page = box.addButton("릴리스 페이지 열기", QMessageBox.ButtonRole.ActionRole)
+                box.exec()
+                if box.clickedButton() is page:
+                    QDesktopServices.openUrl(QUrl(U.PAGE_URL))
             elif manual:
                 QMessageBox.information(parent, "업데이트 확인", f"지금 쓰는 {self.version} 이 가장 새 버전입니다.")
             return

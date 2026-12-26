@@ -26,7 +26,9 @@ import truststore
 from . import settings
 
 REPO = "leekh4232/hossam-repo-sync"
-API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+# 빌드가 릴리스마다 붙이는 목록 파일(tools/make_latest.py). 로그인 없는 api.github.com 은 인터넷 주소마다
+# 한 시간에 60번뿐이라 같은 공유기의 다른 앱이 다 쓰면 403 이 오므로 부르지 않는다
+LATEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 PAGE_URL = f"https://github.com/{REPO}/releases/latest"
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # .github/workflows/build.yml 이 릴리스에 붙이는 파일 이름과 같아야 한다
@@ -50,7 +52,7 @@ class Asset:
     name: str
     url: str
     size: int
-    sha256: str = ""  # GitHub 이 알려 줄 때만 있다
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -78,23 +80,21 @@ def is_newer(latest: str, current: str) -> bool:
 # ------------------------------------------------------------ 릴리스 읽기
 
 
-def parse_release(data: dict) -> Release | None:
-    """GitHub API 의 릴리스 응답을 해석한다. 초안·시험판이거나 태그가 vX.Y.Z 꼴이 아니면 None."""
-    if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
-        return None
-    version = parse_version(str(data.get("tag_name", "")))
+def parse_release(data: dict) -> Release:
+    """목록 파일(latest.json)을 해석한다. 모양이 틀리면 ValueError.
+
+    크기나 SHA-256 이 없는 파일은 확인할 수 없으므로 뺀다. 받을 주소는 목록에서 읽지 않고 이 저장소의 것으로 만든다.
+    """
+    version = parse_version(str(data.get("version", ""))) if isinstance(data, dict) else None
     if version is None:
-        return None
-    assets = []
-    for a in data.get("assets") or []:
-        url = str(a.get("browser_download_url", ""))
-        if not url.startswith(_DOWNLOAD_PREFIX):
-            continue  # 이 저장소의 릴리스 첨부 파일만 받는다
-        digest = str(a.get("digest") or "")
-        assets.append(Asset(str(a.get("name", "")), url, int(a.get("size") or 0),
-                            digest.removeprefix("sha256:") if digest.startswith("sha256:") else ""))
-    return Release(".".join(map(str, version)), str(data.get("body") or "").strip(),
-                   str(data.get("html_url") or PAGE_URL), tuple(assets))
+        raise ValueError("버전이 없음")
+    text = ".".join(map(str, version))
+    known = {*ASSET_NAMES.values(), ARM_WINDOWS_ASSET}
+    assets = tuple(Asset(f["name"], f"{_DOWNLOAD_PREFIX}v{text}/{f['name']}", f["size"], f["sha256"].lower())
+                   for f in data.get("files") or [] if isinstance(f, dict) and f.get("name") in known
+                   and isinstance(f.get("size"), int) and f["size"] > 0
+                   and re.fullmatch(r"[0-9a-fA-F]{64}", str(f.get("sha256"))))
+    return Release(text, str(data.get("notes") or "").strip(), f"https://github.com/{REPO}/releases/tag/v{text}", assets)
 
 
 def _urlopen(req, timeout: float):
@@ -107,26 +107,22 @@ def _urlopen(req, timeout: float):
 
 
 def _http_get(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "hossam-repo-sync",
-                                               "Accept": "application/vnd.github+json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "hossam-repo-sync"})
     with _urlopen(req, timeout=15) as r:
         return r.read()
 
 
-def fetch_latest(get=_http_get) -> Release | None:
-    """가장 새 릴리스. 릴리스가 하나도 없으면 None, 네트워크 오류는 UpdateError."""
+def fetch_latest(get=_http_get) -> Release:
+    """가장 새 릴리스. 목록 파일이 없거나 읽지 못하면 UpdateError."""
     try:
-        raw = get(API_URL)
+        return parse_release(json.loads(get(LATEST_URL)))
     except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise UpdateError(f"GitHub 이 요청을 받지 않았습니다 (HTTP {e.code}).") from e
-    except (OSError, ValueError, http.client.HTTPException) as e:
-        raise UpdateError(f"GitHub 에 연결하지 못했습니다.\n{e}") from e
-    try:
-        return parse_release(json.loads(raw))
+        raise UpdateError("가장 새 릴리스에 업데이트 목록 파일이 없습니다. 올리는 중이면 잠시 뒤에 다시 해 보세요." if e.code == 404
+                          else f"GitHub 이 요청을 받지 않았습니다 (HTTP {e.code}).") from e
     except ValueError as e:
-        raise UpdateError("GitHub 의 응답을 읽지 못했습니다.") from e
+        raise UpdateError("업데이트 목록 파일을 읽지 못했습니다.") from e
+    except (OSError, http.client.HTTPException) as e:
+        raise UpdateError(f"GitHub 에 연결하지 못했습니다.\n{e}") from e
 
 
 def is_arm_windows() -> bool:
@@ -168,7 +164,7 @@ def find_update(current: str, manual: bool = False, get=_http_get) -> Release | 
     메뉴에서 직접 확인했을 때(manual)는 건너뛴 버전도 알린다.
     """
     release = fetch_latest(get)
-    if release is None or not is_newer(release.version, current):
+    if not is_newer(release.version, current):
         return None
     if not manual and release.version == skipped():
         return None
@@ -181,14 +177,10 @@ def find_update(current: str, manual: bool = False, get=_http_get) -> Release | 
 def verify(path: Path, asset: Asset) -> None:
     """받은 파일의 크기·해시·형식을 확인한다. 맞지 않으면 UpdateError."""
     size = path.stat().st_size
-    if asset.size and size != asset.size:
+    if size != asset.size:
         raise UpdateError(f"받은 파일의 크기가 다릅니다 ({size:,} / {asset.size:,} 바이트).")
-    if asset.sha256:
-        h = hashlib.sha256()
-        with path.open("rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() != asset.sha256.lower():
+    with path.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != asset.sha256:
             raise UpdateError("받은 파일이 릴리스에 올라간 파일과 다릅니다 (해시 불일치).")
     if asset.name.endswith(".zip"):
         ok = zipfile.is_zipfile(path)

@@ -16,23 +16,16 @@ import pytest
 from repo_sync.core import settings
 from repo_sync.core import update as U
 
+ROOT = Path(__file__).parent.parent
 BASE = "https://github.com/leekh4232/hossam-repo-sync/releases/download/v0.2.0/"
 
 
-def release_json(tag="v0.2.0", **extra):
-    data = {
-        "tag_name": tag, "draft": False, "prerelease": False, "body": "## 바뀐 점\n- 자동 업데이트",
-        "html_url": f"https://github.com/leekh4232/hossam-repo-sync/releases/tag/{tag}",
-        "assets": [
-            {"name": "hossam-repo-sync-macos-arm64.zip", "size": 300, "browser_download_url": BASE + "hossam-repo-sync-macos-arm64.zip",
-             "digest": "sha256:" + "a" * 64},
-            {"name": "hossam-repo-sync-windows-x64.exe", "size": 400,
-             "browser_download_url": BASE + "hossam-repo-sync-windows-x64.exe"},
-            {"name": "evil.exe", "size": 1, "browser_download_url": "https://example.com/evil.exe"},
-        ],
-    }
-    data.update(extra)
-    return data
+def release_json(version="0.2.0", **extra):
+    return {"version": version, "notes": "## 바뀐 점\n- 자동 업데이트", "files": [
+        {"name": "hossam-repo-sync-macos-arm64.zip", "size": 300, "sha256": "a" * 64},
+        {"name": "hossam-repo-sync-windows-x64.exe", "size": 400, "sha256": "B" * 64},
+        {"name": "../evil.exe", "size": 1, "sha256": "c" * 64},
+    ], **extra}
 
 
 def getter(data):
@@ -52,7 +45,7 @@ def test_https_uses_os_trust_store(monkeypatch):
         return io.BytesIO(b"{}")
 
     monkeypatch.setattr(U.urllib.request, "urlopen", fake_urlopen)
-    assert U._http_get(U.API_URL) == b"{}"
+    assert U._http_get(U.LATEST_URL) == b"{}"
     assert isinstance(seen["context"], truststore.SSLContext) and seen["timeout"] == 15
 
 
@@ -78,15 +71,46 @@ def test_is_newer_compares_numbers_not_text(latest, current, newer):
 def test_parse_release_reads_version_notes_and_own_assets_only():
     r = U.parse_release(release_json())
     assert r.version == "0.2.0" and "자동 업데이트" in r.notes and r.page.endswith("/tag/v0.2.0")
-    assert [a.name for a in r.assets] == ["hossam-repo-sync-macos-arm64.zip", "hossam-repo-sync-windows-x64.exe"]
-    assert r.assets[0].sha256 == "a" * 64 and r.assets[0].size == 300 and r.assets[1].sha256 == ""
+    assert [(a.name, a.url, a.size, a.sha256) for a in r.assets] == [
+        ("hossam-repo-sync-macos-arm64.zip", BASE + "hossam-repo-sync-macos-arm64.zip", 300, "a" * 64),
+        ("hossam-repo-sync-windows-x64.exe", BASE + "hossam-repo-sync-windows-x64.exe", 400, "b" * 64)]
 
 
-@pytest.mark.parametrize("data", [
-    release_json(draft=True), release_json(prerelease=True), release_json(tag="nightly"), {}, [],
-])
-def test_parse_release_ignores_drafts_prereleases_and_odd_tags(data):
-    assert U.parse_release(data) is None
+@pytest.mark.parametrize("wrong", [{"size": 0}, {"size": None}, {"sha256": ""}, {"sha256": None}, {"sha256": "a" * 63}])
+def test_file_without_size_or_hash_is_not_offered(wrong):
+    data = release_json()
+    data["files"][0].update(wrong)
+    assert U.pick_asset(U.parse_release(data), "darwin") is None
+
+
+def test_update_check_never_calls_the_github_api(monkeypatch):
+    """로그인 없는 api.github.com 은 한 시간에 60번뿐이라 같은 공유기의 다른 앱이 다 쓰면 403 이 온다."""
+    asked = []
+
+    def fake(req, timeout):
+        asked.append(req.full_url)
+        return FakeResponse(json.dumps(release_json()).encode())
+
+    monkeypatch.setattr(U, "_urlopen", fake)
+    assert U.find_update("0.1.0", manual=True, get=U._http_get).version == "0.2.0"
+    assert asked == ["https://github.com/leekh4232/hossam-repo-sync/releases/latest/download/latest.json"]
+
+
+def test_app_reads_what_the_build_writes(tmp_path):
+    """빌드가 만드는 목록 파일로 새 버전을 찾아 받기까지 된다."""
+    body = app_zip()
+    (tmp_path / "hossam-repo-sync-macos-arm64.zip").write_bytes(body)
+    made = subprocess.run([sys.executable, ROOT / "tools/make_latest.py", "v0.2.0", tmp_path], check=True,
+                          input="## 바뀐 점\n".encode(), stdout=subprocess.PIPE).stdout
+    r = U.find_update("0.1.0", get=lambda url: made)
+    assert r.version == "0.2.0" and r.notes == "## 바뀐 점"
+    got = U.download(U.pick_asset(r, "darwin"), tmp_path / "new", opener=lambda req, timeout: FakeResponse(body))
+    assert got.read_bytes() == body
+
+
+def test_release_notes_are_for_this_version():
+    from repo_sync import __version__
+    assert (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8").startswith(f"## {__version__}에서 바뀐 점\n")
 
 
 def test_pick_asset_per_os():
@@ -94,13 +118,13 @@ def test_pick_asset_per_os():
     assert U.pick_asset(r, "darwin").name == "hossam-repo-sync-macos-arm64.zip"
     assert U.pick_asset(r, "win32", arm=False).name == "hossam-repo-sync-windows-x64.exe"
     assert U.pick_asset(r, "linux") is None
-    assert U.pick_asset(U.parse_release(release_json(assets=[])), "darwin") is None
+    assert U.pick_asset(U.parse_release(release_json(files=[])), "darwin") is None
 
 
 def test_pick_asset_on_arm_windows():
     r = U.parse_release(release_json())
     assert U.pick_asset(r, "win32", arm=True).name == "hossam-repo-sync-windows-x64.exe"  # ARM64 파일이 없는 릴리스
-    arm = U.Asset("hossam-repo-sync-windows-arm64.exe", "https://example.com/arm64.exe", 10)
+    arm = U.Asset("hossam-repo-sync-windows-arm64.exe", "https://example.com/arm64.exe", 10, "a" * 64)
     r = U.Release(r.version, r.notes, r.page, (*r.assets, arm))
     assert U.pick_asset(r, "win32", arm=True) is arm
     assert U.pick_asset(r, "win32", arm=False).name == "hossam-repo-sync-windows-x64.exe"
@@ -121,19 +145,19 @@ def test_asset_names_match_the_build_workflow():
         assert name in workflow
 
 
-def test_fetch_latest_no_release_and_network_errors():
-    def not_found(url):
-        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
-
-    def limited(url):
-        raise urllib.error.HTTPError(url, 403, "rate limit", None, None)
+def test_fetch_latest_explains_what_went_wrong():
+    def http(code):
+        def get(url):
+            raise urllib.error.HTTPError(url, code, "", None, None)
+        return get
 
     def offline(url):
         raise urllib.error.URLError("no network")
 
-    assert U.fetch_latest(not_found) is None
-    for bad in (limited, offline, lambda url: b"<html>"):
-        with pytest.raises(U.UpdateError):
+    for bad, reason in ((http(404), "목록 파일이 없습니다"), (http(403), "HTTP 403"), (offline, "연결하지 못했습니다"),
+                        (lambda url: b"<html>", "읽지 못했습니다"), (lambda url: b"[]", "읽지 못했습니다"),
+                        (getter(release_json("nightly")), "읽지 못했습니다")):
+        with pytest.raises(U.UpdateError, match=reason):
             U.fetch_latest(bad)
 
 
@@ -152,7 +176,7 @@ def test_skipped_version_is_quiet_on_start_but_shown_on_manual_check():
     assert U.find_update("0.1.0", get=getter(release_json())) is None
     assert U.find_update("0.1.0", manual=True, get=getter(release_json())).version == "0.2.0"
     # 건너뛴 것보다 더 새 버전이 나오면 다시 알린다
-    assert U.find_update("0.1.0", get=getter(release_json("v0.3.0"))).version == "0.3.0"
+    assert U.find_update("0.1.0", get=getter(release_json("0.3.0"))).version == "0.3.0"
 
 
 # ------------------------------------------------------------ 받기와 확인

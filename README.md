@@ -381,9 +381,9 @@ python -m repo_sync
 
 ![업데이트 알림](docs/screenshots/19-update.png)
 
-- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다.
+- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다. 릴리스에 붙은 목록 파일(`latest.json`) 하나만 읽습니다. 0.25.5 까지는 시간당 60번으로 제한된 GitHub API 를 읽어, 같은 공유기의 다른 앱이 그 횟수를 다 쓰면 확인이 실패했습니다.
   - 「환경설정」의 「시작할 때 업데이트 확인」으로 끌 수 있습니다. 기본값은 켬입니다.
-  - 직접 확인하려면 창 오른쪽 아래의 「업데이트 확인」, 트레이 아이콘 메뉴의 「업데이트 확인」, 「환경설정」의 「지금 확인」 중 하나를 누릅니다.
+  - 직접 확인하려면 창 오른쪽 아래의 「업데이트 확인」, 트레이 아이콘 메뉴의 「업데이트 확인」, 「환경설정」의 「지금 확인」 중 하나를 누릅니다. 확인하지 못하면 까닭과 함께 「릴리스 페이지 열기」 단추가 나옵니다.
   - 시작할 때의 확인은 새 버전이 없거나 인터넷이 안 되면 아무것도 띄우지 않습니다. 직접 확인했을 때만 결과를 알려 줍니다.
 - 알림 창의 버튼
   - 지금 업데이트: 이 컴퓨터에 맞는 파일을 받고(진행률 표시), 크기·해시·형식을 확인한 뒤 프로그램을 닫고 바꿔서 다시 엽니다.
@@ -602,7 +602,8 @@ pyinstaller --noconfirm hossam-repo-sync.spec
 - 프로그램 아이콘(실행 파일·작업 표시줄·Dock·트레이 공통)은 `repo_sync/assets` 에 있습니다. 그림을 바꾸려면 `tools/make_icon.py` 를 고쳐 맥에서 `python tools/make_icon.py` 를 실행합니다.
 - 소개 페이지와 사용법은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-repo-sync/` 에 있습니다. 그 저장소의 `main` 에 push 하면 <https://hossam.kr/apps/hossam-repo-sync/> 에 올라갑니다. 이 저장소의 `docs` 에는 README 그림과 개발 문서만 둡니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
 - `v` 로 시작하는 태그를 push 하면 빌드 결과가 릴리스에 첨부됩니다. 프로그램의 「릴리스」 탭에서 릴리스를 만들어도 태그가 올라가므로 똑같이 첨부됩니다.
-- 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
+- 빌드는 파일마다 이름·크기·SHA-256 과 릴리스 본문을 적은 `latest.json` 을 함께 첨부합니다(`tools/make_latest.py`). 릴리스 본문은 `RELEASE_NOTES.md` 이며, 나중에 본문을 고치면 `latest.json` 도 다시 만들어 올립니다.
+- 자동 업데이트는 `latest.json` 의 버전을 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고 `RELEASE_NOTES.md` 를 새로 쓰며, 첨부 파일 이름은 바꾸지 않습니다.
 
 ```sh
 git tag v0.4.0

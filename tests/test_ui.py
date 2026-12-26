@@ -1144,7 +1144,7 @@ def _release(version="9.9.9"):
     from repo_sync.core import update as U
     base = f"https://github.com/leekh4232/hossam-repo-sync/releases/download/v{version}/"
     return U.Release(version, "## 바뀐 점\n- 자동 업데이트", "https://github.com/leekh4232/hossam-repo-sync/releases/latest",
-                     tuple(U.Asset(n, base + n, 10) for n in U.ASSET_NAMES.values()))
+                     tuple(U.Asset(n, base + n, 10, "a" * 64) for n in U.ASSET_NAMES.values()))
 
 
 def test_update_dialog_from_source_only_links_to_release_page(window):
@@ -1202,7 +1202,9 @@ def test_check_update_is_quiet_on_start_and_tells_on_manual(window, monkeypatch)
     from repo_sync.ui import main_window
     said, opened = [], []
     monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: said.append(text))
-    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: said.append(text))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: (said.append(box.text()), next(
+        b for b in box.buttons() if b.text() == "릴리스 페이지 열기").click()))
+    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: said.append(url.toString()))
 
     class FakeDialog(QDialog):
         restart = False
@@ -1230,7 +1232,7 @@ def test_check_update_is_quiet_on_start_and_tells_on_manual(window, monkeypatch)
     assert said == [] and opened == []  # 시작할 때는 새 버전이 없거나 오류가 나도 조용하다
     run(None, manual=True)
     run(U.UpdateError("GitHub 에 연결하지 못했습니다."), manual=True)
-    assert "가장 새 버전" in said[0] and "연결하지 못했습니다" in said[1]
+    assert "가장 새 버전" in said[0] and "연결하지 못했습니다" in said[1] and said[2] == U.PAGE_URL
     run(_release(), manual=False)
     assert opened == ["9.9.9"]
 
