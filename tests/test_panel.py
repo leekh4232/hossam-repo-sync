@@ -92,7 +92,7 @@ def test_failed_commit_keeps_the_message(two, world, warned):
     write(world.mine, "a.txt", "mine\n")
     hook = world.mine / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\necho 막음 >&2\nexit 1\n")
+    hook.write_text("#!/bin/sh\necho 막음 >&2\nexit 1\n", encoding="utf-8", newline="\n")
     hook.chmod(0o755)
     two.reload()
     two.changes._stage(True)
@@ -355,8 +355,10 @@ def test_refresh_tells_when_the_remote_was_not_checked(two, world):
 
 
 def test_branch_name_is_shown_as_plain_text(two, world):
-    g(world.mine, "switch", "-q", "-c", "<h1>x</h1>")
+    # 윈도우에서는 꺾쇠가 든 이름의 ref 파일을 만들 수 없어 HEAD 만 옮긴다
+    g(world.mine, "symbolic-ref", "HEAD", "refs/heads/<h1>x</h1>")
     two.reload()
+    assert "<h1>x</h1>" in two.branch_chip.text()
     assert two.branch_chip.textFormat() == repo_panel.Qt.TextFormat.PlainText
 
 

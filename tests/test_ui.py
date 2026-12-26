@@ -46,6 +46,7 @@ def window(app, world, monkeypatch):
     # 정기작업 전의 최신 확인을 화면 스레드에서 바로 끝내, 물음 창이 곧바로 뜨게 한다
     w._check_pending = lambda repos, done: done(S.check_all(repos()))
     wait(lambda: len(w.explorer.statuses) == 1 and w.gh_state is not None)
+    settle()  # 시작할 때의 원격 확인이 남아 있으면 삭제 같은 작업을 거절한다
     yield w
     QThreadPool.globalInstance().waitForDone()
     w.close()
