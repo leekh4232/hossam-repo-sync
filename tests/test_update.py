@@ -91,14 +91,32 @@ def test_parse_release_ignores_drafts_prereleases_and_odd_tags(data):
 def test_pick_asset_per_os():
     r = U.parse_release(release_json())
     assert U.pick_asset(r, "darwin").name == "hossam-repo-sync-macos-arm64.zip"
-    assert U.pick_asset(r, "win32").name == "hossam-repo-sync-windows-x64.exe"
+    assert U.pick_asset(r, "win32", arm=False).name == "hossam-repo-sync-windows-x64.exe"
     assert U.pick_asset(r, "linux") is None
     assert U.pick_asset(U.parse_release(release_json(assets=[])), "darwin") is None
 
 
+def test_pick_asset_on_arm_windows():
+    r = U.parse_release(release_json())
+    assert U.pick_asset(r, "win32", arm=True).name == "hossam-repo-sync-windows-x64.exe"  # ARM64 파일이 없는 릴리스
+    arm = U.Asset("hossam-repo-sync-windows-arm64.exe", "https://example.com/arm64.exe", 10)
+    r = U.Release(r.version, r.notes, r.page, (*r.assets, arm))
+    assert U.pick_asset(r, "win32", arm=True) is arm
+    assert U.pick_asset(r, "win32", arm=False).name == "hossam-repo-sync-windows-x64.exe"
+    assert U.pick_asset(r, "darwin", arm=True).name == "hossam-repo-sync-macos-arm64.zip"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="윈도우 전용")
+def test_is_arm_windows_reads_the_real_machine():
+    import winreg
+    key = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+        assert U.is_arm_windows() == (winreg.QueryValueEx(k, "PROCESSOR_ARCHITECTURE")[0] == "ARM64")
+
+
 def test_asset_names_match_the_build_workflow():
     workflow = (Path(__file__).parent.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
-    for name in U.ASSET_NAMES.values():
+    for name in (*U.ASSET_NAMES.values(), U.ARM_WINDOWS_ASSET):
         assert name in workflow
 
 

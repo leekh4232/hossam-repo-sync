@@ -88,7 +88,7 @@ def test_scan_shows_repo_and_status(window, world):
 
 
 def test_arrows_mark_what_to_push_and_pull(window, world):
-    from repo_sync.ui.common import ARROWS, BADGES
+    from repo_sync.ui.common import ARROWS, BADGES, BLUE
     commit(world.mine, "docs/b.txt", "b\n")
     remote_change(world, "other/c.txt", "c\n")
     g(world.mine, "fetch", "-q")
@@ -104,6 +104,26 @@ def test_arrows_mark_what_to_push_and_pull(window, world):
     tree = window.explorer.tree
     assert [b[0] for b in top(window).data(1, BADGES)] == ["↑ 1", "↓ 1"]
     assert tree.columnWidth(1) >= tree.sizeHintForColumn(1) > 60
+    # 이름 칸은 끌어서 바꿀 수 있고, 창을 좁히거나 크게 끌어도 배지와 ↑↓ 칸을 밀어내지 않는다
+    head = tree.header()
+    assert head.sectionResizeMode(0) == head.ResizeMode.Interactive
+
+    def all_visible():
+        QApplication.processEvents()
+        return (tree.columnWidth(1) >= tree.sizeHintForColumn(1) and tree.columnWidth(2) == 52
+                and head.length() <= tree.viewport().width())
+    head.resizeSection(0, 180)
+    assert tree.columnWidth(0) == 180 and all_visible()
+    head.resizeSection(0, 5000)
+    assert tree.columnWidth(0) > 180 and all_visible()
+    head.resizeSection(0, 230)
+    split = window.explorer.parentWidget()
+    split.setSizes([1, 5000])  # 가장 좁게
+    window.explorer.tree.topLevelItem(0).setData(1, BADGES, [(text, BLUE) for text in ("변경 1234", "↑ 12", "↓ 12")])
+    window.explorer._fit_name()
+    assert 60 < tree.columnWidth(0) < 230 and all_visible()
+    split.setSizes([700, 700])
+    assert all_visible() and tree.columnWidth(0) == 230  # 다시 넓히면 끌어 둔 너비로 돌아온다
     window.hide()
     window.explorer.navigate(world.mine)
     rows = {top(window, i).text(0): marks(top(window, i)) for i in range(top(window).treeWidget().topLevelItemCount())}

@@ -1,6 +1,6 @@
 name: build
 
-# 태그(v*)를 push 하면 두 OS 빌드를 만들어 릴리스에 붙인다.
+# 태그(v*)를 push 하면 맥, 윈도우(x64·ARM64) 빌드를 만들어 릴리스에 붙인다.
 # 태그 없이 빌드만 확인하려면 Actions 화면에서 수동 실행(workflow_dispatch)한다.
 on:
   push:
@@ -12,7 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          - os: macos-latest
+            asset: hossam-repo-sync-macos-arm64.zip
+          - os: windows-latest
+            asset: hossam-repo-sync-windows-x64.exe
+          - os: windows-11-arm
+            asset: hossam-repo-sync-windows-arm64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,16 +35,14 @@ jobs:
         run: pyinstaller --noconfirm hossam-repo-sync.spec
       - name: 맥 앱 압축
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/hossam-repo-sync.app hossam-repo-sync-macos-arm64.zip
+        run: ditto -c -k --keepParent dist/hossam-repo-sync.app ${{ matrix.asset }}
       - name: 윈도우 실행 파일 이름 정리
         if: runner.os == 'Windows'
-        run: Copy-Item dist/hossam-repo-sync.exe hossam-repo-sync-windows-x64.exe
+        run: Copy-Item dist/hossam-repo-sync.exe ${{ matrix.asset }}
       - uses: actions/upload-artifact@v4
         with:
-          name: hossam-repo-sync-${{ runner.os }}
-          path: |
-            hossam-repo-sync-macos-arm64.zip
-            hossam-repo-sync-windows-x64.exe
+          name: hossam-repo-sync-${{ matrix.os }}
+          path: ${{ matrix.asset }}
           if-no-files-found: error
 
   release:

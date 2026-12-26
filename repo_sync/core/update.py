@@ -30,6 +30,8 @@ PAGE_URL = f"https://github.com/{REPO}/releases/latest"
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # .github/workflows/build.yml 이 릴리스에 붙이는 파일 이름과 같아야 한다
 ASSET_NAMES = {"darwin": "hossam-repo-sync-macos-arm64.zip", "win32": "hossam-repo-sync-windows-x64.exe"}
+ARM_WINDOWS_ASSET = "hossam-repo-sync-windows-arm64.exe"
+_MACHINE_ARM64 = 0xAA64  # IMAGE_FILE_MACHINE_ARM64
 _APP_NAME = "hossam-repo-sync.app"  # zip 안의 앱 이름
 _MAC_BINARY = "Contents/MacOS/hossam-repo-sync"
 
@@ -126,10 +128,24 @@ def fetch_latest(get=_http_get) -> Release | None:
         raise UpdateError("GitHub 의 응답을 읽지 못했습니다.") from e
 
 
-def pick_asset(release: Release, platform: str | None = None) -> Asset | None:
-    """이 OS 에서 쓸 첨부 파일. 없으면 None."""
-    name = ASSET_NAMES.get(platform or sys.platform)
-    return next((a for a in release.assets if a.name == name), None)
+def is_arm_windows() -> bool:
+    """컴퓨터가 ARM64 Windows 인지. 변환된 x64 프로그램으로 돌고 있어도 컴퓨터의 실제 구조를 본다."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32")
+    process, native = ctypes.c_ushort(), ctypes.c_ushort()
+    ok = kernel32.IsWow64Process2(ctypes.c_void_p(-1), ctypes.byref(process), ctypes.byref(native))  # -1 은 지금 프로그램
+    return bool(ok) and native.value == _MACHINE_ARM64
+
+
+def pick_asset(release: Release, platform: str | None = None, arm: bool | None = None) -> Asset | None:
+    """이 컴퓨터에서 쓸 첨부 파일. ARM64 Windows 인데 그 파일이 없는 릴리스면 x64 파일을 쓴다. 없으면 None."""
+    platform = platform or sys.platform
+    found = {a.name: a for a in release.assets}
+    if platform == "win32" and (is_arm_windows() if arm is None else arm) and ARM_WINDOWS_ASSET in found:
+        return found[ARM_WINDOWS_ASSET]
+    return found.get(ASSET_NAMES.get(platform))
 
 
 # ------------------------------------------------------------ 건너뛴 버전

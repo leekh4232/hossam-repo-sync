@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy,
@@ -139,9 +139,12 @@ class Explorer(QWidget):
         self.tree.setObjectName("flat")
         head = self.tree.header()
         head.setStretchLastSection(False)
-        # 상태 배지가 잘리지 않게 상태 칸을 내용에 맞추고, 남는 너비를 이름이 쓴다
-        head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        head.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.setMinimumWidth(350)  # 배지가 많은 줄에서도 이름이 읽힐 만큼 남긴다
+        self._name_width = 250  # 사용자가 끌어서 정한 이름 칸 너비. 좁아서 줄여 보일 때도 기억한다
+        self._fitting = False
+        head.sectionResized.connect(self._name_resized)
+        self.tree.viewport().installEventFilter(self)
+        head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         head.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         head.resizeSection(2, 52)
         head.model().setHeaderData(2, Qt.Orientation.Horizontal, "올릴 것(↑) · 받을 것(↓)", Qt.ItemDataRole.ToolTipRole)
@@ -164,6 +167,25 @@ class Explorer(QWidget):
         lay.addWidget(self.find_row)
         lay.addWidget(self.check_all)
         lay.addWidget(self.tree)
+
+    # ------------------------------------------------------------ 칸 너비
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self._fit_name()
+        return super().eventFilter(obj, event)
+
+    def _name_resized(self, col: int, _old: int, width: int) -> None:
+        if col == 0 and not self._fitting:
+            self._name_width = width
+            self._fit_name()
+
+    def _fit_name(self) -> None:
+        """이름 칸을 정한 너비로 두되, 상태 배지와 ↑↓ 가 잘리지 않는 데까지만 넓힌다."""
+        room = self.tree.viewport().width() - self.tree.sizeHintForColumn(1) - self.tree.columnWidth(2)
+        self._fitting = True
+        self.tree.header().resizeSection(0, max(min(self._name_width, room), 0))
+        self._fitting = False
 
     # ------------------------------------------------------------ 바깥에서 부르는 것
 
@@ -221,6 +243,7 @@ class Explorer(QWidget):
 
     def _apply_filter(self) -> None:
         if self.root is not None:
+            self._fit_name()
             return
         # 없는 폴더 줄은 이름으로 찾을 때와 「모든 저장소」·「손볼 저장소」에서만 보인다
         word = self.search.text().strip().lower()
@@ -230,6 +253,7 @@ class Explorer(QWidget):
             path = item.data(0, _PATH)
             item.setHidden(not (self._visible(path) if path is not None
                                 else show_missing and word in item.text(0).lower()))
+        self._fit_name()
         self._sync_check_all()
 
     def drop_repo(self, repo: Path) -> None:
@@ -393,6 +417,7 @@ class Explorer(QWidget):
             self._filling = True
             item.addChildren(self._entries(item.data(0, _PATH)))
             self._filling = False
+        self._fit_name()
 
     def _double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         path = item.data(0, _PATH)
