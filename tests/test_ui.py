@@ -116,14 +116,19 @@ def test_arrows_mark_what_to_push_and_pull(window, world):
     assert tree.columnWidth(0) == 180 and all_visible()
     head.resizeSection(0, 5000)
     assert tree.columnWidth(0) > 180 and all_visible()
-    head.resizeSection(0, 230)
+    # 배지가 넓어져 자리가 모자라면 이름 칸이 줄고, 배지가 돌아오면 끌어 둔 너비로 돌아온다
+    head.resizeSection(0, 180)
     split = window.explorer.parentWidget()
     split.setSizes([1, 5000])  # 가장 좁게
-    window.explorer.tree.topLevelItem(0).setData(1, BADGES, [(text, BLUE) for text in ("변경 1234", "↑ 12", "↓ 12")])
+    assert all_visible()
+    badges = top(window).data(1, BADGES)
+    top(window).setData(1, BADGES, [(text, BLUE) for text in ("변경 1234", "↑ 12", "↓ 12")])
     window.explorer._fit_name()
-    assert tree.columnWidth(0) < 230 and all_visible()
+    assert tree.columnWidth(0) < 180 and all_visible()
+    top(window).setData(1, BADGES, badges)
     split.setSizes([700, 700])
-    assert all_visible() and tree.columnWidth(0) == 230  # 다시 넓히면 끌어 둔 너비로 돌아온다
+    window.explorer._fit_name()
+    assert tree.columnWidth(0) == 180 and all_visible()
     window.hide()
     window.explorer.navigate(world.mine)
     rows = {top(window, i).text(0): marks(top(window, i)) for i in range(top(window).treeWidget().topLevelItemCount())}
