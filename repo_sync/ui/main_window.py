@@ -36,7 +36,7 @@ from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
 
-MANUAL_URL = "https://hrs.hossam.kr/manual.html"
+MANUAL_URL = "https://hossam.kr/apps/hossam-repo-sync/manual.html"
 
 
 class MainWindow(QMainWindow):

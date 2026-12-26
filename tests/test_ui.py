@@ -66,7 +66,7 @@ def test_help_menu_opens_manual(window, monkeypatch):
     (manual,) = top.menu().actions()
     assert (top.text(), manual.text()) == ("도움말", "사용법")
     manual.trigger()
-    assert opened == ["https://hrs.hossam.kr/manual.html"]
+    assert opened == ["https://hossam.kr/apps/hossam-repo-sync/manual.html"]
 
 
 def bars():
