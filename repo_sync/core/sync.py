@@ -20,7 +20,7 @@ from pathlib import Path
 from . import claude, journal, lock, schedule, submodule, textfile
 from .batch import PARALLEL, run_many
 from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
-                  in_progress, is_binary, on_remote, skip_reason)
+                  in_progress, is_ancestor, is_binary, on_remote, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
 
@@ -29,6 +29,7 @@ STATE_FILE = "repo-sync-state.json"
 # 자동 커밋(git add -A)에 휩쓸려 올라가면 안 되는 새 파일 이름
 _SECRET_PATTERNS = [".env", ".env.*", "credentials.json", "token.json", "*.pem",
                     "id_rsa", "id_ed25519", "*.p12", "*.pfx"]
+_SECRET_FOUND = "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: "
 _SECRET_ALLOWED = [".env.example", ".env.sample", ".env.template"]
 
 # 운영체제가 폴더에 저절로 만드는 파일. 받지 않은 서브모듈 폴더에 이것과 빈 폴더만 남았으면 지우고 받는다
@@ -147,7 +148,13 @@ def stale_submodules(repo: Path | str) -> list[str]:
 
 
 def commit_all(repo: Path | str, message: str) -> bool:
-    """변경을 모두 커밋한다. 커밋할 것이 없었으면 False. message 가 비어 있으면 new_commit_message 를 본다."""
+    """변경을 모두 커밋한다. 커밋할 것이 없었으면 False. message 가 비어 있으면 new_commit_message 를 본다.
+
+    부르는 쪽이 _commit_blocker 로 미리 보지만, 그 뒤에 비밀 파일이 생겼더라도 커밋하지 않게 여기서 한 번 더 막는다.
+    """
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    if secrets := secret_candidates(untracked):
+        raise GitError(_SECRET_FOUND + ", ".join(secrets))
     stale = stale_submodules(repo)
     git(repo, "add", "-A")
     if stale:
@@ -199,11 +206,18 @@ def submodule_blocker(top: Path, repo: Path, secrets: bool) -> SyncResult | None
         found = secret_candidates(st.untracked) if secrets else []
         if found:
             return SyncResult(top, Outcome.SKIPPED,
-                              f"서브모듈 {name}: 비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(found))
+                              f"서브모듈 {name}: {_SECRET_FOUND}" + ", ".join(found))
         stopped = submodule_blocker(top, sub.dir, secrets)
         if stopped:
             return stopped
     return None
+
+
+def _commit_blocker(repo: Path, st: RepoStatus) -> SyncResult | None:
+    """자동 커밋을 시작하지 않을 까닭(비밀 파일, 서브모듈의 비밀 파일·진행 중 작업). 없으면 None."""
+    if secrets := secret_candidates(st.untracked):
+        return SyncResult(repo, Outcome.SKIPPED, _SECRET_FOUND + ", ".join(secrets))
+    return submodule_blocker(repo, repo, secrets=True)
 
 
 def _from_submodule(top: Path, name: str, r: SyncResult, steps: list[str]) -> SyncResult:
@@ -340,7 +354,10 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
         st = get_status(sub.dir)
         if st.error:
             return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: {st.error}", steps)
-        if not git_run(sub.dir, "merge-base", "--is-ancestor", sub.recorded, "HEAD").ok:
+        if not is_ancestor(sub.dir, sub.recorded, "HEAD"):
+            if push and message is not None and not is_ancestor(sub.dir, "HEAD", sub.recorded):
+                return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: 상위 저장소가 가리키는 커밋과 갈라져 있어 올리지 않음. "
+                                  "먼저 pull 이나 동기화로 맞추세요. 상위 저장소는 커밋·push 하지 않음", steps)
             continue  # 상위 저장소가 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
         commit = message is not None and st.dirty
         if st.branch is None:
@@ -508,6 +525,13 @@ def _fetch_and_pull(repo: Path, message: str | None, steps: list[str]) -> SyncRe
 
 
 def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncResult:
+    # 받기나 충돌 해결에 걸린 동안 비밀 파일이 생기거나 무시 규칙에서 빠졌을 수 있어, 커밋하기 바로 전에 본다
+    stopped = _commit_blocker(repo, get_status(repo)) if message is not None else None
+    if stopped:
+        if steps:
+            stopped.detail = f"{' → '.join(steps)} 까지 하고 멈춤. {stopped.detail}"
+            stopped.steps = steps
+        return stopped
     # 서브모듈을 먼저 올린다. 상위 저장소가 원격에 없는 서브모듈 커밋을 가리키지 않게
     stopped = _commit_submodules(repo, repo, message, True, steps)
     if stopped:
@@ -537,11 +561,7 @@ def sync_repo(repo: Path | str, message: str) -> SyncResult:
         reason = skip_reason(st)
         if reason:
             return SyncResult(repo, Outcome.SKIPPED, reason)
-        secrets = secret_candidates(st.untracked)
-        if secrets:
-            return SyncResult(repo, Outcome.SKIPPED,
-                              "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(secrets))
-        stopped = submodule_blocker(repo, repo, secrets=True) or _fetch_and_pull(repo, message, steps)
+        stopped = _commit_blocker(repo, st) or _fetch_and_pull(repo, message, steps)
         if stopped:
             return stopped
         return _commit_and_push(repo, message, steps)
@@ -605,16 +625,9 @@ def commit_repo(repo: Path | str, message: str, push: bool = False) -> SyncResul
         # 커밋만 할 때는 추적 브랜치가 없어도 된다
         if reason and (push or st.in_progress or st.conflicted or st.branch is None):
             return SyncResult(repo, Outcome.SKIPPED, reason)
-        secrets = secret_candidates(st.untracked)
-        if secrets:
-            return SyncResult(repo, Outcome.SKIPPED,
-                              "비밀 파일로 보이는 새 파일이 있어 자동 커밋하지 않음: " + ", ".join(secrets))
-        stopped = submodule_blocker(repo, repo, secrets=True)
-        if stopped:
-            return stopped
         if push:
             return _commit_and_push(repo, message, steps)
-        stopped = _commit_submodules(repo, repo, message, False, steps)
+        stopped = _commit_blocker(repo, st) or _commit_submodules(repo, repo, message, False, steps)
         if stopped:
             return stopped
         if commit_all(repo, message):
@@ -1037,19 +1050,22 @@ def continue_after_conflict(repo: Path | str, message: str | None, push: bool = 
     repo = Path(repo)
     steps = ["pull(충돌 해결)"]
     try:
-        work = conflict_repo(repo)  # 서브모듈에서 난 충돌이면 그 서브모듈
-        if work != repo:
-            steps = [f"서브모듈 {sub_name(repo, work)} pull(충돌 해결)"]
-        left = unmerged_files(work)
-        if left:
-            return SyncResult(repo, Outcome.CONFLICT, f"아직 고르지 않은 충돌 파일 {len(left)}개",
-                              conflicts=left)
-        if in_progress(work) == "merge":
-            git(work, "commit", "-q", "--no-edit")
-        _clear_state(work)
-        if not push:
-            return SyncResult(repo, Outcome.SUCCESS, "병합 완료", steps)
-        return _commit_and_push(repo, message, steps)
+        with lock.repo_lock(repo):
+            work = conflict_repo(repo)  # 서브모듈에서 난 충돌이면 그 서브모듈
+            if work != repo:
+                steps = [f"서브모듈 {sub_name(repo, work)} pull(충돌 해결)"]
+            left = unmerged_files(work)
+            if left:
+                return SyncResult(repo, Outcome.CONFLICT, f"아직 고르지 않은 충돌 파일 {len(left)}개",
+                                  conflicts=left)
+            if in_progress(work) == "merge":
+                git(work, "commit", "-q", "--no-edit")
+            _clear_state(work)
+            if not push:
+                return SyncResult(repo, Outcome.SUCCESS, "병합 완료", steps)
+            return _commit_and_push(repo, message, steps)
+    except lock.Busy as e:
+        return SyncResult(repo, Outcome.SKIPPED, str(e))
     except GitError as e:
         return SyncResult(repo, Outcome.FAILED, str(e), steps)
 

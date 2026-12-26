@@ -198,7 +198,7 @@ class ConflictDialog(QDialog):
             self._reload()
             return
         self.result = result
-        if result.outcome is Outcome.FAILED:
+        if result.outcome is not Outcome.SUCCESS:  # 병합은 마쳤으나 비밀 파일 때문에 push 하지 않은 것도 알린다
             warn(self, "충돌 해결", result.detail)
         self.accept()
 

@@ -271,6 +271,46 @@ def test_auto_resolve_takes_bracket_names_literally(world):
     assert _bracket_neighbor_kept(world)
 
 
+def test_continue_after_conflict_does_not_commit_secret(world):
+    """충돌로 멈춘 동안 생긴 비밀 파일은 마무리할 때도 커밋하지 않는다. 고른 병합까지만 마치고 알린다."""
+    make_conflict(world)
+    S.sync_repo(world.mine, MSG)
+    write(world.mine, ".env", "KEY=1\n")
+    S.resolve_with(world.mine, "a.txt", "ours")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.continue_after_conflict(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and ".env" in r.detail and "pull(충돌 해결)" in r.detail
+    st = G.get_status(world.mine)
+    assert st.in_progress is None and st.untracked == [".env"] and g(world.remote, "rev-parse", "main") == before
+
+
+def test_continue_after_submodule_conflict_checks_secrets_everywhere(world):
+    work = _add_lib(world)
+    commit(work, "l.txt", "theirs\n", "theirs")
+    g(work, "push", "-q")
+    lib = world.mine / "lib"
+    commit(lib, "l.txt", "mine\n", "mine")
+    assert S.sync_repo(world.mine, MSG).outcome is Outcome.CONFLICT
+    write(lib, "key.pem", "x\n")
+    S.resolve_with(lib, "l.txt", "ours")
+    before = g(world.lib_remote, "rev-parse", "main")
+    r = S.continue_after_conflict(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and "서브모듈 lib" in r.detail and "key.pem" in r.detail
+    assert G.get_status(lib).untracked == ["key.pem"] and g(world.lib_remote, "rev-parse", "main") == before
+
+
+def test_secret_unignored_by_pull_is_not_committed(world):
+    """받은 변경이 .gitignore 에서 .env 를 빼도, 이미 검사를 지났다고 그 .env 를 커밋하지 않는다."""
+    commit(world.mine, ".gitignore", ".env\n", "ignore")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    write(world.mine, ".env", "KEY=1\n")
+    remote_change(world, ".gitignore", "*.log\n")
+    r = S.sync_repo(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and ".env" in r.detail and r.steps == ["pull"]
+    assert G.get_status(world.mine).untracked == [".env"]
+
+
 def test_conflict_with_uncommitted_change_commits_first_and_can_roll_back(world):
     """커밋 안 된 변경이 원격 변경과 겹치면 먼저 커밋해 충돌로 보여 주고, 취소하면 커밋 전으로 돌아간다."""
     remote_change(world, "a.txt", "theirs\n", "remote edit")
@@ -565,7 +605,7 @@ def test_parent_is_not_pushed_while_submodule_commit_is_only_local(world, commit
         g(lib, "checkout", "-q", "main")
     before = g(world.remote, "rev-parse", "main")
     r = S.push_repo(world.mine) if committed else S.run_action(world.mine, "commit_push", MSG)
-    assert r.outcome is Outcome.FAILED and "서브모듈 lib" in r.detail and "원격에 없" in r.detail
+    assert r.outcome is Outcome.FAILED and "서브모듈 lib" in r.detail and ("원격에 없" if committed else "갈라져") in r.detail
     assert g(world.remote, "rev-parse", "main") == before
 
 
