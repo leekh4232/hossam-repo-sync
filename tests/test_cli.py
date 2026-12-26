@@ -230,3 +230,64 @@ def test_mcp_change_tools_schema():
     assert t["clone"]["inputSchema"]["required"] == ["url", "parent"]
     assert "지우지 않음" in t["unregister"]["description"]
     assert not t["register"]["annotations"]["openWorldHint"] and t["clone"]["annotations"]["openWorldHint"]
+
+
+def test_mcp_refuses_booleans_given_as_text(world):
+    """나-6. "false" 라는 글자가 참으로 읽혀 시키지 않은 저장소까지 바꾸지 않게 한다."""
+    register(world.mine)
+    write(world.mine, "n.txt", "n\n")
+    head = g(world.mine, "rev-parse", "HEAD")
+    for name, args in (("commit", {"all": "false"}), ("sync", {"all": 0}), ("status", {"fetch": "false"}),
+                       ("reset_history", {"repos": ["mine"], "confirm": "true"})):
+        with pytest.raises(tools.ToolError, match="true 나 false"):
+            tools.call(name, args)
+    assert g(world.mine, "rev-parse", "HEAD") == head
+
+
+def test_mcp_survives_lines_that_are_not_requests(monkeypatch, capsys):
+    """나-7. 객체가 아닌 JSON 한 줄에 서버가 끝나지 않는다."""
+    lines = ["5", "null", "[]", '"x"', '{"jsonrpc": "2.0", "id": 9, "method": "ping"}',
+             '{"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": [1]}']
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n"))
+    mcp.serve()
+    answers = [json.loads(s) for s in capsys.readouterr().out.splitlines()]
+    assert [a.get("error", {}).get("code") for a in answers] == [-32600] * 4 + [None, -32602]
+    assert [a["id"] for a in answers] == [None] * 4 + [9, 10]
+
+
+def test_tools_use_the_key_chosen_in_the_window(world, tmp_path):
+    """나-33. 창에서 정한 SSH 키를 명령줄·MCP 의 상태 확인과 작업에도 쓴다."""
+    from repo_sync.core import git as G, settings
+    register(world.mine)
+    key = tmp_path / "id_app"
+    key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    settings.save({**settings.load(), "ssh_key": str(key)})
+    try:
+        for name, args in (("status", {}), ("pull", {"all": True})):
+            G.SSH_KEY = None
+            tools.call(name, args)
+            assert G.SSH_KEY == key, name
+    finally:
+        G.SSH_KEY = None
+
+
+@pytest.mark.parametrize("args", [("reset-history", "mine", "--y"), ("sync", "--al"), ("status", "--no")])
+def test_cli_refuses_shortened_options(world, capsys, args):
+    """판-1. 되돌릴 수 없는 --yes 등이 줄인 글자로 켜지지 않게, 옵션은 온전한 이름만 받는다."""
+    register(world.mine)
+    code, _, err = run_cli(capsys, *args)
+    assert code == cli.EXIT_USAGE and args[-1] in err
+
+
+def test_all_reports_registered_repos_it_could_not_find(world, tmp_path, capsys):
+    """판-8. 폴더가 없어 건너뛴 저장소를 결과에 알린다. 종료 코드는 그대로다."""
+    gone = tmp_path / "gone"
+    g(tmp_path, "init", "-q", str(gone))
+    register(world.mine, gone)
+    gone.rename(tmp_path / "moved")
+    code, out, _ = run_cli(capsys, "commit", "--all", "--json")
+    assert code == cli.EXIT_OK and json.loads(out)["not_found"] == [str(gone)]
+    code, out, _ = run_cli(capsys, "commit", "--all")
+    assert code == cli.EXIT_OK and f"건너뜀  폴더가 없거나 git 저장소가 아님: {gone}" in out
+    code, out, _ = run_cli(capsys, "commit", "mine", "--json")
+    assert json.loads(out)["not_found"] == []

@@ -744,6 +744,7 @@ def test_settings_dialog_and_scheduled_sync(window, world, monkeypatch):
         True, True, "text", "theirs")
     schedule.save(schedule.Automation(True, 0, "interval", 30, "09:00"))
     # 간격이 차면 정기작업이 돌고, 그 전에는 아무것도 하지 않는다
+    window.show()  # 진행률 막대는 화면에 있는 창에만 보인다
     window.automation = schedule.load()
     start = window._sync_checked
     remote_change(world, "r.txt", "r\n")

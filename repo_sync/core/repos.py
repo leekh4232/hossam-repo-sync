@@ -24,6 +24,16 @@ def real(path: Path | str) -> Path:
     return Path(path).expanduser().resolve()
 
 
+def has_git(repo: Path) -> bool:
+    """폴더에 .git 이 있는지. 권한이 없어 볼 수 없으면 있는 것으로 보아, 말없이 빠지지 않고 그 저장소의 실패로 알려지게 한다."""
+    try:
+        (repo / ".git").stat()
+    except OSError as e:
+        # 윈도우의 21 은 드라이브에 디스크가 없음(errno 로는 권한 없음과 같다)
+        return isinstance(e, PermissionError) and getattr(e, "winerror", None) != 21
+    return True
+
+
 @dataclass
 class Group:
     name: str
@@ -123,7 +133,7 @@ class Config:
         out: list[Path] = []
         for repo in self.repos:
             key = real(repo)
-            if key not in seen and (repo / ".git").exists():
+            if key not in seen and has_git(repo):
                 seen.add(key)
                 out.append(repo)
         return out

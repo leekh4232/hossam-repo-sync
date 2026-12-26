@@ -122,6 +122,19 @@ def _answer(method: str, params: dict) -> dict | None:
     return None
 
 
+def _reply(m) -> dict:
+    """요청 하나의 답(result 나 error). 형식이 틀린 요청에도 오류로 답하고 서버는 계속 돈다."""
+    if not isinstance(m, dict):
+        return {"error": {"code": -32600, "message": "요청이 JSON 객체가 아님"}}
+    params = m.get("params") or {}
+    if not isinstance(params, dict):
+        return {"id": m["id"], "error": {"code": -32602, "message": "params 가 JSON 객체가 아님"}}
+    result = _answer(m.get("method", ""), params)
+    if result is None:
+        return {"id": m["id"], "error": {"code": -32601, "message": f"없는 메서드: {m.get('method')}"}}
+    return {"id": m["id"], "result": result}
+
+
 def _send(text: str) -> bool:
     """답 한 줄을 쓴다. 윈도우에서 AI 도구가 이미 연결을 닫아 쓸 수 없으면 False."""
     try:
@@ -150,13 +163,8 @@ def serve() -> None:
         except ValueError:
             out["error"] = {"code": -32700, "message": "JSON 이 아님"}
         else:
-            if "id" not in m:
+            if isinstance(m, dict) and "id" not in m:
                 continue  # 답하지 않는 알림
-            out["id"] = m["id"]
-            result = _answer(m.get("method", ""), m.get("params") or {})
-            if result is None:
-                out["error"] = {"code": -32601, "message": f"없는 메서드: {m.get('method')}"}
-            else:
-                out["result"] = result
+            out |= _reply(m)
         if not _send(json.dumps(out, ensure_ascii=False)):
             return

@@ -74,6 +74,13 @@ def list_repos(config: R.Config) -> dict:
 _IGNORED_LIMIT = 20  # 결과가 길어지지 않게 이름은 이만큼만 싣고, 전체 수는 따로 준다
 
 
+def _not_found(config: R.Config, all_repos: bool, groups: list[str] | None = None) -> list[str]:
+    """전체나 그룹으로 고를 때 폴더가 없거나 git 저장소가 아니어서 빠지는 저장소의 경로."""
+    chosen = set(groups or [])
+    return [str(r) for r in config.repos
+            if not R.has_git(r) and (all_repos or chosen & set(config.groups_of(r)))]
+
+
 def _check_dict(c: S.Check) -> dict:
     st = c.status
     return {
@@ -93,8 +100,10 @@ def status(config: R.Config, names: list[str] | None = None, fetch: bool = True,
     repos = config.managed()
     if names or groups:
         repos = pick(config, repos, names or [], False, groups)
+    ssh.load_saved()  # 창에서 지정한 SSH 키로 원격을 확인한다
     checks = S.check_all(repos, fetch)
-    return {"fetched": fetch, "up_to_date": S.nothing_to_sync(checks), "repos": [_check_dict(c) for c in checks]}
+    return {"fetched": fetch, "up_to_date": S.nothing_to_sync(checks), "repos": [_check_dict(c) for c in checks],
+            "not_found": _not_found(config, not names and not groups, groups)}
 
 
 def _result_dict(r: S.SyncResult) -> dict:
@@ -114,10 +123,11 @@ def run(config: R.Config, action: str, names: list[str] | None = None, all_repos
     repos = pick(config, config.managed(), names or [], all_repos, groups)
     if needs_message:
         message = (message or "").strip() or S.new_commit_message()
+    ssh.load_saved()  # 창에서 지정한 SSH 키로 fetch·push 한다
     shown = (lambda r: on_result(_result_dict(r))) if on_result else None
     done = run_many(repos, lambda repo: S.run_action(repo, action, message or ""), on_result=shown)
     return {"action": action, "message": (message or "(Claude Code 가 저장소마다 씀)") if needs_message else None,
-            **_results(done)}
+            **_results(done), "not_found": _not_found(config, all_repos, groups)}
 
 
 def _results(done: list[S.SyncResult]) -> dict:
@@ -243,7 +253,7 @@ def _tool(name: str, description: str, props: dict, read_only: bool = False, req
 
 
 _AFTER = ("서로 상관없는 저장소는 동시에 하고(같은 저장소의 워크트리·같은 원격·서브모듈로 얽힌 저장소는 차례로), "
-          "결과는 저장소 순서로 돌려줌. 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
+          "결과는 저장소 순서로 돌려줌. 등록했으나 폴더가 없거나 git 저장소가 아니어서 하지 않은 저장소는 not_found 에 경로로 적음. 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
           "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림. "
           "상위 저장소는 받았으나 서브모듈 일부를 받지 못하면(서브모듈의 커밋 안 된 변경과 겹침, 받지 않은 서브모듈 폴더에 남은 파일 등) "
           "그 서브모듈은 손대지 않고 partial 을 돌려주며 동기화는 커밋·push 하지 않음. 받지 않은 서브모듈 폴더에 OS 부산물(.DS_Store, Thumbs.db, desktop.ini)과 "
@@ -331,6 +341,9 @@ def call(name: str, args: dict) -> dict:
         value = args.get(key) or []
         if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
             raise ToolError(f"{key} 는 글자 목록이어야 함")
+    for key in ("all", "fetch", "confirm"):
+        if not isinstance(args.get(key, False), bool):  # "false" 라는 글자는 참으로 읽힌다
+            raise ToolError(f"{key} 는 true 나 false 여야 함")
     for key in ("message", "url", "parent", "name"):
         if not isinstance(args.get(key, ""), str):
             raise ToolError(f"{key} 는 글자여야 함")
@@ -341,7 +354,7 @@ def call(name: str, args: dict) -> dict:
     if name == "list":
         return list_repos(config)
     if name == "status":
-        return status(config, names, bool(args.get("fetch", True)), groups)
+        return status(config, names, args.get("fetch", True), groups)
     if name == "reset_history":
         return reset_history(config, names, args.get("confirm") is True)
-    return run(config, name, names, bool(args.get("all", False)), args.get("message"), groups=groups)
+    return run(config, name, names, args.get("all", False), args.get("message"), groups=groups)

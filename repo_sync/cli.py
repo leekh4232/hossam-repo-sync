@@ -28,6 +28,10 @@ _OUTCOME_TEXT = {"success": "성공", "skipped": "건너뜀", "failed": "실패"
 
 
 class _Parser(argparse.ArgumentParser):
+    def __init__(self, **kwargs):
+        # 줄여 쓴 옵션(--y → --yes)은 받지 않는다. 되돌릴 수 없는 명령이 오타로 실행되지 않게 한다
+        super().__init__(allow_abbrev=False, **kwargs)
+
     def error(self, message: str):
         raise ToolError(message)
 
@@ -79,6 +83,10 @@ def _print(data: dict, as_json: bool, text: str) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else text)
 
 
+def _not_found_lines(data: dict) -> list[str]:
+    return [f"{Path(p).name}  건너뜀  폴더가 없거나 git 저장소가 아님: {p}" for p in data["not_found"]]
+
+
 def _result_line(r: dict) -> str:
     return f"{r['name']}  {_OUTCOME_TEXT[r['outcome']]}  {r['detail']}"
 
@@ -126,7 +134,7 @@ def _run(argv: list[str]) -> int:
             lines.append(f"{r['name']:<{width}}  {state}  {detail}".rstrip())
             if r["ignored_tracked_count"]:
                 lines.append(f"{'':<{width}}  {ignored_tracked_text(r['ignored_tracked'], r['ignored_tracked_count'])}")
-        _print(data, a.json, "\n".join(lines) or "(저장소 없음)")
+        _print(data, a.json, "\n".join(lines + _not_found_lines(data)) or "(저장소 없음)")
         states = {r["state"] for r in data["repos"]}
         return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK
     if a.command == "reset-history":
@@ -145,7 +153,10 @@ def _run(argv: list[str]) -> int:
     data = run(config, a.command.replace("-", "_"), a.repos, a.all, getattr(a, "message", None), show, a.group)
     if a.json:
         _print(data, True, "")
-    elif not data["results"]:
+    elif data["results"] or data["not_found"]:
+        for line in _not_found_lines(data):
+            print(line)
+    else:
         print("(저장소 없음)")
     s = data["summary"]
     return (EXIT_FAILED if s["failed"] or s["partial"] else EXIT_CONFLICT if s["conflict"]
