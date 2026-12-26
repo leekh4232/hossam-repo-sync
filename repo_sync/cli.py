@@ -21,8 +21,6 @@ from pathlib import Path
 from .core.git import ignored_tracked_text
 from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, reset_history, run, status, unregister
 
-COMMANDS = ("list", "status", "sync", "pull", "commit", "push", "commit-push", "register", "unregister", "clone",
-            "reset-history", "mcp", "help")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
 
 _STATE_TEXT = {"clean": "최신", "pending": "할 일 있음", "skip": "건너뜀", "unknown": "확인 실패"}

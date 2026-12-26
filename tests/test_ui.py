@@ -88,7 +88,7 @@ def test_scan_shows_repo_and_status(window, world):
 
 
 def test_arrows_mark_what_to_push_and_pull(window, world):
-    from repo_sync.ui.common import ARROWS
+    from repo_sync.ui.common import ARROWS, BADGES
     commit(world.mine, "docs/b.txt", "b\n")
     remote_change(world, "other/c.txt", "c\n")
     g(world.mine, "fetch", "-q")
@@ -98,6 +98,13 @@ def test_arrows_mark_what_to_push_and_pull(window, world):
     def marks(item):
         return "".join(t for t, _c in item.data(2, ARROWS))
     assert marks(top(window)) == "↑↓"
+    # 상태 칸은 배지가 모두 보일 만큼 넓다
+    window.show()
+    QApplication.processEvents()
+    tree = window.explorer.tree
+    assert [b[0] for b in top(window).data(1, BADGES)] == ["↑ 1", "↓ 1"]
+    assert tree.columnWidth(1) >= tree.sizeHintForColumn(1) > 60
+    window.hide()
     window.explorer.navigate(world.mine)
     rows = {top(window, i).text(0): marks(top(window, i)) for i in range(top(window).treeWidget().topLevelItemCount())}
     assert rows == {"docs": "↑", "a.txt": ""}  # 받을 파일 other/c.txt 는 아직 내려받기 전이라 목록에 없다
@@ -487,6 +494,63 @@ def test_file_history_open_version_and_restore_file(window, world):
 def select_repo(window):
     window.explorer.tree.setCurrentItem(top(window))
     return window.panel
+
+
+@pytest.mark.parametrize("answers, a_text, new_left", [
+    (["Yes", "No"], "changed\n", True),  # 둘째 창에서 그만두면 고친 파일도 그대로 둔다
+    (["No"], "changed\n", True),
+    (["Yes", "Yes"], "one\n", False),
+])
+def test_discard_mixed_files_only_when_all_confirmed(window, world, monkeypatch, answers, a_text, new_left):
+    from repo_sync.ui import repo_panel
+    left = list(answers)
+    monkeypatch.setattr(repo_panel.QMessageBox, "question",
+                        lambda *_a: getattr(repo_panel.QMessageBox.StandardButton, left.pop(0)))
+    tab = select_repo(window).changes
+    write(world.mine, "a.txt", "changed\n")
+    write(world.mine, "new.txt", "n\n")
+    window.panel.reload()
+    tab.unstaged.selectAll()
+    tab._ask_discard()
+    assert not left
+    assert (world.mine / "a.txt").read_text() == a_text and (world.mine / "new.txt").exists() == new_left
+
+
+def test_push_message_does_not_follow_to_other_repo(window, world):
+    register(world.other)
+    window.refresh()
+    wait(lambda: len(window.explorer.statuses) == 2)
+    panel = window.panel
+    panel.set_repo(world.mine)
+    commit(world.mine, "b.txt", "b\n")
+    panel.push_btn.click()
+    wait(lambda: panel.busy.text() == "push 완료")
+    panel.reload()
+    assert panel.busy.text() == "push 완료"  # 같은 저장소를 보는 동안은 남는다
+    panel.set_repo(world.other)
+    assert panel.busy.text() == ""
+    # push 하는 사이에 다른 저장소로 옮겨 가도 그 저장소에 완료 문구가 붙지 않는다
+    panel.set_repo(world.mine)
+    commit(world.mine, "c.txt", "c\n")
+    panel.push_btn.click()
+    panel.set_repo(world.other)
+    wait(panel.push_btn.isEnabled)
+    assert panel.busy.text() == ""
+
+
+def test_standard_buttons_are_korean(app):
+    from PySide6.QtCore import QTranslator
+    from PySide6.QtWidgets import QMessageBox
+    from repo_sync.app import use_korean
+    use_korean(app)
+    try:
+        buttons = QMessageBox.StandardButton
+        box = QMessageBox()
+        texts = [box.addButton(b).text().split("(")[0] for b in (buttons.Yes, buttons.No, buttons.Ok, buttons.Cancel)]
+        assert texts == ["예", "아니요", "확인", "취소"]
+    finally:
+        for t in app.findChildren(QTranslator):
+            app.removeTranslator(t)
 
 
 def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):

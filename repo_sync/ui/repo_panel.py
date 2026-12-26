@@ -27,7 +27,7 @@ _CODE_LABEL = {"M": "수정", "A": "추가", "D": "삭제", "R": "이름 변경"
 
 
 def ask_discard(parent, changes: list[G.FileChange]) -> list[G.FileChange]:
-    """버릴 변경을 확인받는다. 사용자가 고른 것만 돌려준다(그만두면 빈 목록)."""
+    """버릴 변경을 확인받는다. 한 번이라도 그만두면 아무것도 버리지 않게 빈 목록을 돌려준다."""
     new = [c for c in changes if c.code == "?"]
     old = [c for c in changes if c.code != "?"]
     yes = QMessageBox.StandardButton.Yes
@@ -36,10 +36,11 @@ def ask_discard(parent, changes: list[G.FileChange]) -> list[G.FileChange]:
             f"고른 파일 {len(old)}개의 스테이지하지 않은 변경을 버립니다.\n버린 변경은 되살릴 수 없습니다.") != yes:
         return []
     names = "\n".join(c.path for c in new[:10]) + ("\n…" if len(new) > 10 else "")
+    keep = "\n「아니요」를 누르면 고친 파일의 변경도 버리지 않습니다." if old else ""
     if new and QMessageBox.question(
             parent, "새 파일 삭제",
-            f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?\n\n{names}") != yes:
-        new = []
+            f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?{keep}\n\n{names}") != yes:
+        return []
     return old + new
 
 
@@ -1709,6 +1710,8 @@ class RepoPanel(QWidget):
             self._load_tab()
 
     def set_repo(self, repo: Path | None) -> None:
+        if repo != self.repo and self.pull_btn.isEnabled():  # 하는 중인 pull·push 의 글은 끝날 때까지 둔다
+            self.busy.setText("")
         self.repo = repo
         self.stack.setCurrentIndex(1 if repo else 0)
         if repo:
@@ -1772,5 +1775,5 @@ class RepoPanel(QWidget):
             self.conflictRequested.emit(repo, None, False)
         elif result.outcome is not Outcome.SUCCESS:
             warn(self, f"{repo.name}: {result.outcome.value}", result.detail)
-        else:
+        elif repo == self.repo:
             self.busy.setText(result.detail)

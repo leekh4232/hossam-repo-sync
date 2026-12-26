@@ -26,6 +26,20 @@ BADGES = Qt.ItemDataRole.UserRole + 1  # [(글자, 색)] — BadgeDelegate 가 �
 class BadgeDelegate(QStyledItemDelegate):
     """칸의 글자 대신 색 배지를 그린다."""
 
+    @staticmethod
+    def _font(base: QFont) -> QFont:
+        font = QFont(base)
+        font.setPointSizeF(max(font.pointSizeF() - 1, 8))
+        font.setWeight(QFont.Weight.DemiBold)
+        return font
+
+    def sizeHint(self, option, index):
+        """배지를 모두 그릴 수 있는 너비. 칸 너비를 내용에 맞출 때 쓴다."""
+        size = super().sizeHint(option, index)
+        metrics = QFontMetrics(self._font(option.font))
+        size.setWidth(6 + sum(metrics.horizontalAdvance(text) + 24 for text, _color in index.data(BADGES) or []))
+        return size
+
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
@@ -33,9 +47,7 @@ class BadgeDelegate(QStyledItemDelegate):
         style = opt.widget.style() if opt.widget else None
         if style:
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
-        font = QFont(opt.font)
-        font.setPointSizeF(max(font.pointSizeF() - 1, 8))
-        font.setWeight(QFont.Weight.DemiBold)
+        font = self._font(opt.font)
         metrics = QFontMetrics(font)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

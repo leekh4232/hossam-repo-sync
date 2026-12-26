@@ -137,10 +137,11 @@ class Explorer(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["이름", "상태", "↑↓"])
         self.tree.setObjectName("flat")
-        self.tree.setColumnWidth(0, 250)
         head = self.tree.header()
         head.setStretchLastSection(False)
-        head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        # 상태 배지가 잘리지 않게 상태 칸을 내용에 맞추고, 남는 너비를 이름이 쓴다
+        head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        head.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         head.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         head.resizeSection(2, 52)
         head.model().setHeaderData(2, Qt.Orientation.Horizontal, "올릴 것(↑) · 받을 것(↓)", Qt.ItemDataRole.ToolTipRole)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QLibraryInfo, QTimer, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from .core import settings
@@ -19,12 +19,21 @@ def isolate_children() -> None:
         os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
 
 
+def use_korean(app: QApplication) -> None:
+    """Qt 가 스스로 넣는 글(확인 창의 「예」「취소」 단추, 글 칸의 오른쪽 클릭 메뉴 등)을 한국어로 바꾼다."""
+    translator = QTranslator(app)
+    translator.load("qtbase_ko", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath))
+    app.installTranslator(translator)
+
+
 def main() -> int:
     isolate_children()
     from . import cli
 
     # 명령(status, sync, mcp …)으로 부르면 창을 띄우지 않고 명령줄로 처리한다. 앱 이름 바꾸기·중복 실행 막기도 거치지 않는다
-    if len(sys.argv) > 1 and sys.argv[1] in (*cli.COMMANDS, "-h", "--help"):
+    # 없는 명령도 명령줄이 잘못 부름으로 알린다. 실행 파일에 폴더를 끌어다 놓으면 오는 절대 경로는 예전처럼 창을 연다
+    first = sys.argv[1] if len(sys.argv) > 1 else "-"
+    if first in ("-h", "--help") or not (first.startswith("-") or os.path.isabs(first)):
         return cli.main(sys.argv[1:])
     from .core import appname
 
@@ -33,6 +42,7 @@ def main() -> int:
         return 0
     app = QApplication(sys.argv)
     app.setApplicationName("Hossam Repo Sync")
+    use_korean(app)
     if sys.platform == "win32":
         # 작업 표시줄이 파이썬이 아니라 이 프로그램의 아이콘으로 묶어 보여 주게 한다
         import ctypes

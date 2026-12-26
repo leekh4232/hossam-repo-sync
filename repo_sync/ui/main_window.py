@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
         split.setChildrenCollapsible(False)
         split.addWidget(self.explorer)
         split.addWidget(self.panel)
-        split.setSizes([440, 920])
+        split.setSizes([480, 880])
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.setContentsMargins(16, 14, 16, 4)
