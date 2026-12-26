@@ -8,13 +8,16 @@ from PySide6.QtCore import QLibraryInfo, QTimer, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from .core import settings
+from .core.proc import forget_outer_repo
 
 
 def isolate_children() -> None:
     """이 프로그램이 띄운 Claude·터미널·VS Code 가 다시 띄운 이 실행 파일(hrs MCP 서버, 명령줄)이 이 프로세스의
     임시 폴더(윈도우의 _MEI…)를 함께 쓰지 않게 한다. 함께 쓰면 업데이트로 이 프로그램이 끝나 폴더가 지워질 때
     …\\base_library.zip 을 못 찾아 깨진다. os.startfile·Qt 처럼 환경을 따로 줄 수 없는 경로가 있어 이 프로세스 환경에 넣는다.
+    같은 까닭으로, 다른 저장소를 가리키는 git 환경 변수도 여기서 지운다.
     """
+    forget_outer_repo(os.environ)
     if getattr(sys, "frozen", False):
         os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
 
