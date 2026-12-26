@@ -42,7 +42,8 @@ def record(action: str, result, auto: bool = False, now: datetime | None = None)
 def load() -> list[Entry]:
     """기록 전체, 최신이 먼저."""
     try:
-        lines = _file().read_text(encoding="utf-8").splitlines()
+        # splitlines 는 글에 든 U+2028 등에서도 줄을 나눠 그 기록을 깨뜨린다
+        lines = _file().read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
         return []
     out = []

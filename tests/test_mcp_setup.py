@@ -79,3 +79,41 @@ def test_failed_command_reports_its_message(monkeypatch, tmp_path):
         assert "already exists" in str(e)
     else:
         raise AssertionError("실패를 알려야 함")
+
+
+def test_failed_add_restores_the_previous_registration(monkeypatch, tmp_path):
+    """나-38. 다시 등록하다 추가가 실패하면 전에 되던 등록을 되돌린다."""
+    import pytest
+    tools = fake_tools(monkeypatch, tmp_path)
+    folder = tmp_path / "home" / ".codex"
+    folder.mkdir(parents=True)
+    (folder / "config.toml").write_text('[mcp_servers.hrs]\ncommand = "/old/path"\nargs = ["mcp"]\n')
+    calls = []
+
+    class Done:
+        def __init__(self, code):
+            self.returncode, self.stdout, self.stderr = code, "", "add 실패" if code else ""
+
+    monkeypatch.setattr(M, "_run", lambda t, args: calls.append(args) or Done(int(APP in args)))
+    target = M.Target(tools[1], "Codex (기본)", folder, False, "/bin/codex", M.DIFFERENT)
+    with pytest.raises(RuntimeError, match="add 실패") as e:
+        M.register(target, APP)
+    assert calls[-1] == ["mcp", "add", "hrs", "--", "/old/path", "mcp"] and "되돌려" in str(e.value)
+    monkeypatch.setattr(M, "_run", lambda t, args: Done(int("add" in args)))
+    with pytest.raises(RuntimeError, match="되돌리지 못"):
+        M.register(target, APP)
+
+
+def test_unexpected_config_shapes_are_unreadable(monkeypatch, tmp_path):
+    """나-39. 설정 파일의 모양이 뜻밖이어도 등록 창이 열린다."""
+    fake_tools(monkeypatch, tmp_path)
+    (tmp_path / "home" / ".claude").mkdir(parents=True)
+    (tmp_path / "home" / ".codex").mkdir(parents=True)
+    path = tmp_path / "home" / ".claude.json"
+
+    def state():
+        return next(t.state for t in M.find_targets(APP) if t.tool.key == "claude")
+    for text, expected in (("[]", M.UNREADABLE), ('{"mcpServers": [1]}', M.UNREADABLE), ('{"mcpServers": null}', M.MISSING),
+                           ('{"mcpServers": {"hrs": {"command": "x", "args": 5}}}', M.DIFFERENT)):
+        path.write_text(text)
+        assert state() == expected, text

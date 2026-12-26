@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from contextlib import contextmanager
@@ -20,27 +21,30 @@ class Busy(Exception):
     """다른 곳에서 이 저장소를 작업하는 중."""
 
 
-def _try_lock(fd: int) -> bool:
+def _try_lock(fd: int) -> bool | None:
+    """잠갔으면 True, 다른 곳에서 잠갔으면 False, 잠금이 없는 디스크(일부 네트워크 드라이브)면 None."""
     if sys.platform == "win32":
         import msvcrt
         try:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             return True
-        except OSError:
-            return False
+        except OSError as e:
+            return False if e.errno in (errno.EACCES, errno.EDEADLK) else None
     import fcntl
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except BlockingIOError:
         return False
+    except OSError:
+        return None
 
 
 @contextmanager
 def repo_lock(repo: Path | str):
     """블록이 도는 동안 저장소를 잠근다. 이미 잠겨 있으면 기다리지 않고 Busy 를 낸다.
 
-    .git 폴더를 찾지 못하면(저장소가 아님 등) 잠그지 않고 그대로 진행한다. 그 오류는 뒤의 git 명령이 알린다.
+    .git 폴더를 찾지 못하거나(저장소가 아님 등) 디스크에 잠금 기능이 없으면 잠그지 않고 그대로 진행한다. 그 오류는 뒤의 git 명령이 알린다.
     """
     try:
         path = git_dir(repo) / LOCK_FILE
@@ -51,7 +55,7 @@ def repo_lock(repo: Path | str):
     locked = False
     try:
         locked = _try_lock(fd)
-        if not locked:
+        if locked is False:
             raise Busy("다른 곳(창 또는 명령줄)에서 이 저장소를 작업하는 중")
         yield
     finally:

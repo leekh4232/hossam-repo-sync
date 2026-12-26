@@ -39,12 +39,16 @@ class Tool:
             path = (Path.home() if folder == self.default_dir else folder) / ".claude.json"
             if not path.exists():
                 return None
-            entry = (json.loads(path.read_text(encoding="utf-8")).get("mcpServers") or {}).get(NAME)
+            data, key = json.loads(path.read_text(encoding="utf-8")), "mcpServers"
         else:
             path = folder / "config.toml"
             if not path.exists():
                 return None
-            entry = (tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers") or {}).get(NAME)
+            data, key = tomllib.loads(path.read_text(encoding="utf-8")), "mcp_servers"
+        servers = (data.get(key) or {}) if isinstance(data, dict) else None
+        if not isinstance(servers, dict):
+            raise ValueError("뜻밖의 모양")
+        entry = servers.get(NAME)
         return entry if isinstance(entry, dict) else None
 
 
@@ -108,6 +112,11 @@ def _search_path() -> str:
     return os.pathsep.join(parts + [str(p) for p in extra if str(p) not in parts])
 
 
+def _args(entry: dict) -> list[str]:
+    args = entry.get("args")
+    return [str(a) for a in args] if isinstance(args, list) else []
+
+
 def _state(tool: Tool, folder: Path, command: str | None) -> tuple[str, str]:
     try:
         entry = tool.read(folder)
@@ -115,8 +124,8 @@ def _state(tool: Tool, folder: Path, command: str | None) -> tuple[str, str]:
         return UNREADABLE, f"설정 파일을 읽지 못함: {e}"
     if entry is None:
         return MISSING, ""
-    now = " ".join([str(entry.get("command", ""))] + [str(a) for a in entry.get("args") or []])
-    if command and entry.get("command") == command and list(entry.get("args") or []) == ["mcp"]:
+    now = " ".join([str(entry.get("command", "")), *_args(entry)])
+    if command and entry.get("command") == command and _args(entry) == ["mcp"]:
         return REGISTERED, now
     return DIFFERENT, now
 
@@ -163,12 +172,29 @@ def _check(target: Target, args: list[str]) -> None:
 
 
 def register(target: Target, command: str) -> None:
-    """hrs 를 지금 실행 파일로 등록한다. 다른 경로로 등록돼 있으면 풀고 다시 등록한다. 실패하면 RuntimeError."""
+    """hrs 를 지금 실행 파일로 등록한다. 다른 경로로 등록돼 있으면 풀고 다시 등록한다. 실패하면 RuntimeError.
+
+    푼 뒤 등록에 실패하면 전에 되던 등록이 없어지지 않게 되돌린다.
+    """
     if target.program is None or not target.usable:
         raise RuntimeError(target.detail or "등록할 수 없는 대상")
+    before = None
     if target.state in (DIFFERENT, REGISTERED):
+        try:
+            before = target.tool.read(target.folder)
+        except (OSError, ValueError):
+            pass  # 되돌릴 것을 모를 뿐, 등록은 그대로 해 본다
         _check(target, list(target.tool.remove))
-    _check(target, [*target.tool.add, "--", command, "mcp"])
+    try:
+        _check(target, [*target.tool.add, "--", command, "mcp"])
+    except RuntimeError as e:
+        if not before or not before.get("command"):
+            raise
+        try:
+            _check(target, [*target.tool.add, "--", str(before["command"]), *_args(before)])
+        except RuntimeError:
+            raise RuntimeError(f"{e}\n이전 등록({before['command']})도 되돌리지 못해 지금은 등록이 없습니다.") from e
+        raise RuntimeError(f"{e}\n이전 등록({before['command']})으로 되돌려 두었습니다.") from e
 
 
 def unregister(target: Target) -> None:

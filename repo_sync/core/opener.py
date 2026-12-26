@@ -8,37 +8,48 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from . import claude
 from . import github as GH
 from .proc import build_env
 
 REVEAL_LABEL = {"darwin": "Finder 에서 열기", "win32": "탐색기에서 열기"}.get(sys.platform, "파일 관리자에서 열기")
 
 
-def _spawn(args: list[str]) -> None:
+def _spawn(args: list[str] | str, cwd: Path | None = None) -> None:
     kwargs = {}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    subprocess.Popen(args, env=build_env(), stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+    if sys.platform == "win32" and args[0] == "cmd":
+        # 새 콘솔 창에서 입력을 받아야 하므로 표준 입출력을 막지 않는다
+        kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+    else:
+        kwargs["stdin"] = kwargs["stdout"] = kwargs["stderr"] = subprocess.DEVNULL
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    subprocess.Popen(args, cwd=cwd, env=build_env(), **kwargs)
 
 
-def reveal_command(path: Path, platform: str = sys.platform) -> list[str]:
+def _which(name: str) -> str | None:
+    """Finder 에서 켠 맥 앱의 짧은 PATH 밖(Homebrew 등)까지 찾는다."""
+    return shutil.which(name, path=build_env().get("PATH"))
+
+
+def reveal_command(path: Path, platform: str = sys.platform) -> list[str] | str:
     """파일 관리자에서 그 항목을 고른 채로 여는 명령."""
     if platform == "darwin":
         return ["open", "-R", str(path)]
     if platform == "win32":
-        return ["explorer", f"/select,{path}"]
+        return f'explorer /select,"{path}"'  # 경로만 따옴표로 묶어야 쉼표·공백이 든 경로도 하나로 읽힌다
     return ["xdg-open", str(path if path.is_dir() else path.parent)]
 
 
 def terminal_command(folder: Path, platform: str = sys.platform) -> list[str]:
-    """그 폴더에서 터미널을 여는 명령."""
+    """그 폴더에서 터미널을 여는 명령. 폴더를 작업 폴더(cwd)로 두고 실행한다.
+
+    윈도우에서는 폴더 이름을 명령에 넣지 않는다. cmd 와 wt 가 이름에 든 & % ; 를 명령으로 풀기 때문이다.
+    """
     if platform == "darwin":
         return ["open", "-a", "Terminal", str(folder)]
     if platform == "win32":
-        if shutil.which("wt"):
-            return ["wt", "-d", str(folder)]
-        return ["cmd", "/c", "start", "", "/D", str(folder), "cmd"]
+        return ["wt", "-d", "."] if shutil.which("wt") else ["cmd"]
     return ["x-terminal-emulator", f"--working-directory={folder}"]
 
 
@@ -48,7 +59,8 @@ def reveal(path: Path) -> None:
 
 def open_terminal(path: Path) -> None:
     path = Path(path)
-    _spawn(terminal_command(path if path.is_dir() else path.parent))
+    folder = path if path.is_dir() else path.parent
+    _spawn(terminal_command(folder), cwd=folder)
 
 
 def vscode_command(folder: Path, platform: str = sys.platform) -> list[str] | None:
@@ -59,14 +71,14 @@ def vscode_command(folder: Path, platform: str = sys.platform) -> list[str] | No
                 return ["open", "-a", str(apps / "Visual Studio Code.app"), str(folder)]
     if platform == "win32":
         # code.cmd 는 cmd 창을 거치므로, 옆에 있는 Code.exe 를 바로 띄운다
-        found = [Path(p).parent.parent / "Code.exe" for p in [shutil.which("code")] if p]
+        found = [Path(p).parent.parent / "Code.exe" for p in [_which("code")] if p]
         found += [Path(os.environ.get(k, "")) / sub / "Microsoft VS Code" / "Code.exe"
                   for k, sub in (("LOCALAPPDATA", "Programs"), ("ProgramFiles", ""), ("ProgramFiles(x86)", ""))
                   if os.environ.get(k)]
         for exe in found:
             if exe.is_file():
                 return [str(exe), str(folder)]
-    code = shutil.which("code")
+    code = _which("code")
     return [code, str(folder)] if code else None
 
 
@@ -90,15 +102,13 @@ def claude_desktop_url(folder: Path) -> str:
 
 
 def claude_terminal_command(folder: Path, platform: str = sys.platform) -> list[str]:
-    """그 폴더에서 터미널을 열고 claude 를 실행하는 명령."""
+    """그 폴더에서 터미널을 열고 claude 를 실행하는 명령. terminal_command 처럼 폴더를 작업 폴더로 두고 실행한다."""
     if platform == "darwin":
         script = f"cd {_sh_quote(str(folder))} && claude"
         return ["osascript", "-e", f'tell application "Terminal" to do script "{_as_quote(script)}"',
                 "-e", 'tell application "Terminal" to activate']
     if platform == "win32":
-        if shutil.which("wt"):
-            return ["wt", "-d", str(folder), "cmd", "/k", "claude"]
-        return ["cmd", "/c", "start", "", "/D", str(folder), "cmd", "/k", "claude"]
+        return [*terminal_command(folder, platform), *(["cmd"] if shutil.which("wt") else []), "/k", "claude"]
     return ["x-terminal-emulator", f"--working-directory={folder}", "-e", "claude"]
 
 
@@ -111,8 +121,7 @@ def _as_quote(text: str) -> str:
 
 
 def claude_cli_installed() -> bool:
-    return bool(shutil.which("claude") or (Path.home() / ".local" / "bin" / ("claude.exe" if sys.platform == "win32"
-                                                                             else "claude")).is_file())
+    return claude.find() is not None
 
 
 def open_vscode(path: Path) -> bool:
@@ -136,7 +145,7 @@ def open_claude(path: Path) -> str:
         else:
             _spawn(["open", url])
         return "desktop"
-    _spawn(claude_terminal_command(folder))
+    _spawn(claude_terminal_command(folder), cwd=folder)
     return "terminal"
 
 

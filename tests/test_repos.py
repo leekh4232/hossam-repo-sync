@@ -54,3 +54,23 @@ def test_register_and_unregister_keep_files(tmp_path):
     config.groups.append(R.Group("g", [str(R.real(repo))]))
     config.unregister(repo)
     assert config.repos == [] and config.groups[0].repos == [] and repo.is_dir()
+
+
+def test_same_folder_written_differently_is_one_repo(tmp_path):
+    """나-14. 대소문자나 한글 조합 방식만 다른 경로는 같은 저장소다(그렇게 구분하는 디스크에서는 다른 폴더다)."""
+    import unicodedata
+
+    import pytest
+    from repo_sync import tools
+    repo = _init(tmp_path / "한글Repo")
+    other = tmp_path / unicodedata.normalize("NFD", "한글rEPO")
+    if not other.exists():
+        pytest.skip("이름의 대소문자·조합 방식을 구분하는 디스크")
+    config = R.Config()
+    assert config.register(repo) is None and config.register(other) == "이미 관리 대상임"
+    config.add_repo(other)
+    assert config.repos == [R.real(repo)]
+    config.repos.append(other)  # 예전 판에서 이미 두 번 등록된 경우
+    assert config.managed() == [R.real(repo)]
+    config.repos.pop()
+    assert tools._find_one(config.repos, str(other)) == R.real(repo)

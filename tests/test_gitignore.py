@@ -55,3 +55,21 @@ def test_browse_patterns(tmp_path):
     assert GI.folder_pattern("docs/build") == "/docs/build/"
     assert GI.relative(tmp_path, tmp_path) is None
     assert GI.relative(tmp_path / "repo", tmp_path / "other" / "a.txt") is None
+
+
+def test_choices_for_one_file_keep_special_names_literal(tmp_path):
+    """나-15. 이름에 대괄호가 든 폴더·확장자도 고른 것만 무시된다."""
+    from conftest import g, write
+    from repo_sync.core import git as G
+    g(tmp_path, "init", "-q")
+    names = ["app/[id]/a.txt", "app/i/a.txt", "x.[ab]", "x.a"]
+    for name in names:
+        write(tmp_path, name, "x\n")
+    file, _ext, folder = [p for _t, p in G.ignore_choices("app/[id]/a.txt")]
+    ext = G.ignore_choices("x.[ab]")[1][1]
+
+    def ignored():
+        return set(g(tmp_path, "ls-files", "-o", "-i", "--exclude-standard").splitlines())
+    for pattern, expected in ((file, {names[0]}), (folder, {names[0]}), (ext, {names[2]})):
+        (tmp_path / ".gitignore").write_text(pattern + "\n")
+        assert ignored() == expected, pattern

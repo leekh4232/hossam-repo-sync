@@ -1,6 +1,7 @@
 """새 저장소 만들기."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from . import github
@@ -41,17 +42,28 @@ def create_local(home: Path | str, name: str, readme: bool, gitignore: bool,
     if path.exists():
         raise GitError(f"이미 있는 폴더입니다: {path}")
     path.mkdir(parents=True)
-    git(path, "init", "-q", "-b", "main")
-    if readme:
-        body = f"# {name}\n" + (f"\n{description.strip()}\n" if description.strip() else "")
-        (path / "README.md").write_text(body, encoding="utf-8")
-    if gitignore:
-        (path / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     committed = readme or gitignore
-    if committed:
-        git(path, "add", "-A")
-        git(path, "commit", "-q", "-m", "Initial commit")
+    try:
+        git(path, "init", "-q", "-b", "main")
+        if readme:
+            body = f"# {name}\n" + (f"\n{description.strip()}\n" if description.strip() else "")
+            (path / "README.md").write_text(body, encoding="utf-8")
+        if gitignore:
+            (path / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
+        if committed:
+            git(path, "add", "-A")
+            git(path, "commit", "-q", "-m", "Initial commit")
+    except (GitError, OSError):
+        _discard_new(path)
+        raise
     return path, committed
+
+
+def _discard_new(path: Path) -> None:
+    """만들다 실패한 새 폴더를 치운다. 남겨 두면 등록도 되지 않고 같은 이름으로 다시 만들 수도 없다."""
+    for p in path.rglob("*"):
+        p.chmod(0o700)  # 윈도우는 읽기 전용인 git 객체 파일을 지우지 못한다
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def create_repo(home: Path | str, name: str, readme: bool, gitignore: bool, *,

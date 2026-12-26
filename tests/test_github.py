@@ -273,3 +273,15 @@ def test_actions_run_list_detail_and_rerun(monkeypatch):
     gh.fail = "HTTP 403"
     with pytest.raises(GH.GitHubError):
         GH.run_list("me/site")
+
+
+def test_failed_create_leaves_nothing_behind(tmp_path, monkeypatch):
+    """나-19. 첫 커밋까지 가지 못하면 만든 폴더를 치워 같은 이름으로 다시 만들 수 있다."""
+    config = tmp_path / "gitconfig"
+    config.write_text("[user]\n\tuseConfigOnly = true\n")
+    with monkeypatch.context() as m:
+        m.setenv("GIT_CONFIG_GLOBAL", str(config))
+        with pytest.raises(GitError):
+            C.create_local(tmp_path, "새것", readme=True, gitignore=True)
+        assert not (tmp_path / "새것").exists()
+    assert C.create_local(tmp_path, "새것", readme=True, gitignore=True)[1]

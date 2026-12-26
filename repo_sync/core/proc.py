@@ -59,8 +59,13 @@ def run(args: list[str], cwd: str | None = None, input: bytes | None = None,
             return _run_streaming(args, on_err, timeout, cwd=cwd, env=build_env(env), **kwargs)
         p = subprocess.run(args, cwd=cwd, input=input, capture_output=True,
                            timeout=timeout, env=build_env(env), **kwargs)
-    except FileNotFoundError:
-        return Result(127, b"", f"{args[0]} 명령을 찾을 수 없습니다")
+    except OSError as e:
+        # 작업 폴더가 없을 때도 명령이 없을 때와 같은 오류가 난다
+        if cwd is not None and not os.path.isdir(cwd):
+            return Result(127, b"", f"폴더가 없습니다: {cwd}")
+        if isinstance(e, FileNotFoundError):
+            return Result(127, b"", f"{args[0]} 명령을 찾을 수 없습니다")
+        return Result(126, b"", f"{args[0]} 명령을 실행하지 못했습니다: {e}")
     except subprocess.TimeoutExpired:
         return Result(124, b"", f"{args[0]} 명령이 {int(timeout or 0)}초 안에 끝나지 않았습니다")
     return Result(p.returncode, p.stdout, p.stderr.decode("utf-8", errors="replace"))

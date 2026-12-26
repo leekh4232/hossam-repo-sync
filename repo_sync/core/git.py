@@ -274,7 +274,7 @@ def get_status(repo: Path | str) -> RepoStatus:
             st.behind_files = _changed_files(repo, f"HEAD...{st.upstream}")
         st.ignored_tracked = ignored_tracked(repo)
         return st
-    except GitError as e:
+    except (GitError, OSError) as e:
         return RepoStatus(path=repo, error=str(e))
 
 
@@ -723,11 +723,11 @@ def ignore_choices(path: str) -> list[tuple[str, str]]:
     name = path.rsplit("/", 1)[-1]
     out = [(f"이 파일 무시 ({path})", gitignore.file_pattern("", path))]
     if "." in name.strip("."):
-        ext = name.rsplit(".", 1)[1]
-        out.append((f"이 확장자 모두 무시 (*.{ext})", f"*.{ext}"))
+        ext = gitignore.extension(path)
+        out.append((f"이 확장자 모두 무시 (*.{ext})", gitignore.browse_pattern(path, every_ext=True, here_only=False)))
     if "/" in path:
         folder = path.rsplit("/", 1)[0]
-        out.append((f"이 폴더 무시 ({folder}/)", f"/{folder}/"))
+        out.append((f"이 폴더 무시 ({folder}/)", gitignore.folder_pattern(folder)))
     return out
 
 

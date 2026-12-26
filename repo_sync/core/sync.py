@@ -521,7 +521,10 @@ def pull_repo(repo: Path | str) -> SyncResult:
     repo = Path(repo)
     steps: list[str] = []
     try:
-        reason = skip_reason(get_status(repo))
+        st = get_status(repo)
+        if st.error:
+            return SyncResult(repo, Outcome.FAILED, st.error)
+        reason = skip_reason(st)
         if reason:
             return SyncResult(repo, Outcome.SKIPPED, reason)
         stopped = submodule_blocker(repo, repo, secrets=False) or _fetch_and_pull(repo, None, steps)
@@ -540,6 +543,8 @@ def push_repo(repo: Path | str) -> SyncResult:
     try:
         with lock.repo_lock(repo):
             st = get_status(repo)
+            if st.error:
+                return SyncResult(repo, Outcome.FAILED, st.error)
             if st.branch is None:
                 return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
             stopped = (submodule_blocker(repo, repo, secrets=False)
@@ -637,6 +642,8 @@ def run_action(repo: Path | str, action: str, message: str, auto: bool = False) 
             result = jobs[action]()
     except lock.Busy as e:
         result = SyncResult(Path(repo), Outcome.SKIPPED, str(e))
+    except OSError as e:  # 권한 등으로 접근할 수 없는 저장소 하나가 함께 하던 나머지까지 멈추지 않게 한다
+        result = SyncResult(Path(repo), Outcome.FAILED, str(e))
     journal.record(ACTIONS[action][0], result, auto)
     return result
 
@@ -784,7 +791,7 @@ def check_repo(repo: Path | str, fetch: bool = True) -> Check:
         changes = _own_changes(repo, st)
     except _FetchFailed as e:
         return Check(repo, "unknown", f"서브모듈 {e} 원격 확인(fetch) 실패", st)
-    except GitError as e:
+    except (GitError, OSError) as e:
         return Check(repo, "unknown", f"상태를 읽지 못함: {e}", st)
     parts = []
     if changes:

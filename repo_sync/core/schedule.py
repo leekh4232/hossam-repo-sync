@@ -70,5 +70,7 @@ def sync_due(a: Automation, prev: datetime, now: datetime) -> bool:
     if a.sync_mode == "daily":
         at = datetime.strptime(a.sync_time, "%H:%M").time()
         due = datetime.combine(now.date(), at)
+        if due > now:
+            due -= timedelta(days=1)  # 오늘 회차 전이면 어제 회차를 본다. 자정을 넘겨 확인해도 놓치지 않는다
         return prev < due <= now
     return False

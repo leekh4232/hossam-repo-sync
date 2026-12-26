@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -386,10 +388,26 @@ def test_open_outside_commands(tmp_path):
     f = tmp_path / "a.txt"
     f.write_text("x")
     assert opener.reveal_command(f, "darwin") == ["open", "-R", str(f)]
-    assert opener.reveal_command(f, "win32") == ["explorer", f"/select,{f}"]
+    assert opener.reveal_command(f, "win32") == f'explorer /select,"{f}"'  # 의-3. 쉼표·공백이 든 경로도 하나로 읽힌다
     assert opener.reveal_command(f, "linux") == ["xdg-open", str(tmp_path)]
     assert opener.terminal_command(tmp_path, "darwin") == ["open", "-a", "Terminal", str(tmp_path)]
-    assert opener.terminal_command(tmp_path, "win32")[-1] in (str(tmp_path), "cmd")
+
+
+def test_windows_terminal_never_parses_the_folder_name(tmp_path, monkeypatch):
+    """의-1·의-2. 폴더 이름은 명령에 넣지 않고 작업 폴더로만 넘긴다. cmd 와 wt 가 이름의 & % ; 를 풀지 못하게 한다."""
+    from repo_sync.core import opener
+    folder = tmp_path / "a&b;%PATH%"
+    folder.mkdir()
+    for wt in ("wt.exe", None):
+        monkeypatch.setattr(opener.shutil, "which", lambda name, path=None: wt)
+        for command in (opener.terminal_command(folder, "win32"), opener.claude_terminal_command(folder, "win32")):
+            assert not any("a&b" in part for part in command)
+    started = []
+    monkeypatch.setattr(opener, "_spawn", lambda args, **kw: started.append(kw["cwd"]))
+    monkeypatch.setattr(opener, "claude_desktop_installed", lambda: False)
+    opener.open_terminal(folder)
+    opener.open_claude(folder)
+    assert started == [folder, folder]
 
 
 def test_open_in_vscode_and_claude_commands(tmp_path, monkeypatch):
@@ -400,7 +418,7 @@ def test_open_in_vscode_and_claude_commands(tmp_path, monkeypatch):
     assert opener.claude_terminal_command(tmp_path, "linux")[-2:] == ["-e", "claude"]
     mac = opener.claude_terminal_command(Path("/Users/me/it's"), "darwin")
     assert mac[0] == "osascript" and "it'\\\\''s" in mac[2] and mac[2].endswith('&& claude"')
-    monkeypatch.setattr(opener.shutil, "which", lambda name: None)
+    monkeypatch.setattr(opener.shutil, "which", lambda name, path=None: None)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert opener.vscode_command(tmp_path, "linux") is None  # 설치되어 있지 않다
     exe = tmp_path / "Programs" / "Microsoft VS Code" / "Code.exe"
@@ -416,3 +434,61 @@ def test_github_url_from_origin(world):
     g(world.mine, "remote", "set-url", "origin", "git@github.com:me/my-repo.git")
     assert opener.github_url(world.mine) == "https://github.com/me/my-repo"
 
+
+def test_opener_finds_commands_beyond_the_short_app_path(tmp_path, monkeypatch):
+    """나-37. Finder 로 켠 앱의 짧은 PATH 밖(Homebrew 등)에 있는 claude 와 code 도 찾는다."""
+    from repo_sync.core import opener, proc
+    for name in ("claude", "code", "claude.exe", "code.exe"):
+        (tmp_path / name).write_text("#!/bin/sh\n")
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setattr(proc.sys, "platform", "darwin")
+    monkeypatch.setattr(proc, "_MAC_EXTRA_PATHS", [str(tmp_path)])
+    assert opener.claude_cli_installed()
+    assert opener.vscode_command(tmp_path, "linux")[0].startswith(str(tmp_path))
+
+
+def test_missing_folder_is_named_as_the_reason(tmp_path):
+    """나-18. 폴더가 없어진 저장소를 git 이 없다거나 분리된 HEAD 라고 하지 않는다."""
+    from repo_sync.core import sync as S
+    gone = tmp_path / "gone"
+    assert "폴더가 없습니다" in G.get_status(gone).error
+    for action in S.ACTIONS:
+        assert "폴더가 없습니다" in S.run_action(gone, action, "m").detail, action
+    assert "폴더가 없습니다" in S.push_repo(gone).detail
+    from repo_sync.core import proc
+    assert "명령을 찾을 수 없습니다" in proc.run(["no-such-command"], cwd=str(tmp_path)).err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="권한 비트를 쓰는 시험")
+def test_one_unreadable_repo_does_not_stop_the_others(world):
+    """나-8. 접근할 수 없는 저장소는 그 저장소만 실패로 알리고 나머지는 계속한다."""
+    from repo_sync.core import repos as R, sync as S
+    locked = world.home / "locked"
+    g(world.home, "clone", "-q", str(world.remote), str(locked))
+    locked.chmod(0)
+    try:
+        repos = R.Config([locked, world.mine]).managed()
+        assert repos == [locked, world.mine]
+        assert [c.state for c in S.check_all(repos)] == ["unknown", "clean"]
+        assert [r.outcome for r in S.sync_all(repos)] == [S.Outcome.FAILED, S.Outcome.SUCCESS]
+        assert [bool(G.get_status(r).error) for r in repos] == [True, False]
+    finally:
+        locked.chmod(0o755)
+
+
+def test_lock_is_skipped_where_the_disk_has_none(world, monkeypatch):
+    """의-12. 파일 잠금이 없는 디스크(일부 네트워크 드라이브)에서도 작업은 한다."""
+    import errno
+    from repo_sync.core import lock
+
+    def refuse(*_a):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+    if sys.platform == "win32":
+        import msvcrt
+        monkeypatch.setattr(msvcrt, "locking", refuse)
+    else:
+        import fcntl
+        monkeypatch.setattr(fcntl, "flock", refuse)
+    with lock.repo_lock(world.mine):
+        pass

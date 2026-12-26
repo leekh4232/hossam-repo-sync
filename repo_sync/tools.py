@@ -56,7 +56,7 @@ def _find_one(repos: list[Path], n: str) -> Path:
     p = Path(n).expanduser()
     if not found and (p.is_absolute() or p.exists()):
         target = R.real(p)
-        found = [r for r in repos if R.real(r) == target]
+        found = [r for r in repos if R.same(R.real(r), target)]
     if not found:
         raise ToolError(f"관리 대상에 없는 저장소: {n}")
     if len(found) > 1:

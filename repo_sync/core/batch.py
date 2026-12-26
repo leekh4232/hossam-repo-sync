@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -42,7 +43,7 @@ def _keys(repo: Path) -> set[str]:
     keys = {"dir:" + str(common.resolve())}
     remotes = [_url_key(u) for u in _config_values(repo, r"^remote\..*\.url$")]
     keys |= {"url:" + u for u in remotes}
-    if (repo / ".gitmodules").is_file():
+    if os.path.isfile(repo / ".gitmodules"):  # 접근할 수 없는 저장소면 거짓. 오류는 그 저장소의 작업이 알린다
         for url in _config_values(repo, r"^submodule\..*\.url$", "-f", ".gitmodules"):
             if url.startswith(("./", "../")):  # 상위 저장소의 원격을 기준으로 한 주소
                 if not remotes:

@@ -121,3 +121,21 @@ def test_autostart_refresh_updates_old_path(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "executable", new)
     autostart.refresh()
     assert new in autostart._file().read_text(encoding="utf-8")
+
+
+def test_daily_schedule_is_not_missed_around_midnight():
+    """나-35. 예약 시각을 지난 뒤 자정을 넘겨 확인해도(잠자기, 열린 창) 그 회차를 한 번 한다."""
+    late = schedule.Automation(sync_mode="daily", sync_time="23:50")
+    t = lambda day, h, m=0: datetime(2026, 12, day, h, m)
+    assert schedule.sync_due(late, t(8, 23, 40), t(9, 0, 10))
+    assert not schedule.sync_due(late, t(9, 0, 10), t(9, 0, 11))
+    assert not schedule.sync_due(late, t(8, 23, 55), t(9, 0, 10))  # 그 시각이 지난 뒤에 켰다
+
+
+def test_journal_survives_broken_bytes_and_line_separators(world):
+    """나-17. 깨진 바이트는 그 줄만 건너뛰고, 줄 구분 문자(U+2028)가 든 기록은 잃지 않는다."""
+    journal.record("동기화", S.SyncResult(world.mine, S.Outcome.FAILED, "앞\u2028뒤\x85끝"))
+    with (settings.config_dir() / "journal.jsonl").open("ab") as f:
+        f.write(b'{"time": "\xec\x95\n')
+    journal.record("Pull", S.SyncResult(world.mine, S.Outcome.SUCCESS, "최신"))
+    assert [e.detail for e in journal.load()] == ["최신", "앞\u2028뒤\x85끝"]

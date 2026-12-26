@@ -24,6 +24,14 @@ def real(path: Path | str) -> Path:
     return Path(path).expanduser().resolve()
 
 
+def same(a: Path, b: Path) -> bool:
+    """같은 폴더인지. 맥·윈도우에서는 대소문자나 한글 조합 방식(NFC·NFD)만 다른 경로도 같은 폴더다."""
+    try:
+        return a == b or a.samefile(b)
+    except OSError:
+        return False  # 하나라도 폴더가 없으면 글자로만 견준다
+
+
 def has_git(repo: Path) -> bool:
     """폴더에 .git 이 있는지. 권한이 없어 볼 수 없으면 있는 것으로 보아, 말없이 빠지지 않고 그 저장소의 실패로 알려지게 한다."""
     try:
@@ -69,9 +77,12 @@ class Config:
 
     # ---------------------------------------------------------------- 등록한 저장소
 
+    def _has(self, p: Path) -> bool:
+        return any(same(p, r) for r in self.repos)
+
     def add_repo(self, path: Path | str) -> None:
         p = real(path)
-        if p not in self.repos:
+        if not self._has(p):
             self.repos.append(p)
 
     def register(self, path: Path) -> str | None:
@@ -81,7 +92,7 @@ class Config:
             return "폴더가 아님"
         if not (p / ".git").exists():
             return "Git 저장소(맨 위 폴더)가 아님. 여러 저장소를 담은 폴더는 저장소 폴더를 하나씩 등록함"
-        if p in self.repos:
+        if self._has(p):
             return "이미 관리 대상임"
         self.add_repo(p)
         return None
@@ -128,13 +139,10 @@ class Config:
     # ---------------------------------------------------------------- 목록
 
     def managed(self) -> list[Path]:
-        """관리 대상 저장소. 등록한 순서이고, 폴더가 없거나 git 저장소가 아니면 건너뛴다. 실경로가 같으면 처음 것만 둔다."""
-        seen: set[Path] = set()
+        """관리 대상 저장소. 등록한 순서이고, 폴더가 없거나 git 저장소가 아니면 건너뛴다. 같은 폴더면 처음 것만 둔다."""
         out: list[Path] = []
         for repo in self.repos:
-            key = real(repo)
-            if key not in seen and has_git(repo):
-                seen.add(key)
+            if has_git(repo) and not any(same(repo, r) for r in out):
                 out.append(repo)
         return out
 
