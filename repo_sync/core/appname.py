@@ -97,15 +97,15 @@ def migrate(argv: list[str], executable: str | None = None, frozen: bool | None 
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
     platform = platform or sys.platform
     if KEEP_FLAG in argv:
-        data = settings.load()
-        data[_KEEP_KEY] = executable
         try:
+            data = settings.load()
+            data[_KEEP_KEY] = executable
             settings.save(data)
-        except OSError:
+        except settings.SettingsError:
             pass
         return False
     found = plan(executable, frozen, platform)
-    if found is None or settings.load().get(_KEEP_KEY) == executable:
+    if found is None or settings.peek().get(_KEEP_KEY) == executable:
         return False
     app, new = found
     args = [a for a in argv[1:] if a != KEEP_FLAG]

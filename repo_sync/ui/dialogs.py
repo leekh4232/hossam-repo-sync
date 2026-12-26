@@ -28,6 +28,7 @@ from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
 from ..core.batch import run_many
+from ..core.settings import SettingsError
 from ..core.sync import Outcome
 from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button, label,
                      run_async, warn)
@@ -631,7 +632,7 @@ class SshDialog(QDialog):
     def _activate(self, path) -> bool:
         try:
             SSH.activate(path)
-        except SSH.SshError as e:
+        except (SSH.SshError, SettingsError) as e:
             warn(self, "SSH 키", str(e))
             return False
         self.status.setText("이제부터 이 프로그램의 pull·push 는 이 키를 씁니다." if path
@@ -1149,7 +1150,11 @@ class SettingsDialog(QDialog):
             except OSError as e:
                 warn(self, "자동 시작", f"자동 시작 설정을 바꾸지 못했습니다.\n{e}")
                 return
-        schedule.save(self.value())
+        try:
+            schedule.save(self.value())
+        except SettingsError as e:
+            warn(self, "환경설정", str(e))
+            return
         self.accept()
 
 
@@ -1558,7 +1563,10 @@ class UpdateDialog(QDialog):
         self.accept()
 
     def _skip(self) -> None:
-        U.skip(self.release.version)
+        try:
+            U.skip(self.release.version)
+        except SettingsError as e:
+            warn(self, "업데이트", str(e))
         self.reject()
 
     def _busy(self, on: bool) -> None:

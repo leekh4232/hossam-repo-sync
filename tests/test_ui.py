@@ -427,6 +427,55 @@ def test_conflict_dialog_tells_why_manual_edit_is_blocked(window, world):
     assert (world.mine / "k.txt").read_bytes() == "한글 내 것\n".encode("cp949")
 
 
+def test_window_keeps_list_while_settings_file_is_broken(window, world, monkeypatch):
+    """켜 둔 창은 설정 파일이 깨져도 목록을 지키고 파일을 덮어쓰지 않으며, 파일이 고쳐지면 이어서 쓴다."""
+    from repo_sync.core import settings
+    from repo_sync.ui import main_window
+    warned = []
+    monkeypatch.setattr(main_window, "warn", lambda _p, _t, text: warned.append(text))
+    file = settings.config_dir() / "settings.json"
+    good = file.read_bytes()
+    file.write_bytes(b"{broken")
+    window.automation_tick()
+    assert window.config.repos == [world.mine] and "읽지 못함" in window.home_label.text() and not warned
+    window.register_folders([world.other])
+    window.set_group_member(world.mine, "앱", True)
+    window.unregister_repos([world.mine])
+    window.open_settings()  # 창을 열지 않고 까닭만 알린다
+    window.open_manage()
+    assert len(warned) == 5 and all("settings.json" in w for w in warned)
+    assert file.read_bytes() == b"{broken" and window.config.repos == [world.mine] and not window.config.groups
+    file.write_bytes(good)
+    window.register_folders([world.other])
+    assert len(warned) == 5 and "읽지 못함" not in window.home_label.text()
+    assert window.config.repos == [world.mine, world.other]
+    # 저장하지 못한 변경은 등록했다고 하지 않고, 다음에 파일을 읽어 되돌린다
+    monkeypatch.setattr(settings, "save", lambda _d: (_ for _ in ()).throw(settings.SettingsError("쓰지 못함")))
+    window.set_group_member(world.mine, "앱", True)
+    assert warned[-1] == "쓰지 못함"
+    window._reload_config()
+    assert not window.config.groups
+    wait(lambda: len(window.explorer.statuses) == 2)
+
+
+def test_start_with_broken_settings_tells_where_it_was_kept(app, world, monkeypatch):
+    from repo_sync.core import settings
+    from repo_sync.ui import main_window
+    monkeypatch.setattr(GH, "availability", lambda: (False, "테스트: gh 없음"))
+    shown = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda _p, _t, text: shown.append(text))
+    settings.config_dir().mkdir(parents=True, exist_ok=True)
+    (settings.config_dir() / "settings.json").write_bytes(b"[]")
+    w = MainWindow()  # 옮기지 못해 깨진 채 남았어도 창은 열린다
+    w.show_settings_error(None)
+    kept = settings.set_aside_broken()
+    w.show_settings_error(kept)
+    assert "깨져" in shown[0] and str(kept) in shown[1]
+    wait(lambda: w.gh_state is not None)
+    QThreadPool.globalInstance().waitForDone()
+    w.close()
+
+
 def test_create_dialog_makes_local_repo(window, world):
     d = dialogs.CreateDialog(window, world.home, (False, "gh 없음"))
     assert not d.github.isEnabled() and d.notice.text() == "gh 없음"

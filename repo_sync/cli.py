@@ -6,7 +6,7 @@
 종료 코드
   0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
   1  실패하거나 부분 성공(서브모듈 일부를 받지 못함)한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
-     (register 는 등록하지 못한 폴더가 있음, clone 은 받지 못함)
+     (register 는 등록하지 못한 폴더가 있음, clone 은 받지 못함), 또는 설정 파일을 읽거나 쓰지 못함
   2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음, --yes 없이 부른 reset-history)
   3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
   4  올리거나 받을 것이 있는 저장소가 있음 (status)
@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from .core.git import ignored_tracked_text
+from .core.settings import SettingsError
 from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, reset_history, run, status, unregister
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
@@ -172,10 +173,10 @@ def main(argv: list[str] | None = None) -> int:
     _console()
     try:
         return _run(sys.argv[1:] if argv is None else argv)
-    except ToolError as e:
+    except (ToolError, SettingsError) as e:
         if sys.stderr is not None:
             print(f"오류: {e}", file=sys.stderr)
-        return EXIT_USAGE
+        return EXIT_USAGE if isinstance(e, ToolError) else EXIT_FAILED
 
 
 if __name__ == "__main__":

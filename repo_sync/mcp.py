@@ -20,6 +20,7 @@ import os
 import sys
 
 from . import __version__
+from .core.settings import SettingsError
 from .tools import TOOLS, ToolError, call
 
 INSTRUCTIONS = (
@@ -112,7 +113,7 @@ def _answer(method: str, params: dict) -> dict | None:
     if method == "tools/call":
         try:
             return {"content": [{"type": "text", "text": _use(params.get("name", ""), params.get("arguments") or {})}]}
-        except ToolError as e:
+        except (ToolError, SettingsError) as e:
             return {"isError": True, "content": [{"type": "text", "text": str(e)}]}
         except Exception as e:  # 뜻밖의 오류에도 서버는 계속 답한다
             text = f"{type(e).__name__}: {e}"

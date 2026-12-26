@@ -67,6 +67,7 @@ def main() -> int:
     from .core import ssh
     from .ui.main_window import MainWindow
 
+    broken = settings.set_aside_broken()
     ssh.load_saved()
     try:
         autostart.refresh()
@@ -83,6 +84,7 @@ def main() -> int:
     # 창이 뜬 뒤에 지난 업데이트의 실패를 알리고, 새 버전을 백그라운드에서 확인한다
     # 시작할 때의 정기작업은 그 알림을 닫은 뒤에 할지 묻는다
     def opened() -> None:
+        window.show_settings_error(broken)
         window.show_update_error()
         if window.automation.sync_on_start:
             window.ask_start_sync()

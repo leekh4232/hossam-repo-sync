@@ -205,6 +205,7 @@ def clone(url: str, parent: str, name: str = "") -> dict:
     target = home / (name.strip() or name_from_url(url))
     if not target.exists() and (reason := _refusal(target)):  # 이미 있는 폴더는 clone_repo 가 실패로 알린다
         raise ToolError(f"{reason}: {target}")
+    R.load()  # 설정을 읽지 못해 등록할 수 없으면 받기 전에 멈춘다
     ssh.load_saved()  # 창에서 지정한 SSH 키. 없으면 시스템 기본값(ssh 설정·ssh-agent)
     try:
         path = clone_repo(home, url, name)
