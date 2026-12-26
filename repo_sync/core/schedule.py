@@ -50,9 +50,8 @@ def load() -> Automation:
 
 
 def save(a: Automation) -> None:
-    data = settings.load()
-    data["automation"] = asdict(a)
-    settings.save(data)
+    with settings.edit() as data:
+        data["automation"] = asdict(a)
 
 
 def remote_due(a: Automation, last: datetime, now: datetime) -> bool:

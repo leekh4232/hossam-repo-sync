@@ -173,17 +173,15 @@ def register(paths: list[str]) -> dict:
     """폴더를 저장소로 등록한다. 창에서 끌어다 놓거나 「저장소 추가」로 고를 때와 같은 Config.register 를 쓴다."""
     if not paths:
         raise ToolError("등록할 폴더 경로를 하나 이상 줌")
-    config = R.load()
     registered, skipped = [], []
-    for raw in paths:
-        p = R.real(_absolute(raw, "경로"))
-        reason = (_refusal(p) if p.is_dir() else None) or config.register(p)
-        if reason:
-            skipped.append({"path": str(p), "reason": reason})
-        else:
-            registered.append({"name": p.name, "path": str(p)})
-    if registered:
-        R.save(config)
+    with R.edit() as config:
+        for raw in paths:
+            p = R.real(_absolute(raw, "경로"))
+            reason = (_refusal(p) if p.is_dir() else None) or config.register(p)
+            if reason:
+                skipped.append({"path": str(p), "reason": reason})
+            else:
+                registered.append({"name": p.name, "path": str(p)})
     return {"registered": registered, "skipped": skipped}
 
 
@@ -194,15 +192,14 @@ def unregister(names: list[str]) -> dict:
     """
     if not names:
         raise ToolError("등록을 풀 저장소 이름이나 경로를 하나 이상 줌")
-    config = R.load()
     chosen: list[Path] = []
-    for n in names:
-        if (found := _find_one(config.repos, n)) not in chosen:  # 폴더가 없어진 저장소도 고른다
-            chosen.append(found)
-    done = [{"name": r.name, "path": str(r), "groups": config.groups_of(r)} for r in chosen]
-    for r in chosen:
-        config.unregister(r)
-    R.save(config)
+    with R.edit() as config:
+        for n in names:
+            if (found := _find_one(config.repos, n)) not in chosen:  # 폴더가 없어진 저장소도 고른다
+                chosen.append(found)
+        done = [{"name": r.name, "path": str(r), "groups": config.groups_of(r)} for r in chosen]
+        for r in chosen:
+            config.unregister(r)
     return {"unregistered": done, "detail": "관리 대상에서만 뺌. 폴더와 파일, 원격 저장소는 그대로임"}
 
 
@@ -221,9 +218,8 @@ def clone(url: str, parent: str, name: str = "") -> dict:
         path = clone_repo(home, url, name)
     except GitError as e:
         return {"outcome": "failed", "url": url, "detail": str(e)}
-    config = R.load()
-    config.add_repo(path)  # 창에서 받은 저장소를 등록할 때와 같다
-    R.save(config)
+    with R.edit() as config:
+        config.add_repo(path)  # 창에서 받은 저장소를 등록할 때와 같다
     return {"outcome": "success", "url": url, "name": path.name, "path": str(path), "registered": True}
 
 

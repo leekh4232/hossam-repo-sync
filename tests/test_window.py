@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from repo_sync.core import create as C
 from repo_sync.core import git as G
 from repo_sync.core import repos as R
-from repo_sync.core import schedule
+from repo_sync.core import schedule, settings
 from repo_sync.core import sync as S
 from repo_sync.core.sync import Outcome
 from repo_sync.ui import common, dialogs, explorer, main_window
@@ -353,3 +353,27 @@ sys.argv = ["app"]
 sys.exit(app.main())
 """
     assert subprocess.run([sys.executable, "-c", code], timeout=40).returncode == 0
+
+
+# ------------------------------------------------------------ 나-2: 창이 열린 동안 바깥에서 바뀐 설정
+
+def test_changes_made_outside_survive_the_manage_dialog(window, world, monkeypatch):  # noqa: F811
+    def edit_and_save(dialog):
+        register(world.other)  # 창이 열린 사이 명령줄이나 AI 도구가 등록했다
+        dialog.config.groups.append(R.Group("새 그룹", [str(world.mine)]))
+        return True
+    monkeypatch.setattr(main_window.ManageDialog, "exec", edit_and_save)
+    window.open_manage()
+    settle()
+    assert [r.name for r in R.load().repos] == ["mine", "other"] == [r.name for r in window.config.repos]
+    assert [g.name for g in R.load().groups] == ["새 그룹"]
+
+
+def test_failed_save_leaves_the_list_as_it_was(window, world, monkeypatch):  # noqa: F811
+    said = []
+    monkeypatch.setattr(main_window, "warn", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(settings, "save", lambda _d: (_ for _ in ()).throw(settings.SettingsError("못 씀")))
+    window._forget(world.mine)
+    window.set_group_member(world.mine, "일", True)
+    assert said == ["못 씀"] * 2
+    assert window.config.repos == [world.mine] and not window.config.groups and world.mine in window.explorer.statuses

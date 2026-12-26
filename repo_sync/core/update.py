@@ -157,9 +157,8 @@ def skipped() -> str:
 
 
 def skip(version: str) -> None:
-    data = settings.load()
-    data["update_skipped"] = version
-    settings.save(data)
+    with settings.edit() as data:
+        data["update_skipped"] = version
 
 
 def find_update(current: str, manual: bool = False, get=_http_get) -> Release | None:

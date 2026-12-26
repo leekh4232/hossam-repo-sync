@@ -79,9 +79,8 @@ def activate(path: Path | str | None) -> None:
     """앱이 부르는 git 명령에 쓸 키를 정하고 설정에 저장한다. None 이면 시스템 기본값."""
     if path is not None:
         path = validate(path)
-    data = settings.load()
-    data["ssh_key"] = str(path) if path else ""
-    settings.save(data)
+    with settings.edit() as data:
+        data["ssh_key"] = str(path) if path else ""
     G.SSH_KEY = path
 
 

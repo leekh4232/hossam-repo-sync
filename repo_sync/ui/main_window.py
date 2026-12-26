@@ -181,16 +181,18 @@ class MainWindow(QMainWindow):
         """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(등록한 저장소)."""
         return list(self.config.repos)
 
-    def _save_config(self) -> bool:
+    def _change_config(self, change) -> bool:
+        """지금 파일에 있는 관리 대상에 change(config) 를 적용해 저장한다. 저장하지 못하면 알리고 False(목록은 그대로)."""
         try:
-            R.save(self.config)
+            with R.edit() as config:
+                change(config)
         except settings.SettingsError as e:
             warn(self, "관리 대상", str(e))
-            self._config_error = str(e)  # 다음에 파일을 다시 읽어, 저장하지 못한 변경을 화면에서도 되돌린다
-            self._show_config()
             return False
+        self.config = config
         self._config_stamp = settings.stamp()
         self._show_config()
+        self.explorer.set_config(config, keep=True)
         return True
 
     def _ready_to_change(self) -> bool:
@@ -215,9 +217,7 @@ class MainWindow(QMainWindow):
         if not self._ready_to_change():
             return
         dialog = ManageDialog(self, self.config)
-        if dialog.exec():
-            self.config = dialog.config
-            self._save_config()
+        if dialog.exec() and self._change_config(dialog.apply_to):
             # 그룹 자동 동기화의 기준 시각을 새로 잡는다(환경설정을 저장할 때와 같이)
             self._group_checked, self._group_base = {}, datetime.now()
             self._apply_home()
@@ -226,11 +226,12 @@ class MainWindow(QMainWindow):
         """왼쪽 목록의 오른쪽 클릭 메뉴에서 저장소를 그룹에 넣거나 뺀다. 새 그룹이면 만든다."""
         if not self._ready_to_change():
             return
-        if self.config.group(name) is None:
-            self.config.groups.append(R.Group(name))
-        self.config.set_member(name, repo, on)
-        self._save_config()
-        self.explorer.set_config(self.config, keep=True)
+
+        def change(config: R.Config) -> None:
+            if config.group(name) is None:
+                config.groups.append(R.Group(name))
+            config.set_member(name, repo, on)
+        self._change_config(change)
 
     @staticmethod
     def _repos_label(repos: list[Path]) -> str:
@@ -259,23 +260,24 @@ class MainWindow(QMainWindow):
         """저장소의 등록을 풀고(그룹 소속도) 목록에서 뺀다. 폴더는 건드리지 않는다."""
         if not self._ready_to_change():
             return
-        self.config.unregister(repo)
-        self._save_config()
-        self.explorer.drop_repo(repo)
+        if self._change_config(lambda config: config.unregister(repo)):
+            self.explorer.drop_repo(repo)
 
     def register_folders(self, paths: list[Path]) -> None:
         """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 저장소로 등록한다."""
         if not self._ready_to_change():
             return
         added, refused = [], []
-        for path in paths:
-            label = path.name or str(path)
-            reason = self.config.register(path)
-            if reason:
-                refused.append(f"{label}: {reason}")
-            else:
-                added.append(label)
-        if added and self._save_config():
+
+        def change(config: R.Config) -> None:
+            for path in paths:
+                label = path.name or str(path)
+                reason = config.register(path)
+                if reason:
+                    refused.append(f"{label}: {reason}")
+                else:
+                    added.append(label)
+        if self._change_config(change) and added:
             self.refresh()
             self.statusBar().showMessage(f"저장소 {len(added)}개를 등록했습니다: {', '.join(added)}")
         if refused:
@@ -851,9 +853,11 @@ class MainWindow(QMainWindow):
         """받거나 만든 저장소를 등록하고 목록을 새로 고친다."""
         if not self._ready_to_change():
             return
-        for path in paths:
-            self.config.add_repo(path)
-        self._save_config()
+
+        def change(config: R.Config) -> None:
+            for path in paths:
+                config.add_repo(path)
+        self._change_config(change)
         self.refresh()
 
     def open_clone(self) -> None:

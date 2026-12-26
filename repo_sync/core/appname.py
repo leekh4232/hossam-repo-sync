@@ -98,9 +98,8 @@ def migrate(argv: list[str], executable: str | None = None, frozen: bool | None 
     platform = platform or sys.platform
     if KEEP_FLAG in argv:
         try:
-            data = settings.load()
-            data[_KEEP_KEY] = executable
-            settings.save(data)
+            with settings.edit() as data:
+                data[_KEEP_KEY] = executable
         except settings.SettingsError:
             pass
         return False

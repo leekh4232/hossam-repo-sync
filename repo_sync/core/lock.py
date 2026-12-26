@@ -6,12 +6,11 @@
 """
 from __future__ import annotations
 
-import errno
 import os
-import sys
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import filelock
 from .git import GitError, git_dir
 
 LOCK_FILE = "repo-sync.lock"
@@ -19,25 +18,6 @@ LOCK_FILE = "repo-sync.lock"
 
 class Busy(Exception):
     """다른 곳에서 이 저장소를 작업하는 중."""
-
-
-def _try_lock(fd: int) -> bool | None:
-    """잠갔으면 True, 다른 곳에서 잠갔으면 False, 잠금이 없는 디스크(일부 네트워크 드라이브)면 None."""
-    if sys.platform == "win32":
-        import msvcrt
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            return True
-        except OSError as e:
-            return False if e.errno in (errno.EACCES, errno.EDEADLK) else None
-    import fcntl
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True
-    except BlockingIOError:
-        return False
-    except OSError:
-        return None
 
 
 @contextmanager
@@ -54,13 +34,9 @@ def repo_lock(repo: Path | str):
         return
     locked = False
     try:
-        locked = _try_lock(fd)
+        locked = filelock.try_lock(fd)
         if locked is False:
             raise Busy("다른 곳(창 또는 명령줄)에서 이 저장소를 작업하는 중")
         yield
     finally:
-        if locked and sys.platform == "win32":
-            import msvcrt
-            os.lseek(fd, 0, os.SEEK_SET)  # 윈도우는 잠근 자리에서 풀어야 하고, 닫기만 하면 늦게 풀릴 수 있다
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        os.close(fd)  # 맥·리눅스는 닫으면 잠금도 풀린다
+        filelock.close(fd, locked)

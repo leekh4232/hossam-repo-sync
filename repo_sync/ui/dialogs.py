@@ -1179,13 +1179,15 @@ class SettingsDialog(QDialog):
 class ManageDialog(QDialog):
     """관리 대상: 등록한 저장소, 그룹과 그룹별 자동 동기화.
 
-    고친 내용은 self.config(사본)에만 두고, 「저장」을 누르면 부른 쪽이 저장한다.
+    고친 내용은 self.config(사본)에만 두고, 「저장」을 누르면 부른 쪽이 apply_to 로 저장한다.
     등록을 풀거나 그룹을 지워도 폴더와 파일은 건드리지 않는다.
     """
 
     def __init__(self, parent, config: R.Config):
         super().__init__(parent)
+        self._before = copy.deepcopy(config)
         self.config = copy.deepcopy(config)
+        self._same_groups = list(zip(self._before.groups, self.config.groups))  # 이름을 바꿔도 짝을 알게
         self._filling = False
         self.setWindowTitle("관리 대상")
         self.resize(780, 600)
@@ -1208,6 +1210,10 @@ class ManageDialog(QDialog):
         self._fill_groups()
 
     _note = staticmethod(SettingsDialog._note)
+
+    def apply_to(self, saved: R.Config) -> None:
+        """이 창에서 고친 것만 옮긴다. 창이 열린 동안 명령줄이나 AI 도구가 바꾼 것은 그대로 둔다."""
+        R.apply_changes(saved, self._before, self.config, self._same_groups)
 
     # ------------------------------------------------------------ 등록한 저장소
 

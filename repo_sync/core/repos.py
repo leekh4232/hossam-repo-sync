@@ -10,6 +10,8 @@ settings.json 의 키
 """
 from __future__ import annotations
 
+import copy
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -207,20 +209,64 @@ def _migrate(data: dict) -> None:
         data["excludes"] = [str(e) for e in excludes]
 
 
-def load() -> Config:
-    """저장된 관리 대상. 예전 판의 관리 폴더가 남아 있으면 먼저 등록 목록으로 옮겨 저장한다."""
-    data = settings.load()
-    before = dict(data)
-    _migrate(data)
-    if data != before:
-        settings.save(data)
+def _config(data: dict) -> Config:
     saved = data.get("groups")
     groups = [g for g in map(_group, saved if isinstance(saved, list) else []) if g is not None]
     return Config(_paths(data.get("repos")), groups)
 
 
+def load() -> Config:
+    """저장된 관리 대상. 예전 판의 관리 폴더가 남아 있으면 먼저 등록 목록으로 옮겨 저장한다."""
+    data = settings.load()
+    if any(k in data for k in _OLD_KEYS):
+        with settings.edit() as data:
+            _migrate(data)
+    return _config(data)
+
+
+@contextmanager
+def edit():
+    """설정 파일을 잠근 채 지금의 관리 대상을 읽어 넘기고, 블록에서 고친 것을 저장한다. 다른 설정(automation 등)은 그대로 둔다."""
+    with settings.edit() as data:
+        _migrate(data)
+        config = _config(data)
+        before = copy.deepcopy(config)
+        yield config
+        if config != before:
+            data["repos"] = [str(r) for r in config.repos]
+            data["groups"] = [asdict(g) for g in config.groups]
+
+
+def apply_changes(saved: Config, before: Config, after: Config, same_groups: list[tuple[Group, Group]]) -> None:
+    """before 를 after 로 고친 것(더하고 뺀 저장소, 그룹의 이름·일정·소속)만 saved 에 옮긴다.
+
+    before 를 읽은 뒤 다른 곳에서 바꾼 것은 saved 에 그대로 남는다.
+    same_groups 는 before 의 그룹과 그것을 옮겨 고친 그룹의 짝이다(이름을 바꿨어도 같은 그룹인지 안다).
+    """
+    for repo in before.repos:
+        if repo not in after.repos:
+            saved.unregister(repo)
+    for repo in after.repos:
+        if repo not in before.repos:
+            saved.add_repo(repo)
+    old_of = {id(new): old for old, new in same_groups}
+    pairs = [(old_of.get(id(g)) or Group(g.name), g) for g in after.groups]
+    gone = {g.name for g in before.groups} - {old.name for old, _new in pairs}
+    saved.groups = [g for g in saved.groups if g.name not in gone]
+    # 이름을 서로 맞바꿨을 수 있어, 고칠 그룹을 모두 찾은 뒤에 고친다
+    for old, new, target in [(old, new, saved.group(old.name)) for old, new in pairs]:
+        if target is None:  # 새 그룹이거나, 다른 곳에서 지운 그룹. 지운 그룹은 여기서 고쳤을 때만 되살린다
+            if new != old or old not in before.groups:
+                saved.groups.append(copy.deepcopy(new))
+            continue
+        for name in ("name", "sync_mode", "sync_minutes", "sync_time"):
+            if getattr(new, name) != getattr(old, name):
+                setattr(target, name, getattr(new, name))
+        target.repos = [r for r in target.repos if r in new.repos or r not in old.repos]
+        target.repos += [r for r in new.repos if r not in old.repos and r not in target.repos]
+
+
 def save(c: Config) -> None:
-    data = settings.load()  # 다른 설정(automation 등)은 그대로 둔다
-    data["repos"] = [str(r) for r in c.repos]
-    data["groups"] = [asdict(g) for g in c.groups]
-    settings.save(data)
+    """관리 대상을 통째로 바꾼다. 읽은 것을 고쳐 저장할 때는 edit() 를 쓴다."""
+    with edit() as config:
+        config.repos, config.groups = c.repos, c.groups

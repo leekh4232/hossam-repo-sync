@@ -1,13 +1,19 @@
 """설정 파일을 읽지 못했을 때 등록 저장소와 그룹을 잃지 않는지."""
+import copy
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from conftest import register
 
 from repo_sync import cli, mcp
-from repo_sync.core import appname, schedule, settings, ssh, update
+from repo_sync.core import appname, filelock, schedule, settings, ssh, update
 from repo_sync.core import repos as R
 
+ROOT = Path(__file__).resolve().parents[1]
 BROKEN = [b'{"repos": ["/a"', b"[]", b"null", b"", b"\xff\xfe{"]
 
 
@@ -88,7 +94,7 @@ def test_failed_save_keeps_the_old_file(world, monkeypatch):
     monkeypatch.setattr(settings.os, "replace", lambda *_a: (_ for _ in ()).throw(PermissionError("잠김")))
     with pytest.raises(settings.SettingsError):
         schedule.save(schedule.Automation())
-    assert _file().read_bytes() == before and [p.name for p in _file().parent.iterdir()] == ["settings.json"]
+    assert _file().read_bytes() == before and {p.name for p in _file().parent.iterdir()} == {"settings.json", "settings.lock"}
 
 
 def test_command_line_and_mcp_tell_why(world, capsys):
@@ -112,3 +118,60 @@ def test_app_rename_does_not_touch_broken_file():
 def test_wrong_groups_value_does_not_stop_the_program(world):
     _file().write_text(json.dumps({"repos": [str(world.mine)], "groups": 5}), encoding="utf-8")
     assert R.load().repos == [world.mine] and R.load().groups == []
+
+
+# ------------------------------------------------------------ 나-1, 나-2: 여러 곳에서 함께 고치기
+
+_ADD = """
+import sys
+from repo_sync import tools
+for p in sys.argv[1:]:
+    tools.register([p])
+"""
+
+
+def test_changes_from_several_processes_are_all_kept(tmp_path):
+    folders = [[tmp_path / f"r{n}-{i}" for i in range(8)] for n in range(4)]
+    for f in sum(folders, []):
+        (f / ".git").mkdir(parents=True)
+    running = [subprocess.Popen([sys.executable, "-c", _ADD, *map(str, part)], cwd=ROOT) for part in folders]
+    assert [p.wait(60) for p in running] == [0] * 4
+    assert {p.name for p in R.load().repos} == {f.name for f in sum(folders, [])}
+
+
+def test_change_waits_only_so_long_for_another(world, monkeypatch):
+    register(world.mine)
+    before = _file().read_bytes()
+    monkeypatch.setattr(settings, "_LOCK_WAIT", 0.1)
+    fd = os.open(settings.config_dir() / "settings.lock", os.O_RDWR | os.O_CREAT)
+    assert filelock.try_lock(fd) is True
+    try:
+        with pytest.raises(settings.SettingsError, match="바꾸는 중"):
+            update.skip("9.9.9")
+    finally:
+        filelock.close(fd, True)
+    assert _file().read_bytes() == before
+    update.skip("9.9.9")
+    assert update.skipped() == "9.9.9"
+
+
+def test_only_what_was_changed_is_applied(tmp_path):
+    a, b, c, d = (tmp_path / n for n in "abcd")
+    before = R.Config([a, b], [R.Group("일", [str(a)]), R.Group("이", [str(b)]), R.Group("삼")])
+    after = copy.deepcopy(before)
+    same = list(zip(before.groups, after.groups))
+    after.unregister(b)
+    after.add_repo(c)
+    after.groups[0].name, after.groups[1].name = "이", "일"  # 이름을 맞바꿈
+    after.groups[0].sync_mode = "daily"
+    del after.groups[2]
+    after.groups.append(R.Group("새것", [str(c)]))
+    # 그사이 다른 곳에서 저장소 d 를 등록해 첫 그룹에 넣고, 새 그룹을 만들었다
+    saved = copy.deepcopy(before)
+    saved.add_repo(d)
+    saved.groups[0].repos.append(str(d))
+    saved.groups.append(R.Group("남이 만든 것"))
+    R.apply_changes(saved, before, after, same)
+    assert [p.name for p in saved.repos] == ["a", "d", "c"]
+    assert [(g.name, g.repos, g.sync_mode) for g in saved.groups] == [
+        ("이", [str(a), str(d)], "daily"), ("일", [], "off"), ("남이 만든 것", [], "off"), ("새것", [str(c)], "off")]
