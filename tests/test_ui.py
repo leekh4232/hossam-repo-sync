@@ -715,11 +715,14 @@ def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):
     write(world.mine, "a.txt", "outside\n")
     g(world.mine, "stash", "push", "-q", "-m", "밖에서")
     d.drop()
+    settle()
     assert ["밖에서" in d.list.item(0).text(), "나중에" in d.list.item(1).text(), d.list.count()] == [True, True, 2]
     d.drop()
+    settle()
     d = repo_panel.StashDialog(tab, world.mine)
     assert d.list.count() == 1 and "나중에" in d.list.item(0).text() and "+wip" in d.diff.toPlainText()
     d.pop()
+    settle()
     assert d.list.count() == 0 and not d.pop_btn.isEnabled() and (world.mine / "a.txt").read_text() == "wip\n"
     # 직전 커밋 고치기: push 한 커밋은 막는다
     tab.amend.setChecked(True)

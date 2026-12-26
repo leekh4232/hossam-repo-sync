@@ -634,6 +634,7 @@ class StashDialog(QDialog):
     def __init__(self, parent, repo: Path):
         super().__init__(parent)
         self.repo = repo
+        self._busy = False
         self.setWindowTitle(f"{repo.name} — 임시 보관 목록")
         self.resize(900, 600)
         self.list = QListWidget()
@@ -650,7 +651,7 @@ class StashDialog(QDialog):
         row.addWidget(self.pop_btn)
         row.addWidget(self.drop_btn)
         row.addStretch()
-        row.addWidget(button("닫기", self.accept))
+        row.addWidget(button("닫기", self.reject))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.addWidget(split)
@@ -665,8 +666,7 @@ class StashDialog(QDialog):
             item = QListWidgetItem(f"{s.date}  {s.message}")
             item.setData(_DATA, s.sha)
             self.list.addItem(item)
-        self.pop_btn.setEnabled(self.list.count() > 0)
-        self.drop_btn.setEnabled(self.list.count() > 0)
+        self._enable()
         if self.list.count():
             self.list.setCurrentRow(0)
         else:
@@ -680,14 +680,31 @@ class StashDialog(QDialog):
         if self._sha():
             self.diff.setPlainText(G.stash_diff(self.repo, self._sha()))
 
-    def pop(self) -> None:
-        if self._sha() is None:
+    def _enable(self) -> None:
+        for b in (self.pop_btn, self.drop_btn):
+            b.setEnabled(self.list.count() > 0 and not self._busy)
+
+    def _change(self, title: str, fn) -> None:
+        """고른 보관에 fn(저장소, 보관) 을 하고 목록을 다시 읽는다."""
+        repo, sha = self.repo, self._sha()
+        if sha is None or self._busy:
             return
-        try:
-            G.stash_pop(self.repo, self._sha())
-        except G.GitError as e:
-            warn(self, "꺼내기", str(e))
-        self._fill()
+
+        def done(error: str = "") -> None:
+            self._busy = False
+            if error:
+                warn(self, title, error)
+            self._fill()
+        self._busy = True
+        self._enable()
+        run_async(lambda: fn(repo, sha), lambda _r: done(), done, target=repo)
+
+    def reject(self) -> None:  # 꺼내거나 지우는 중에는 닫지 않는다
+        if not self._busy:
+            super().reject()
+
+    def pop(self) -> None:
+        self._change("꺼내기", G.stash_pop)
 
     def _ask_drop(self) -> None:
         if QMessageBox.question(self, "보관 삭제", "고른 보관 내용을 삭제합니다. 되살릴 수 없습니다."
@@ -695,13 +712,7 @@ class StashDialog(QDialog):
             self.drop()
 
     def drop(self) -> None:
-        if self._sha() is None:
-            return
-        try:
-            G.stash_drop(self.repo, self._sha())
-        except G.GitError as e:
-            warn(self, "보관 삭제", str(e))
-        self._fill()
+        self._change("보관 삭제", G.stash_drop)
 
 
 class HistoryTab(_WorkTab):

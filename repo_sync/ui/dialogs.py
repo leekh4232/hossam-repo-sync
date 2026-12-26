@@ -51,6 +51,8 @@ class ConflictDialog(QDialog):
         self.result: S.SyncResult | None = None
         self.aborted = False
         self._busy = False  # 마무리하는 중
+        self._shown: str | None = None  # 지금 보이는 파일
+        self._drafts: dict[str, str] = {}  # 파일마다 직접 고치고 아직 저장하지 않은 글
         where = repo.name if self.work == repo else f"{repo.name} / 서브모듈 {S.sub_name(repo, self.work)}"
         self.setWindowTitle(f"충돌 해결 — {where}")
         self.resize(1200, 720)
@@ -144,8 +146,21 @@ class ConflictDialog(QDialog):
         item = self.files.currentItem()
         return item.data(_DATA) if item else None
 
+    def _keep_draft(self) -> None:
+        if self._shown and self.merged.document().isModified():
+            self._drafts[self._shown] = self.merged.raw_text()
+
+    def _leave_drafts(self) -> bool:
+        """저장하지 않은 직접 편집을 버리고 넘어가도 되는지. 있으면 묻는다."""
+        self._keep_draft()
+        return not self._drafts or QMessageBox.question(
+            self, "저장하지 않은 편집",
+            plain("직접 고치고 「직접 편집한 결과로 저장」을 누르지 않은 파일이 있습니다. 넘어가면 고친 내용이 사라집니다. 계속할까요?\n\n"
+                  + "\n".join(self._drafts))) == QMessageBox.StandardButton.Yes
+
     def _show_file(self) -> None:
-        file = self._current()
+        self._keep_draft()
+        file = self._shown = self._current()
         for view, side in ((self.ours, "ours"), (self.theirs, "theirs")):
             view.setPlainText(S.decode_for_view(S.read_side(self.work, file, side)) if file else "")
         text, blocked = S.manual_text(self.work, file) if file else ("", None)
@@ -153,6 +168,9 @@ class ConflictDialog(QDialog):
         if not blocked and self.merged.raw_text() != text:
             blocked = "화면이 그대로 담지 못하는 글자가 있어 직접 편집을 막았습니다. 「내 것 사용」이나 「원격 것 사용」을 고르세요."
         editable = file is not None and not blocked
+        if editable and file in self._drafts:
+            self.merged.setPlainText(self._drafts[file])
+            self.merged.document().setModified(True)
         self.manual_note.setText(blocked or "")
         self.manual_note.setVisible(bool(blocked))
         self.merged.setReadOnly(not editable)
@@ -165,7 +183,9 @@ class ConflictDialog(QDialog):
             fn(self.work, self._current(), *args)
         except G.GitError as e:
             warn(self, "충돌 해결", str(e))
-            return  # 다시 읽으면 저장하지 못한 직접 편집이 지워진다
+            return
+        self.merged.document().setModified(False)  # 고른 것으로 정했으니 고치던 글은 남기지 않는다
+        self._drafts.pop(self._shown, None)
         self._reload()
 
     def _choose(self, side: str) -> None:
@@ -188,6 +208,8 @@ class ConflictDialog(QDialog):
             self.summary.setText(text)
 
     def _finish(self) -> None:
+        if not self._leave_drafts():
+            return
         repo, message, push = self.repo, self.message, self.push_check.isChecked()
         self._set_busy(True, "마무리하는 중…")
         run_async(lambda: S.continue_after_conflict(repo, message if push else None, push),
@@ -220,7 +242,7 @@ class ConflictDialog(QDialog):
         self.reject()
 
     def reject(self) -> None:  # 마무리하는 중에는 닫지 않는다. 닫으면 결과를 알릴 곳이 없다
-        if not self._busy:
+        if not self._busy and (self.aborted or self._leave_drafts()):
             super().reject()
 
 

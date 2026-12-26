@@ -17,7 +17,7 @@ from repo_sync.core import repos as R
 from repo_sync.core import schedule, settings
 from repo_sync.core import sync as S
 from repo_sync.core.sync import Outcome
-from repo_sync.ui import common, dialogs, explorer, main_window
+from repo_sync.ui import common, dialogs, explorer, main_window, repo_panel, theme
 
 NFD = unicodedata.normalize("NFD", "한글 파일.txt")
 
@@ -377,3 +377,69 @@ def test_failed_save_leaves_the_list_as_it_was(window, world, monkeypatch):  # n
     window.set_group_member(world.mine, "일", True)
     assert said == ["못 씀"] * 2
     assert window.config.repos == [world.mine] and not window.config.groups and world.mine in window.explorer.statuses
+
+
+# ------------------------------------------------------------ 나-10, 나-22, 나-29
+
+def test_unsaved_edit_in_the_conflict_dialog_is_kept_per_file(window, world, monkeypatch):  # noqa: F811
+    for repo, text in ((world.other, "theirs\n"), (world.mine, "mine\n")):
+        write(repo, "b.txt", text)
+        commit(repo, "a.txt", text)
+    g(world.other, "push", "-q")
+    assert S.pull_repo(world.mine).outcome is Outcome.CONFLICT
+    d = dialogs.ConflictDialog(window, world.mine, None, push=False)
+    d.show()
+    d.files.setCurrentRow(0)
+    d.merged.selectAll()
+    d.merged.insertPlainText("직접 고친 글\n")
+    d.files.setCurrentRow(1)
+    assert "<<<<<<<" in d.merged.raw_text()
+    d._choose("ours")  # 다른 파일을 정해 목록을 다시 읽어도
+    d.files.setCurrentRow(0)
+    assert d.merged.raw_text() == "직접 고친 글\n"
+    asked, answer = [], [QMessageBox.StandardButton.No]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or answer[0])
+    d.reject()
+    assert d.isVisible() and "a.txt" in asked[0] and "b.txt" not in asked[0]
+    d._save_manual()
+    assert (world.mine / "a.txt").read_text(encoding="utf-8") == "직접 고친 글\n"
+    # 정한 뒤에 다시 고치다 만 것도 그대로 마무리하지 않는다
+    d.files.setCurrentRow(1)
+    d.merged.selectAll()
+    d.merged.insertPlainText("더 고침\n")
+    d._finish()
+    assert len(asked) == 2 and "b.txt" in asked[1] and not d._busy
+    d._choose("theirs")  # 고르면 고치던 글은 남지 않는다
+    d._finish()
+    wait(lambda: d.result is not None)
+    assert len(asked) == 2 and (world.mine / "b.txt").read_text() == "theirs\n"
+
+
+def test_stash_dialog_stays_and_does_it_once(window, world, monkeypatch):  # noqa: F811
+    for text in ("하나\n", "둘\n"):
+        write(world.mine, "a.txt", text)
+        G.stash_save(world.mine, text.strip())
+    gate, calls = slow(monkeypatch, G, "stash_pop")
+    d = repo_panel.StashDialog(window, world.mine)
+    d.show()
+    d.pop()
+    d.pop()
+    d.drop()
+    d.reject()
+    assert d.isVisible() and not d.pop_btn.isEnabled() and common.is_changing()
+    gate.set()
+    wait(lambda: d.pop_btn.isEnabled())
+    assert len(calls) == 1 and d.list.count() == 1 and (world.mine / "a.txt").read_text(encoding="utf-8") == "둘\n"
+    d.reject()
+    assert not d.isVisible()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="윈도우는 폴더 권한으로 쓰기를 막지 못한다")
+def test_program_opens_when_the_settings_folder_cannot_be_written(app, tmp_path, monkeypatch):  # noqa: F811
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    monkeypatch.setenv("REPO_SYNC_CONFIG_DIR", str(locked / "repo-sync"))
+    theme.apply(app)
+    theme.warning_icon()
+    with pytest.raises(settings.SettingsError, match="쓰지 못함"):
+        schedule.save(schedule.Automation())

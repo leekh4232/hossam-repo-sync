@@ -1,6 +1,8 @@
 """화면 꾸밈: 시스템의 밝은·어두운 모드를 따르는 색과 스타일시트."""
 from __future__ import annotations
 
+from contextlib import suppress
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPen, QPixmap
 
@@ -126,6 +128,8 @@ def apply(app) -> None:
 def _icon(name: str, color: str, *lines: list[tuple[int, int]]) -> str:
     """스타일시트에 넣을 작은 그림(꺾은선 여러 개). 스타일시트는 그림 파일만 받으므로 한 번 그려 저장해 둔다."""
     path = settings.config_dir() / f"{name}.png"
+    with suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         pix = QPixmap(30, 30)
         pix.fill(Qt.GlobalColor.transparent)
@@ -136,8 +140,7 @@ def _icon(name: str, color: str, *lines: list[tuple[int, int]]) -> str:
         for points in lines:
             painter.drawPolyline([QPointF(x, y) for x, y in points])
         painter.end()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pix.save(str(path))
+        pix.save(str(path))  # 설정 폴더에 쓰지 못하면 그림만 빠진다
     return path.as_posix()
 
 
