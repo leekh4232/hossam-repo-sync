@@ -3,6 +3,7 @@
 Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관리하고, 한 번에 pull·커밋·push 하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
 
 - 소개 페이지: <https://hrs.hossam.kr>
+- 사용법 매뉴얼: <https://hrs.hossam.kr/manual.html>
 - 내려받기: [최신 릴리스](https://github.com/leekh4232/hossam-repo-sync/releases/latest)
 
 ![주 화면](docs/screenshots/01-main-changes.png)
