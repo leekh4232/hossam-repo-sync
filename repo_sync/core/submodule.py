@@ -50,15 +50,15 @@ def target_branch(sub: Submodule, parent: Path, learn: bool = False) -> str | No
     learn 이 참이면 기본 가지를 아직 모를 때 원격에 물어본다.
     """
     if sub.branch == ".":
-        r = git_run(parent, "symbolic-ref", "--short", "-q", "HEAD")
-        return (r.text.strip() or None) if r.ok else None
+        r = git_run(parent, "symbolic-ref", "-q", "HEAD")
+        return (r.text.strip().removeprefix("refs/heads/") or None) if r.ok else None
     if sub.branch:
         return sub.branch
-    r = git_run(sub.dir, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    r = git_run(sub.dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
     if not r.ok and learn:
         git_run(sub.dir, "remote", "set-head", "origin", "--auto", timeout=NET_TIMEOUT)
-        r = git_run(sub.dir, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
-    return (r.text.strip().removeprefix("origin/") or None) if r.ok else None
+        r = git_run(sub.dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    return (r.text.strip().removeprefix("refs/remotes/origin/") or None) if r.ok else None
 
 
 def attach_target(sub: Submodule, parent: Path, learn: bool = False) -> tuple[str | None, str | None]:

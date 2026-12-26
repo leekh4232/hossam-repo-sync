@@ -1,7 +1,9 @@
 """git 명령 래퍼: 저장소 찾기, 상태 판정, 히스토리, 스테이지, 브랜치."""
 from __future__ import annotations
 
+import io
 import os
+import re
 import shlex
 import sys
 import unicodedata
@@ -92,6 +94,16 @@ def git(repo: Path | str, *args: str, input: bytes | None = None,
     if not r.ok:
         raise GitError(r.message)
     return r.text
+
+
+def lines(text: str) -> list[str]:
+    """git 출력의 줄들(빈 줄 제외). splitlines 는 커밋 제목에 든 U+2028 등에서도 줄을 나눈다."""
+    return [line for line in text.split("\n") if line]
+
+
+def short_ref(repo: Path | str, ref: str) -> str:
+    """refs/heads/x 같은 전체 이름을, 같은 이름의 태그 등과 헷갈리지 않는 가장 짧은 이름으로."""
+    return git(repo, "rev-parse", "--abbrev-ref", ref).strip()
 
 
 # ---------------------------------------------------------------- 저장소 찾기
@@ -350,17 +362,17 @@ class Commit:
 
 
 def log(repo: Path | str, limit: int = 300, skip: int = 0) -> list[Commit]:
-    fmt = "%x1f".join(["", "%H", "%h", "%s", "%an", "%ad", "%D"])
+    fmt = "%x1f".join(["", "%H", "%h", "%an", "%ad", "%D", "%s"])  # 제목에는 구분 글자가 들었을 수 있어 맨 뒤에 둔다
     r = git_run(repo, "log", "--graph", "--date-order", "--branches", "--remotes", "--tags", "HEAD",
                 f"--max-count={limit}", f"--skip={skip}",
                 "--date=format:%Y-%m-%d %H:%M", f"--pretty=format:{fmt}")
     if not r.ok:
         return []  # 커밋이 하나도 없는 저장소
     commits = []
-    for line in r.text.splitlines():
+    for line in lines(r.text):
         if "\x1f" not in line:
             continue  # 그래프의 연결선만 있는 줄
-        graph, sha, short, subject, author, date, refs = line.split("\x1f")
+        graph, sha, short, author, date, refs, subject = line.split("\x1f", 6)
         commits.append(Commit(graph.rstrip(), sha, short, subject, author, date, refs))
     return commits
 
@@ -413,16 +425,16 @@ class FileVersion:
 
 def file_log(repo: Path | str, file: str, limit: int = 300) -> list[FileVersion]:
     """파일 하나가 바뀐 커밋들. 이름이 바뀌기 전의 이력까지 따라간다."""
-    fmt = "%x1e" + "%x1f".join(["%H", "%h", "%s", "%an", "%ad"])
-    r = git_run(repo, LITERAL, "log", "--follow", "--name-only", f"--max-count={limit}",
+    fmt = "%x1e" + "%x1f".join(["%H", "%h", "%an", "%ad", "%s"])
+    r = git_run(repo, LITERAL, "log", "-z", "--follow", "--name-only", f"--max-count={limit}",
                 "--date=format:%Y-%m-%d %H:%M", f"--pretty=format:{fmt}", "--", file)
     if not r.ok:
         return []
     out = []
-    for block in r.text.split("\x1e")[1:]:
+    for block in re.split(r"\x1e(?=[0-9a-f]{40,64}\x1f)", r.text)[1:]:
         head, _, names = block.partition("\n")
-        sha, short, subject, author, date = head.split("\x1f")
-        path = next((n for n in names.splitlines() if n.strip()), file)
+        sha, short, author, date, subject = head.split("\x1f", 4)
+        path = names.split("\0")[0] or file
         out.append(FileVersion(sha, short, subject, author, date, path))
     return out
 
@@ -510,7 +522,7 @@ def working_diff(repo: Path | str, file: str, staged: bool, untracked: bool = Fa
             return str(e)
         if is_binary(data):
             return "(바이너리 파일)"
-        return "".join("+" + line for line in data.decode("utf-8", errors="replace").splitlines(True))
+        return "".join("+" + line for line in io.StringIO(data.decode("utf-8", errors="replace"), newline="\n"))
     args = ["diff", "--cached"] if staged else ["diff"]
     return git(repo, LITERAL, *args, "--", file)
 
@@ -519,18 +531,23 @@ def has_head(repo: Path | str) -> bool:
     return git_run(repo, "rev-parse", "--verify", "-q", "HEAD").ok
 
 
+def _git_files(repo: Path | str, files: list[str], *args: str) -> None:
+    """파일들에 git 명령을 한다. 경로는 표준 입력으로 준다. 인자로 늘어놓으면 파일이 많을 때 명령줄 길이를 넘는다."""
+    git(repo, LITERAL, *args, "--pathspec-from-file=-", "--pathspec-file-nul", input="\0".join(files).encode("utf-8"))
+
+
 def stage(repo: Path | str, files: list[str]) -> None:
     if files:
-        git(repo, LITERAL, "add", "-A", "--", *files)
+        _git_files(repo, files, "add", "-A")
 
 
 def unstage(repo: Path | str, files: list[str]) -> None:
     if not files:
         return
     if has_head(repo):
-        git(repo, LITERAL, "reset", "-q", "HEAD", "--", *files)
+        _git_files(repo, files, "reset", "-q", "HEAD")
     else:
-        git(repo, LITERAL, "rm", "--cached", "-q", "-r", "--", *files)
+        _git_files(repo, files, "rm", "--cached", "-q", "-r")
 
 
 def commit(repo: Path | str, message: str) -> None:
@@ -545,7 +562,7 @@ def discard(repo: Path | str, changes: list[FileChange]) -> None:
         raise GitError("충돌 파일은 버릴 수 없습니다. 충돌을 먼저 해결하세요.")
     tracked = [c.path for c in changes if c.code != "?"]
     if tracked:
-        git(repo, LITERAL, "checkout", "-q", "--", *tracked)
+        _git_files(repo, tracked, "checkout", "-q")
     for c in changes:
         if c.code == "?":
             try:
@@ -567,11 +584,11 @@ def on_remote(repo: Path | str, sha: str = "HEAD") -> bool:
     """다른 컴퓨터가 원격에서 받을 수 있는 커밋인지. 원격 가지에 없으면, 이 컴퓨터의 태그 중 원격에도 있는 것에 들었는지 본다."""
     if not git(repo, "rev-list", "-n", "1", sha, "--not", "--remotes").strip():
         return True
-    tags = git(repo, "for-each-ref", f"--contains={sha}", "--format=%(objectname)%09%(refname)", "refs/tags").splitlines()
+    tags = lines(git(repo, "for-each-ref", f"--contains={sha}", "--format=%(objectname)%09%(refname)", "refs/tags"))
     if not tags:
         return False
     r = git_run(repo, "ls-remote", "--tags", "origin", timeout=NET_TIMEOUT)
-    return r.ok and not set(tags).isdisjoint(r.text.splitlines())
+    return r.ok and not set(tags).isdisjoint(lines(r.text))
 
 
 def is_ancestor(repo: Path | str, old: str, new: str) -> bool:
@@ -585,14 +602,20 @@ def ensure_amendable(repo: Path | str) -> None:
         raise GitError("이미 push 한 커밋은 고칠 수 없습니다. 고치면 원격과 히스토리가 달라져 push 가 막힙니다.")
 
 
-def amend(repo: Path | str, message: str) -> None:
-    """직전 커밋의 메시지를 바꾸고, 스테이지한 변경이 있으면 그 커밋에 더한다."""
-    if not message.strip():
+def amend(repo: Path | str, subject: str, seen: tuple[str, str] | None = None) -> None:
+    """직전 커밋 메시지의 첫 줄을 바꾸고, 스테이지한 변경이 있으면 그 커밋에 더한다. 메시지의 본문은 그대로 둔다.
+
+    seen(고치려는 커밋을 보여 준 때의 head_position)을 주면, 그 뒤로 브랜치나 커밋이 바뀌었을 때 고치지 않는다.
+    """
+    if not subject.strip():
         raise GitError("커밋 메시지를 입력하세요")
     ensure_amendable(repo)
-    # 화면에서는 첫 줄만 고친다. 첫 줄이 그대로면 본문까지 있는 원래 메시지를 유지한다
-    same = message.strip() == last_message(repo).split("\n", 1)[0].strip()
-    git(repo, "commit", "--amend", "-q", *(["--no-edit"] if same else ["-m", message]))
+    if seen is not None and head_position(repo) != seen:
+        raise GitError("그사이 다른 곳에서 브랜치를 바꾸거나 커밋해 고치지 않았습니다. "
+                       "「직전 커밋 고치기」를 껐다가 다시 켜면 지금의 직전 커밋을 고칩니다.")
+    old, sep, body = last_message(repo).partition("\n")
+    same = subject.strip() == old.strip()
+    git(repo, "commit", "--amend", "-q", *(["--no-edit"] if same else ["-m", subject.strip() + sep + body]))
 
 
 # ---------------------------------------------------------------- 임시 보관(stash)
@@ -605,10 +628,10 @@ class Stash:
 
 
 def stash_list(repo: Path | str) -> list[Stash]:
-    r = git_run(repo, "stash", "list", "--date=format:%Y-%m-%d %H:%M", "--format=%H%x1f%gs%x1f%cd")
+    r = git_run(repo, "stash", "list", "--date=format:%Y-%m-%d %H:%M", "--format=%H%x1f%cd%x1f%gs")
     if not r.ok:
         return []
-    return [Stash(*line.split("\x1f")) for line in r.text.splitlines()]
+    return [Stash(sha, message, date) for sha, date, message in (line.split("\x1f", 2) for line in lines(r.text))]
 
 
 def _stash_ref(repo: Path | str, sha: str) -> str:
@@ -677,11 +700,12 @@ class Branch:
 
 
 def branches(repo: Path | str) -> list[Branch]:
-    fmt = "%1f".join(["%(refname)", "%(refname:short)", "%(HEAD)", "%(upstream:short)",
+    # :short 는 같은 이름의 태그가 있으면 heads/ 를 붙여, 그 이름으로 만들거나 지울 때 다른 브랜치가 된다
+    fmt = "%1f".join(["%(refname)", "%(refname:lstrip=2)", "%(HEAD)", "%(upstream:lstrip=2)",
                       "%(objectname)", "%(objectname:short)", "%(subject)"])
     out = []
-    for line in git(repo, "for-each-ref", f"--format={fmt}", "refs/heads", "refs/remotes").splitlines():
-        ref, name, head, upstream, sha, short, subject = line.split("\x1f")
+    for line in lines(git(repo, "for-each-ref", f"--format={fmt}", "refs/heads", "refs/remotes")):
+        ref, name, head, upstream, sha, short, subject = line.split("\x1f", 6)
         if ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
             continue
         out.append(Branch(name, ref.startswith("refs/remotes/"), head == "*", upstream, sha, short, subject))
@@ -696,7 +720,7 @@ def switch_branch(repo: Path | str, branch: Branch) -> None:
     if any(b.name == local and not b.remote for b in branches(repo)):
         git(repo, "switch", local)
     else:
-        git(repo, "switch", "--track", branch.name)
+        git(repo, "switch", "-c", local, "--track", f"refs/remotes/{branch.name}")
 
 
 def create_branch(repo: Path | str, name: str, switch: bool = True) -> None:
@@ -719,7 +743,7 @@ def delete_branch(repo: Path | str, branch: Branch, force: bool = False) -> None
     if branch.remote:
         remote, name = branch.name.split("/", 1)
         with transfer(Path(repo).name, "원격 브랜치 삭제") as t:
-            r = git_transfer(t, repo, "push", f"--force-with-lease={name}:{branch.sha}", remote, f":refs/heads/{name}",
+            r = git_transfer(t, repo, "push", f"--force-with-lease=refs/heads/{name}:{branch.sha}", remote, f":refs/heads/{name}",
                              env=_ENGLISH)
         if not r.ok:
             if "stale info" in r.message:
@@ -756,18 +780,44 @@ def create_tag(repo: Path | str, name: str, sha: str, message: str = "") -> None
 def tags(repo: Path | str, at: str | None = None) -> list[str]:
     """태그 이름들, 최근에 만든 것이 먼저. at 을 주면 그 커밋에 붙은 태그만."""
     args = ["--points-at", at] if at else []
-    return git(repo, "tag", "--sort=-creatordate", *args).split()
+    return lines(git(repo, "tag", "--sort=-creatordate", *args))
 
 
-def delete_tag(repo: Path | str, name: str, remote: bool = False) -> None:
-    """태그를 지운다. remote 가 참이면 원격(origin)에서도 지운다. 원격에 없던 태그는 문제 삼지 않는다."""
-    git(repo, "tag", "-d", name)
-    if not remote:
+def tag_sha(repo: Path | str, name: str) -> str:
+    """태그가 가리키는 것(설명이 달린 태그는 태그 개체). 없으면 빈 글자."""
+    return git_run(repo, "rev-parse", "-q", "--verify", f"refs/tags/{name}").text.strip()
+
+
+def delete_tag(repo: Path | str, name: str, remote: bool = False, seen: str | None = None) -> None:
+    """태그를 지운다. remote 가 참이면 원격(origin)에서 먼저 지운다. 원격에 없던 태그는 문제 삼지 않는다.
+
+    seen 은 지울 태그를 고를 때의 tag_sha. 이 컴퓨터나 원격의 태그가 그것과 다르면(그사이 옮겨 붙였으면) 아무것도 지우지 않는다.
+    """
+    ref = f"refs/tags/{name}"
+    sha = tag_sha(repo, name)
+    if not sha or sha != (seen or sha):
+        raise GitError(f"태그 {name} 이(가) 그사이 다른 곳에서 바뀌거나 지워져 지우지 않았습니다. 확인하고 다시 지우세요.")
+    if remote:
+        _delete_remote_tag(repo, name, sha)
+    git(repo, "update-ref", "-d", ref, sha)
+
+
+def _delete_remote_tag(repo: Path | str, name: str, sha: str) -> None:
+    ref, kept = f"refs/tags/{name}", "이 컴퓨터의 태그도 그대로 두었습니다"
+    moved = GitError(f"원격의 태그 {name} 이(가) 이 컴퓨터의 것과 다른 것을 가리켜 지우지 않았습니다. {kept}. "
+                     "다른 컴퓨터에서 옮겨 붙였을 수 있으니 확인한 뒤 원격의 태그는 GitHub 에서 지우세요.")
+    r = git_run(repo, "ls-remote", "origin", ref, timeout=NET_TIMEOUT)
+    if not r.ok:
+        raise GitError(f"원격의 태그를 확인하지 못해 지우지 않았습니다. {kept}: {r.message}")
+    found = dict(reversed(line.split("\t", 1)) for line in lines(r.text)).get(ref)
+    if found is None:
         return
+    if found != sha:
+        raise moved
     with transfer(Path(repo).name, "원격 태그 삭제") as t:
-        r = git_transfer(t, repo, "push", "origin", "--delete", f"refs/tags/{name}", env=_ENGLISH)
-    if not r.ok and "remote ref does not exist" not in r.message:
-        raise GitError(f"이 컴퓨터에서는 지웠지만 원격에서 지우지 못했습니다: {r.message}")
+        r = git_transfer(t, repo, "push", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}", env=_ENGLISH)
+    if not r.ok:
+        raise moved if "stale info" in r.message else GitError(f"원격에서 지우지 못했습니다. {kept}: {r.message}")
 
 
 def push_tag(repo: Path | str, name: str) -> None:

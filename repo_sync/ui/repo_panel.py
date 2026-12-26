@@ -201,6 +201,7 @@ class ChangesTab(_WorkTab):
         self.amend.setToolTip("새 커밋을 만들지 않고 방금 만든 커밋의 메시지를 고치거나 스테이지한 파일을 더합니다. "
                               "이미 push 한 커밋은 고칠 수 없습니다.")
         self.amend.toggled.connect(self._amend_toggled)
+        self._amending: tuple[str, str] | None = None  # 고치려는 커밋을 보여 준 때의 브랜치와 커밋
         commit_btn = button("커밋", self._commit)
         commit_push_btn = button("커밋 + Push", lambda: self._commit(push=True), "primary")
         row = QHBoxLayout()
@@ -350,6 +351,7 @@ class ChangesTab(_WorkTab):
             return
         try:
             G.ensure_amendable(self.repo)
+            self._amending = G.head_position(self.repo)
             self.message.setText(G.last_message(self.repo).split("\n", 1)[0])
         except G.GitError as e:
             warn(self, "직전 커밋 고치기", str(e))
@@ -360,7 +362,7 @@ class ChangesTab(_WorkTab):
         if not amend and self.staged.count() == 0:
             warn(self, "커밋", "스테이지된 파일이 없습니다. 커밋할 파일을 먼저 스테이지하세요.")
             return
-        text = self.message.text()
+        text, amending = self.message.text(), self._amending
         # 메시지 칸이 비었으면 Claude Code 가 쓴 메시지(받지 못하면 기본 메시지)로 커밋한다
         write = not amend and not text.strip() and claude.enabled()
         if write:
@@ -369,7 +371,10 @@ class ChangesTab(_WorkTab):
         def job(repo: Path) -> tuple[str, str]:
             message = (claude.commit_message(repo) or S.default_commit_message()) if write else text
             try:
-                (G.amend if amend else G.commit)(repo, message)
+                if amend:
+                    G.amend(repo, message, amending)
+                else:
+                    G.commit(repo, message)
             except G.GitError as e:
                 return message, str(e)
             return message, ""
@@ -801,7 +806,8 @@ class HistoryTab(_WorkTab):
                                         names.index(here[0]) if here else 0, False)
         if not ok:
             return
-        box = QMessageBox(QMessageBox.Icon.Question, "태그 삭제", f"태그 {name} 을(를) 지웁니다.", parent=self)
+        seen = G.tag_sha(repo, name)
+        box = QMessageBox(QMessageBox.Icon.Question, "태그 삭제", plain(f"태그 {name} 을(를) 지웁니다."), parent=self)
         box.setInformativeText("원격에서도 지우면 GitHub 와 다른 컴퓨터에서 받을 때도 사라집니다. "
                                "이미 다른 컴퓨터가 받아 둔 태그는 그 컴퓨터에 남습니다.")
         both = box.addButton("원격에서도 삭제", QMessageBox.ButtonRole.DestructiveRole)
@@ -809,10 +815,11 @@ class HistoryTab(_WorkTab):
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() in (both, local):
-            self.delete_tag(name, box.clickedButton() is both, repo)
+            self.delete_tag(name, box.clickedButton() is both, repo, seen)
 
-    def delete_tag(self, name: str, remote: bool = False, repo: Path | None = None) -> None:
-        self._work("태그 삭제", lambda repo: G.delete_tag(repo, name, remote=remote), repo=repo)
+    def delete_tag(self, name: str, remote: bool = False, repo: Path | None = None,
+                   seen: str | None = None) -> None:
+        self._work("태그 삭제", lambda repo: G.delete_tag(repo, name, remote, seen), repo=repo)
 
     def _ask_revert(self) -> None:
         item = self.commits.currentItem()
@@ -952,7 +959,7 @@ class BranchTab(_WorkTab):
                 self.conflicted.emit(repo)
             elif result.outcome is not Outcome.SUCCESS:
                 warn(self, f"{repo.name}: 브랜치 병합 {result.outcome.value}", result.detail)
-        self._work("브랜치 병합", lambda repo: S.merge_branch(repo, branch.name), done, repo)
+        self._work("브랜치 병합", lambda repo: S.merge_branch(repo, branch.name, branch.remote), done, repo)
 
     def _ask_delete(self) -> None:
         repo, branch = self.repo, self._branch()

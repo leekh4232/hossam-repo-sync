@@ -7,6 +7,7 @@ import pytest
 from conftest import commit, g, remote_change, write
 
 from repo_sync.core import git as G
+from repo_sync.core import sync as S
 
 
 def test_find_repos_skips_inside_and_hidden(tmp_path):
@@ -408,7 +409,7 @@ def test_amend_changes_last_commit_only_before_push(world):
     assert G.last_message(world.mine) == "제목\n\n본문 줄"
     assert g(world.mine, "show", "--name-only", "--format=", "HEAD").split() == ["b.txt", "c.txt"]
     G.amend(world.mine, "새 제목")
-    assert G.last_message(world.mine) == "새 제목" and g(world.mine, "rev-list", "--count", "HEAD") == count
+    assert G.last_message(world.mine) == "새 제목\n\n본문 줄" and g(world.mine, "rev-list", "--count", "HEAD") == count
 
 
 def test_diff_between_versions_and_with_working_file(world):
@@ -632,3 +633,136 @@ def test_lock_is_skipped_where_the_disk_has_none(world, monkeypatch):
         monkeypatch.setattr(fcntl, "flock", refuse)
     with lock.repo_lock(world.mine):
         pass
+
+
+# ------------------------------------------------------------ 나-4, 나-11, 나-12, 나-16: 드문 이름과 많은 파일
+
+ODD = "제목\u2028둘째\x85셋째\x0b끝"  # 유니코드 줄 구분 글자가 든 제목
+
+
+def test_line_separators_inside_a_subject_do_not_split_it(world):
+    commit(world.mine, "a.txt", "two\n", ODD)
+    assert [c.subject for c in G.log(world.mine)] == [ODD, "first"]
+    assert next(b.subject for b in G.branches(world.mine) if b.name == "main") == ODD
+    assert [(v.subject, v.path) for v in G.file_log(world.mine, "a.txt")] == [(ODD, "a.txt"), ("first", "a.txt")]
+    write(world.mine, "a.txt", "three\n")
+    G.stash_save(world.mine, "보관\u2028메모")
+    assert [s.message for s in G.stash_list(world.mine)] == ["On main: 보관\u2028메모"]
+    write(world.mine, "n.txt", "가\u2028나\n다\n")
+    assert G.working_diff(world.mine, "n.txt", False, untracked=True) == "+가\u2028나\n+다\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="윈도우는 이름에 쓸 수 없는 글자")
+def test_history_follows_names_git_would_quote(world):
+    name = 'a"b\t\u2028c.txt'
+    commit(world.mine, name, "one\n", "처음")
+    commit(world.mine, name, "two\n", "다음")
+    old, = [v for v in G.file_log(world.mine, name) if v.subject == "처음"]
+    assert old.path == name and G.file_at(world.mine, old.sha, old.path) == "one\n"
+
+
+def test_thousands_of_files_in_one_go(world):
+    """경로를 모두 늘어놓으면 명령줄 길이(맥 1MB, 윈도우 32KB)를 넘는다."""
+    folder = "/".join(["긴 폴더 이름" * 5] * (2 if sys.platform == "win32" else 5))
+    names = [f"{folder}/{i}.txt" for i in range(400 if sys.platform == "win32" else 2600)]
+    for n in names:
+        write(world.mine, n, "1\n")
+    G.stage(world.mine, names)
+    assert len(G.get_status(world.mine).staged) == len(names)
+    G.unstage(world.mine, names)
+    assert not G.get_status(world.mine).staged
+    G.stage(world.mine, names)
+    G.commit(world.mine, "많이")
+    for n in names:
+        write(world.mine, n, "2\n")
+    G.discard(world.mine, G.get_status(world.mine).unstaged)
+    assert not G.get_status(world.mine).dirty
+
+
+def test_tag_with_the_same_name_does_not_stand_in_for_a_branch(world):
+    mine = world.mine
+    g(mine, "switch", "-q", "-c", "feature")
+    commit(mine, "f.txt", "f\n", "feature work")
+    g(mine, "switch", "-q", "main")
+    remote_change(world, "r.txt", "r\n")
+    g(world.other, "push", "-q", "origin", "main:side")
+    g(mine, "fetch", "-q")
+    for name in ("feature", "main", "side", "origin/side"):
+        g(mine, "tag", name, "main")
+    by_name = {b.name: b for b in G.branches(mine)}
+    assert set(by_name) == {"feature", "main", "origin/main", "origin/side"} and by_name["main"].upstream == "origin/main"
+    r = S.merge_branch(mine, "feature")
+    assert r.outcome is S.Outcome.SUCCESS and (mine / "f.txt").exists()
+    r = S.merge_branch(mine, "origin/side", remote=True)
+    assert r.outcome is S.Outcome.SUCCESS and (mine / "r.txt").exists()
+    G.switch_branch(mine, by_name["origin/side"])
+    assert g(mine, "symbolic-ref", "HEAD") == "refs/heads/side" and G.get_status(mine).upstream
+    G.switch_branch(mine, by_name["feature"])
+    r = S.push_repo(mine)  # 처음 올리는 브랜치
+    assert r.outcome is S.Outcome.SUCCESS, r.detail
+    assert g(world.remote, "for-each-ref", "--format=%(refname)").split() == [
+        "refs/heads/feature", "refs/heads/main", "refs/heads/side"]
+    G.switch_branch(mine, by_name["main"])
+    G.delete_branch(mine, next(b for b in G.branches(mine) if b.name == "origin/side"))
+    assert g(world.remote, "branch", "--format=%(refname:short)").split() == ["feature", "main"]
+    assert len(G.tags(mine)) == 4
+
+
+# ------------------------------------------------------------ 나-40, 나-41: 고른 뒤에 바깥에서 바뀐 것
+
+def test_tag_moved_elsewhere_is_not_deleted(world):
+    mine = world.mine
+    first = g(mine, "rev-parse", "HEAD")
+    commit(mine, "b.txt", "b\n")
+    g(mine, "push", "-q")
+    G.create_tag(mine, "v1", first)
+    G.push_tag(mine, "v1")
+    seen = G.tag_sha(mine, "v1")
+    # 이 컴퓨터에서 옮겨 붙음
+    g(mine, "tag", "-f", "v1", "HEAD")
+    with pytest.raises(G.GitError, match="그사이"):
+        G.delete_tag(mine, "v1", False, seen)
+    g(mine, "tag", "-f", "v1", first)
+    # 다른 컴퓨터가 원격의 태그를 옮겨 붙임
+    g(world.remote, "tag", "-f", "v1", "main")
+    with pytest.raises(G.GitError, match="원격의 태그 v1"):
+        G.delete_tag(mine, "v1", True, seen)
+    assert G.tags(mine) == ["v1"] and g(world.remote, "tag") == "v1"
+    # 확인할 수 없으면 아무것도 지우지 않는다
+    g(world.remote, "tag", "-f", "v1", first)
+    g(mine, "remote", "set-url", "origin", str(world.tmp / "없음.git"))
+    with pytest.raises(G.GitError, match="그대로 두었"):
+        G.delete_tag(mine, "v1", True, seen)
+    assert G.tags(mine) == ["v1"]
+    g(mine, "remote", "set-url", "origin", str(world.remote))
+    G.delete_tag(mine, "v1", True, seen)
+    assert G.tags(mine) == [] and g(world.remote, "tag") == ""
+
+
+def test_remote_tag_moved_during_the_delete_survives(world, monkeypatch):
+    mine = world.mine
+    first = g(mine, "rev-parse", "HEAD")
+    commit(mine, "b.txt", "b\n")
+    g(mine, "push", "-q")
+    G.create_tag(mine, "v1", first)
+    G.push_tag(mine, "v1")
+    real = G.git_transfer
+
+    def late(*a, **kw):
+        g(world.remote, "tag", "-f", "v1", "main")
+        return real(*a, **kw)
+    monkeypatch.setattr(G, "git_transfer", late)
+    with pytest.raises(G.GitError, match="원격의 태그 v1"):
+        G.delete_tag(mine, "v1", True)
+    assert G.tags(mine) == ["v1"] and g(world.remote, "tag") == "v1"
+
+
+def test_amend_refuses_a_commit_made_meanwhile(world):
+    commit(world.mine, "b.txt", "b\n", "내 것")
+    seen = G.head_position(world.mine)
+    commit(world.mine, "c.txt", "c\n", "다른 곳에서 한 커밋")
+    with pytest.raises(G.GitError, match="그사이"):
+        G.amend(world.mine, "내 것 고침", seen)
+    assert G.last_message(world.mine) == "다른 곳에서 한 커밋"
+    G.amend(world.mine, "고침", G.head_position(world.mine))
+    assert G.last_message(world.mine) == "고침"

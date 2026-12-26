@@ -20,7 +20,7 @@ from pathlib import Path
 from . import claude, journal, lock, schedule, submodule, textfile
 from .batch import PARALLEL, run_many
 from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
-                  in_progress, is_ancestor, is_binary, on_remote, skip_reason)
+                  in_progress, is_ancestor, is_binary, on_remote, short_ref, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
 
@@ -443,7 +443,7 @@ def _merge_upstream(repo: Path | str, t: Transfer, target: str | None = None) ->
     return "refused", r.message  # 커밋 안 된 변경과 겹쳐 git 이 병합을 시작하지 않음
 
 
-def merge_branch(repo: Path | str, name: str) -> SyncResult:
+def merge_branch(repo: Path | str, name: str, remote: bool = False) -> SyncResult:
     """다른 브랜치를 지금 브랜치로 병합한다. 충돌하면 pull 충돌과 같은 방식으로 멈춰 둔다."""
     repo = Path(repo)
     try:
@@ -453,7 +453,8 @@ def merge_branch(repo: Path | str, name: str) -> SyncResult:
         if st.in_progress or st.conflicted:
             return SyncResult(repo, Outcome.SKIPPED, skip_reason(st))
         state = {"pre_head": head_sha(repo), "auto_commit": False, "files": [], "choices": {}}
-        r = git_run(repo, "merge", "--no-edit", name)
+        # 이름이 같은 태그가 있으면 git 은 태그를 병합한다
+        r = git_run(repo, "merge", "--no-edit", short_ref(repo, f"refs/{'remotes' if remote else 'heads'}/{name}"))
         if r.ok:
             done = "이미 병합되어 있음" if head_sha(repo) == state["pre_head"] else f"{name} 병합 완료"
             return SyncResult(repo, Outcome.SUCCESS, done)
@@ -605,7 +606,7 @@ def push_repo(repo: Path | str) -> SyncResult:
                        or _pointer_blocker(repo, repo, steps))
             if stopped:
                 return stopped
-            args = [] if st.upstream else ["-u", "origin", st.branch]
+            args = [] if st.upstream else ["-u", "origin", f"refs/heads/{st.branch}"]
             with transfer(repo.name, "Push") as t:
                 r = git_transfer(t, repo, "push", *args)
     except lock.Busy as e:
