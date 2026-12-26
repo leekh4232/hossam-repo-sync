@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import claude, journal, lock, schedule, submodule
 from .batch import PARALLEL, run_many
-from .git import (TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
+from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
                   head_pushed, in_progress, is_binary, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
@@ -151,7 +151,7 @@ def commit_all(repo: Path | str, message: str) -> bool:
     stale = stale_submodules(repo)
     git(repo, "add", "-A")
     if stale:
-        git_run(repo, "reset", "-q", "--", *stale)
+        git_run(repo, LITERAL, "reset", "-q", "--", *stale)
     if git_run(repo, "diff", "--cached", "--quiet").ok:
         return False
     if not message:
@@ -248,7 +248,7 @@ def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str
         return SyncResult(top, Outcome.FAILED,
                           f"서브모듈 {name}: 받지 않은 폴더에 파일이 남아 있어 받지 않음({shown}). "
                           "지우지 않았으니 직접 정리한 뒤 다시 하세요", steps)
-    r = git_run(parent, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
+    r = git_run(parent, LITERAL, "submodule", "update", "--init", "--", sub.path, timeout=TRANSFER_TIMEOUT)
     if not r.ok:
         return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 받기 실패: {r.message}", steps)
     steps.append(f"서브모듈 {name} 받기")
@@ -874,9 +874,9 @@ def resolve_with(repo: Path | str, file: str, side: str) -> None:
     """충돌 파일을 한쪽(ours / theirs) 것으로 정한다. 그쪽에서 지운 파일이면 지운다."""
     ref = "HEAD" if side == "ours" else "MERGE_HEAD"
     if git_run(repo, "cat-file", "-e", f"{ref}:{file}").ok:
-        git(repo, "checkout", ref, "--", file)
+        git(repo, LITERAL, "checkout", ref, "--", file)
     else:
-        git(repo, "rm", "-q", "-f", "--ignore-unmatch", "--", file)
+        git(repo, LITERAL, "rm", "-q", "-f", "--ignore-unmatch", "--", file)
     _remember_choice(repo, file, side)
 
 
@@ -888,14 +888,14 @@ def resolve_manual(repo: Path | str, file: str, text: str) -> None:
         text = text.replace("\r\n", "\n").replace("\n", "\r\n")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(text.encode("utf-8"))
-    git(repo, "add", "--", file)
+    git(repo, LITERAL, "add", "--", file)
     _remember_choice(repo, file, "manual")
 
 
 def _stages(repo: Path | str, file: str) -> dict[int, tuple[str, str]]:
     """충돌 파일의 단계별 (모드, sha). 1=공통 조상, 2=내 것, 3=원격 것."""
     out = {}
-    for line in git(repo, "ls-files", "-u", "-z", "--", file).split("\0"):
+    for line in git(repo, LITERAL, "ls-files", "-u", "-z", "--", file).split("\0"):
         if line:
             mode, sha, stage = line.split("\t", 1)[0].split()
             out[int(stage)] = (mode, sha)
@@ -952,7 +952,7 @@ def auto_resolve(repo: Path | str, level: str, prefer: str) -> list[str]:
             if b"\r\n" in (read_side(repo, file, "result") or b"") and b"\r\n" not in data:
                 data = data.replace(b"\n", b"\r\n")  # 작업 폴더의 줄바꿈 방식을 지킨다
             (Path(repo) / file).write_bytes(data)
-            git(repo, "add", "--", file)
+            git(repo, LITERAL, "add", "--", file)
             _remember_choice(repo, file, "auto")
         solved.append(file)
     return solved

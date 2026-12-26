@@ -256,6 +256,56 @@ def test_discard_restores_tracked_and_deletes_new(world):
         G.discard(world.mine, [G.FileChange("x", "U")])
 
 
+def _bracket_files(world):
+    """이름의 [ ] 를 글롭으로 풀면 서로 맞아떨어지는 파일들. 모두 커밋한 뒤 고쳐 둔다."""
+    names = ["[id].tsx", "i.tsx", "d.tsx"]
+    for text in ("old\n", "new\n"):
+        for name in names:
+            write(world.mine, name, text)
+        if text == "old\n":
+            g(world.mine, "add", "-A")
+            g(world.mine, "commit", "-q", "-m", "brackets")
+    return names
+
+
+def test_discard_takes_bracket_names_literally(world):
+    names = _bracket_files(world)
+    G.discard(world.mine, [c for c in G.get_status(world.mine).unstaged if c.path == "[id].tsx"])
+    assert [(world.mine / n).read_text() for n in names] == ["old\n", "new\n", "new\n"]
+
+
+def test_stage_and_unstage_take_bracket_names_literally(world):
+    names = _bracket_files(world)
+    G.stage(world.mine, ["[id].tsx"])
+    assert [c.path for c in G.get_status(world.mine).staged] == ["[id].tsx"]
+    G.stage(world.mine, names)
+    G.unstage(world.mine, ["[id].tsx"])
+    assert sorted(c.path for c in G.get_status(world.mine).staged) == ["d.tsx", "i.tsx"]
+
+
+def test_unstage_before_first_commit_takes_bracket_names_literally(tmp_path):
+    g(tmp_path, "init", "-q")
+    for name in ("[id].tsx", "i.tsx"):
+        write(tmp_path, name, "x\n")
+    g(tmp_path, "add", "-A")
+    G.unstage(tmp_path, ["[id].tsx"])
+    assert [c.path for c in G.get_status(tmp_path).staged] == ["i.tsx"]
+
+
+def test_diffs_and_history_take_bracket_names_literally(world):
+    _bracket_files(world)
+    assert "i.tsx" not in G.working_diff(world.mine, "[id].tsx", staged=False).replace("[id].tsx", "")
+    head = g(world.mine, "rev-parse", "HEAD")
+    assert "i.tsx" not in G.commit_diff(world.mine, head, "[id].tsx").replace("[id].tsx", "")
+    commit(world.mine, "i.tsx", "newer\n", "all three")  # [id].tsx 의 새 내용도 함께 커밋된다
+    commit(world.mine, "i.tsx", "newest\n", "i only")
+    log = G.file_log(world.mine, "[id].tsx")
+    assert [v.subject for v in log] == ["all three", "brackets"]
+    write(world.mine, "[id].tsx", "now\n")
+    write(world.mine, "i.tsx", "now\n")
+    assert G.diff_with_working(world.mine, log[-1], "[id].tsx").count("diff --git") == 1
+
+
 def test_stash_save_list_pop_drop(world):
     with pytest.raises(G.GitError, match="보관할 변경"):
         G.stash_save(world.mine)

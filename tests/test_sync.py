@@ -157,6 +157,53 @@ def test_conflict_resolve_manual(world):
     assert g(world.remote, "show", "main:a.txt") == "both"
 
 
+def _bracket_conflict(world, theirs):
+    """[id].tsx 만 충돌하고, 글롭으로 풀면 맞는 i.tsx 에는 커밋 안 된 변경이 있는 상태. theirs 가 None 이면 원격에서 지움."""
+    for name in ("[id].tsx", "i.tsx"):
+        write(world.mine, name, "old\n")
+    g(world.mine, "add", "-A")
+    g(world.mine, "commit", "-q", "-m", "brackets")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    if theirs is None:
+        (world.other / "[id].tsx").unlink()
+    else:
+        write(world.other, "[id].tsx", theirs)
+    g(world.other, "commit", "-q", "-a", "-m", "remote edit")
+    g(world.other, "push", "-q")
+    commit(world.mine, "[id].tsx", "mine\n", "my edit")
+    write(world.mine, "i.tsx", "uncommitted\n")
+    assert S.pull_repo(world.mine).conflicts == ["[id].tsx"]
+
+
+def _bracket_neighbor_kept(world):
+    st = G.get_status(world.mine)
+    return ((world.mine / "i.tsx").read_text() == "uncommitted\n" and not st.conflicted
+            and [c.path for c in st.unstaged] == ["i.tsx"])
+
+
+def test_resolve_takes_bracket_names_literally(world):
+    _bracket_conflict(world, "theirs\n")
+    S.resolve_with(world.mine, "[id].tsx", "ours")
+    assert _bracket_neighbor_kept(world)
+    S.resolve_with(world.mine, "[id].tsx", "theirs")
+    assert _bracket_neighbor_kept(world) and (world.mine / "[id].tsx").read_text() == "theirs\n"
+    S.resolve_manual(world.mine, "[id].tsx", "both\n")
+    assert _bracket_neighbor_kept(world)
+
+
+def test_resolve_deleted_side_takes_bracket_names_literally(world):
+    _bracket_conflict(world, None)
+    S.resolve_with(world.mine, "[id].tsx", "theirs")
+    assert not (world.mine / "[id].tsx").exists() and _bracket_neighbor_kept(world)
+
+
+def test_auto_resolve_takes_bracket_names_literally(world):
+    _bracket_conflict(world, "theirs\n")
+    assert S.auto_resolve(world.mine, "text", "ours") == ["[id].tsx"]
+    assert _bracket_neighbor_kept(world)
+
+
 def test_conflict_with_uncommitted_change_commits_first_and_can_roll_back(world):
     """커밋 안 된 변경이 원격 변경과 겹치면 먼저 커밋해 충돌로 보여 주고, 취소하면 커밋 전으로 돌아간다."""
     remote_change(world, "a.txt", "theirs\n", "remote edit")
@@ -299,6 +346,23 @@ def test_pull_fills_empty_submodule_on_branch_at_latest(world):
     assert (world.other / "lib" / "l.txt").read_text() == "2\n"
     assert g(world.other / "lib", "branch", "--show-current") == "main"
     assert g(world.other / "lib", "rev-parse", "HEAD") == g(work, "rev-parse", "HEAD")
+
+
+def test_submodule_folder_with_bracket_name(world):
+    """서브모듈 폴더 이름의 [ ] 도 글자 그대로 다룬다. 뒤처진 포인터를 커밋에서 뺄 때 다른 파일이 빠지지 않는다."""
+    work = _add_lib(world)
+    g(world.mine, "mv", "lib", "[ab]")
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    g(world.mine / "[ab]", "pull", "-q")
+    commit(world.mine, "r.txt", "r\n", "move and update lib")
+    g(world.mine, "push", "-q")
+    assert S.pull_repo(world.other).outcome is Outcome.SUCCESS
+    assert (world.other / "[ab]" / "l.txt").read_text() == "2\n"
+    g(world.other / "[ab]", "checkout", "-q", "HEAD^")
+    write(world.other, "a", "a\n")
+    assert S.commit_all(world.other, MSG)
+    assert g(world.other, "show", "--name-only", "--format=").splitlines() == ["a"]
 
 
 def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):

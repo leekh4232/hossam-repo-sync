@@ -76,6 +76,10 @@ def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeou
     return r
 
 
+# 경로를 받는 명령 앞에 붙인다. 없으면 git 이 이름의 [ ] * ? 를 글롭으로 풀어 고르지 않은 파일까지 건드린다
+LITERAL = "--literal-pathspecs"
+
+
 def git(repo: Path | str, *args: str, input: bytes | None = None,
         timeout: float = LOCAL_TIMEOUT) -> str:
     r = git_run(repo, *args, input=input, timeout=timeout)
@@ -374,8 +378,8 @@ def commit_diff(repo: Path | str, sha: str, file: str | None = None) -> str:
     tail = ["--", file] if file else []
     parents = _parents(repo, sha)
     if parents:
-        return git(repo, "diff", parents[0], sha, *tail)
-    return git(repo, "show", "--format=", sha, *tail)
+        return git(repo, LITERAL, "diff", parents[0], sha, *tail)
+    return git(repo, LITERAL, "show", "--format=", sha, *tail)
 
 
 @dataclass
@@ -391,7 +395,7 @@ class FileVersion:
 def file_log(repo: Path | str, file: str, limit: int = 300) -> list[FileVersion]:
     """파일 하나가 바뀐 커밋들. 이름이 바뀌기 전의 이력까지 따라간다."""
     fmt = "%x1e" + "%x1f".join(["%H", "%h", "%s", "%an", "%ad"])
-    r = git_run(repo, "log", "--follow", "--name-only", f"--max-count={limit}",
+    r = git_run(repo, LITERAL, "log", "--follow", "--name-only", f"--max-count={limit}",
                 "--date=format:%Y-%m-%d %H:%M", f"--pretty=format:{fmt}", "--", file)
     if not r.ok:
         return []
@@ -478,7 +482,7 @@ def working_diff(repo: Path | str, file: str, staged: bool, untracked: bool = Fa
             return "(바이너리 파일)"
         return "".join("+" + line for line in data.decode("utf-8", errors="replace").splitlines(True))
     args = ["diff", "--cached"] if staged else ["diff"]
-    return git(repo, *args, "--", file)
+    return git(repo, LITERAL, *args, "--", file)
 
 
 def has_head(repo: Path | str) -> bool:
@@ -487,16 +491,16 @@ def has_head(repo: Path | str) -> bool:
 
 def stage(repo: Path | str, files: list[str]) -> None:
     if files:
-        git(repo, "add", "-A", "--", *files)
+        git(repo, LITERAL, "add", "-A", "--", *files)
 
 
 def unstage(repo: Path | str, files: list[str]) -> None:
     if not files:
         return
     if has_head(repo):
-        git(repo, "reset", "-q", "HEAD", "--", *files)
+        git(repo, LITERAL, "reset", "-q", "HEAD", "--", *files)
     else:
-        git(repo, "rm", "--cached", "-q", "-r", "--", *files)
+        git(repo, LITERAL, "rm", "--cached", "-q", "-r", "--", *files)
 
 
 def commit(repo: Path | str, message: str) -> None:
@@ -511,7 +515,7 @@ def discard(repo: Path | str, changes: list[FileChange]) -> None:
         raise GitError("충돌 파일은 버릴 수 없습니다. 충돌을 먼저 해결하세요.")
     tracked = [c.path for c in changes if c.code != "?"]
     if tracked:
-        git(repo, "checkout", "-q", "--", *tracked)
+        git(repo, LITERAL, "checkout", "-q", "--", *tracked)
     for c in changes:
         if c.code == "?":
             try:
@@ -607,7 +611,7 @@ def diff_with_working(repo: Path | str, v: FileVersion, target: str) -> str:
     """고른 시점과 지금 작업 폴더의 파일 사이의 차이."""
     if not (Path(repo) / target).is_file():
         raise GitError("지금은 이 파일이 없습니다")
-    return git(repo, "diff", f"{v.sha}:{v.path}", "--", target)
+    return git(repo, LITERAL, "diff", f"{v.sha}:{v.path}", "--", target)
 
 
 # ---------------------------------------------------------------- 브랜치
@@ -756,7 +760,7 @@ def ignored_tracked_text(files: list[str], total: int, limit: int = 3) -> str:
 
 
 def is_tracked(repo: Path | str, file: str) -> bool:
-    return git_run(repo, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", file).ok
+    return git_run(repo, LITERAL, "ls-files", "--error-unmatch", "--", file).ok
 
 
 def untrack(repo: Path | str, files: list[str]) -> None:
@@ -765,5 +769,5 @@ def untrack(repo: Path | str, files: list[str]) -> None:
     이름에 [ ] * 같은 글자가 있어도 그 이름 그대로 다룬다. 파일이 많아도 명령 줄 길이에 걸리지 않게 이름은 표준 입력으로 넘긴다.
     """
     if files:
-        git(repo, "--literal-pathspecs", "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
+        git(repo, LITERAL, "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
             input="\0".join(files).encode())
