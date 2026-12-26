@@ -102,6 +102,8 @@ class MainWindow(QMainWindow):
         self.explorer.fileOpened.connect(lambda p: self.panel.show_file(p, switch=True))
         self.panel.statusChanged.connect(self._repo_status_changed)
         self.panel.conflictRequested.connect(self.open_conflict)
+        self.panel.remoteChecked.connect(self._remote_checked)
+        self._fetch_errors: dict[Path, str] = {}  # 마지막 원격 확인에 실패한 저장소와 까닭
         self.explorer.actionRequested.connect(self.run_repos_action)
         self.explorer.sshKeyRequested.connect(self.choose_repos_ssh_key)
         self.explorer.deleteRequested.connect(self.delete_repos)
@@ -270,15 +272,17 @@ class MainWindow(QMainWindow):
         def work():
             repos = config.managed()
             with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-                if fetch:
-                    list(pool.map(S.fetch_repo, repos))
-                return list(pool.map(G.get_status, repos)), config.missing()
+                errors = dict(zip(repos, pool.map(S.fetch_error, repos))) if fetch else None
+                return list(pool.map(G.get_status, repos)), config.missing(), errors
 
         run_async(work, lambda result: self._scanned(scan_id, *result),
                   lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"),
                   target=self._targets() if fetch else None)
 
-    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[Path]) -> None:
+    def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[Path],
+                 errors: dict[Path, str] | None) -> None:
+        if errors is not None:
+            self._fetch_errors = {r: e for r, e in errors.items() if e}
         if scan_id != self._scan_id:
             return  # 더 새로운 훑기가 진행 중
         self.explorer.set_repos(statuses, missing)
@@ -650,7 +654,22 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"저장소 {len(sts)}개 · 변경 있음 {sum(s.dirty for s in sts)}"
             f" · 앞섬 {sum(s.ahead > 0 for s in sts)} · 뒤처짐 {sum(s.behind > 0 for s in sts)}"
-            f" · 충돌 {sum(bool(s.conflicted) or s.in_progress is not None for s in sts)}")
+            f" · 충돌 {sum(bool(s.conflicted) or s.in_progress is not None for s in sts)}" + self._fetch_summary())
+
+    def _fetch_summary(self) -> str:
+        """원격 확인에 실패한 저장소. 앞섬·뒤처짐이 지난번 확인한 값이라 「최신」으로 믿지 않게 알린다."""
+        failed = [(r, e) for r, e in self._fetch_errors.items() if r in self.explorer.statuses]
+        if not failed:
+            return ""
+        repo, error = failed[0]
+        more = f" 외 {len(failed) - 1}개" if len(failed) > 1 else ""
+        return f" · 원격 확인 실패 {len(failed)}개: {repo.name}({error.strip().splitlines()[-1]}){more}"
+
+    def _remote_checked(self, repo: Path, error: str) -> None:
+        self._fetch_errors.pop(repo, None)
+        if error:
+            self._fetch_errors[repo] = error
+        self._show_summary()
 
     def _repo_status_changed(self, st: G.RepoStatus) -> None:
         self.explorer.update_status(st)

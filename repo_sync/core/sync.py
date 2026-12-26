@@ -675,10 +675,16 @@ def sync_all(repos: list[Path], progress=None, stop=None, only: set[Path] | None
     return results
 
 
+def fetch_error(repo: Path | str) -> str:
+    """원격을 확인(fetch)한다. 실패한 까닭을 돌려주고, 성공하면 빈 글이다."""
+    with transfer(Path(repo).name, "원격 확인") as t:
+        r = git_transfer(t, repo, "fetch", "--no-recurse-submodules")
+    return "" if r.ok else r.message
+
+
 def fetch_repo(repo: Path | str) -> bool:
     """원격을 확인(fetch)한다. 실패하면 False."""
-    with transfer(Path(repo).name, "원격 확인") as t:
-        return git_transfer(t, repo, "fetch", "--no-recurse-submodules").ok
+    return not fetch_error(repo)
 
 
 # ---------------------------------------------------------------- 할 일 확인

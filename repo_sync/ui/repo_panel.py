@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QDesktopServices, QFont
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QPushButton, QRadioButton, QSplitter,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
@@ -98,14 +98,65 @@ def _file_item(change: G.FileChange) -> QListWidgetItem:
     return item
 
 
-class ChangesTab(QWidget):
+class _WorkTab(QWidget):
+    """저장소를 바꾸는 git 작업을 하는 탭. 훅이 느리거나 저장소가 커도 창이 멈추지 않게 작업 스레드에서 한다.
+
+    작업하는 저장소에는 끝날 때까지 다른 작업을 시작하지 않는다. 그사이 다른 저장소로 옮겨도 처음 고른 저장소에만 적용된다.
+    """
     changed = Signal()
-    pushRequested = Signal()
-    _PLACEHOLDER = "커밋 메시지"
+    worked = Signal(object)  # 작업을 마친 저장소. 그사이 다른 저장소를 보고 있을 수 있다
+    _working: set[Path] = set()  # 작업 중인 저장소. 모든 탭이 함께 쓴다
+    _LOCK_MS = 150  # 이보다 빨리 끝나는 작업에는 화면이 깜빡이지 않게 한다
 
     def __init__(self):
         super().__init__()
         self.repo: Path | None = None
+        self._focus: QWidget | None = None
+
+    def _work(self, title: str, job, done=None, repo: Path | None = None) -> None:
+        """job(repo) 를 하고 done(repo, 결과) 를 부른다. 실패하면 알린다. repo 를 빼면 지금 저장소."""
+        repo = repo or self.repo
+        if repo is None or repo in self._working:
+            return
+        self._working.add(repo)
+        QTimer.singleShot(self._LOCK_MS, self, self.sync_lock)
+
+        def finish() -> None:
+            self._working.discard(repo)
+            self.sync_lock()
+            self.worked.emit(repo)
+
+        def succeeded(value) -> None:
+            finish()
+            if done:
+                done(repo, value)
+
+        def failed(message: str) -> None:
+            finish()
+            warn(self, f"{repo.name}: {title}", message)
+
+        run_async(lambda: job(repo), succeeded, failed, target=repo)
+
+    def sync_lock(self) -> None:
+        """보고 있는 저장소가 작업 중이면 탭을 끄고, 끝나면 켜며 쓰던 칸으로 돌아간다."""
+        on = self.repo not in self._working
+        if on == self.isEnabled():
+            return
+        if not on:
+            focus = QApplication.focusWidget()
+            self._focus = focus if focus is not None and self.isAncestorOf(focus) else None
+        self.setEnabled(on)
+        if on and self._focus is not None and QApplication.focusWidget() is None:
+            self._focus.setFocus()
+
+
+class ChangesTab(_WorkTab):
+    pushRequested = Signal(object)  # 저장소
+    _PLACEHOLDER = "커밋 메시지"
+
+    def __init__(self):
+        super().__init__()
+        self._drafts: dict[Path, str] = {}  # 저장소마다 쓰다 만 커밋 메시지
         self.unstaged = QListWidget()
         self.staged = QListWidget()
         for w in (self.unstaged, self.staged):
@@ -184,7 +235,11 @@ class ChangesTab(QWidget):
 
     def load(self, repo: Path, st: G.RepoStatus) -> None:
         if repo != self.repo:
+            if self.repo is not None:  # 직전 커밋에서 가져온 글은 남기지 않는다
+                self._drafts[self.repo] = "" if self.amend.isChecked() else self.message.text()
             self.amend.setChecked(False)
+            self.message.setText(self._drafts.get(repo, ""))
+            self.message.setPlaceholderText(self._PLACEHOLDER)
         self.repo = repo
         self.stash_list_btn.setText(f"보관 목록 ({len(G.stash_list(repo))})")
         for view, changes in ((self.unstaged, st.unstaged), (self.staged, st.staged)):
@@ -224,18 +279,13 @@ class ChangesTab(QWidget):
             paths += [c.path] + ([c.orig] if c.orig else [])
         return paths
 
-    def _run(self, fn, *args) -> None:
-        try:
-            fn(self.repo, *args)
-        except G.GitError as e:
-            warn(self, "git 오류", str(e))
-        self.changed.emit()
-
     def _stage(self, everything: bool) -> None:
-        self._run(G.stage, self._paths(self.unstaged, everything))
+        paths = self._paths(self.unstaged, everything)
+        self._work("스테이지", lambda repo: G.stage(repo, paths))
 
     def _unstage(self, everything: bool) -> None:
-        self._run(G.unstage, self._paths(self.staged, everything))
+        paths = self._paths(self.staged, everything)
+        self._work("언스테이지", lambda repo: G.unstage(repo, paths))
 
     def _file_menu(self, view: QListWidget, pos) -> None:
         """파일을 오른쪽 클릭하면 변경 버리기와 .gitignore 에 더하기를 보여 준다. 고른 파일 전부가 대상이다."""
@@ -281,7 +331,7 @@ class ChangesTab(QWidget):
 
     def discard(self, changes: list[G.FileChange]) -> None:
         if changes:
-            self._run(G.discard, changes)
+            self._work("변경 버리기", lambda repo: G.discard(repo, changes))
 
     def _ask_stash(self) -> None:
         text, ok = QInputDialog.getText(self, "임시 보관", "보관 이름 (비워 두어도 됩니다)")
@@ -289,7 +339,7 @@ class ChangesTab(QWidget):
             self.stash(text)
 
     def stash(self, message: str = "") -> None:
-        self._run(G.stash_save, message)
+        self._work("임시 보관", lambda repo: G.stash_save(repo, message))
 
     def open_stashes(self) -> None:
         StashDialog(self, self.repo).exec()
@@ -310,34 +360,35 @@ class ChangesTab(QWidget):
         if not amend and self.staged.count() == 0:
             warn(self, "커밋", "스테이지된 파일이 없습니다. 커밋할 파일을 먼저 스테이지하세요.")
             return
-        if not amend and not self.message.text().strip() and claude.enabled():
-            self._write_message(push)
-            return
-        try:
-            (G.amend if amend else G.commit)(self.repo, self.message.text())
-            self.message.clear()
-            self.amend.setChecked(False)
-        except G.GitError as e:
-            warn(self, "커밋 실패", str(e))
-            push = False
-        self.changed.emit()
-        if push:
-            self.pushRequested.emit()
+        text = self.message.text()
+        # 메시지 칸이 비었으면 Claude Code 가 쓴 메시지(받지 못하면 기본 메시지)로 커밋한다
+        write = not amend and not text.strip() and claude.enabled()
+        if write:
+            self.message.setPlaceholderText("Claude Code 가 커밋 메시지를 쓰는 중…")
 
-    def _write_message(self, push: bool) -> None:
-        """메시지 칸이 비었으면 Claude Code 가 쓴 메시지(받지 못하면 기본 메시지)로 커밋한다."""
-        repo = self.repo
-        self.message.setEnabled(False)
-        self.message.setPlaceholderText("Claude Code 가 커밋 메시지를 쓰는 중…")
+        def job(repo: Path) -> tuple[str, str]:
+            message = (claude.commit_message(repo) or S.default_commit_message()) if write else text
+            try:
+                (G.amend if amend else G.commit)(repo, message)
+            except G.GitError as e:
+                return message, str(e)
+            return message, ""
 
-        def done(text: str | None) -> None:
-            self.message.setEnabled(True)
-            self.message.setPlaceholderText(self._PLACEHOLDER)
+        def done(repo: Path, result: tuple[str, str]) -> None:
+            message, error = result
             if self.repo == repo:
-                self.message.setText(text or S.default_commit_message())
-                self._commit(push)
+                self.message.setPlaceholderText(self._PLACEHOLDER)
+                self.message.setText(message if error else "")  # 실패하면 고쳐 다시 커밋할 수 있게 둔다
+                if not error:
+                    self.amend.setChecked(False)
+            elif not error:
+                self._drafts.pop(repo, None)
+            if error:
+                warn(self, f"{repo.name}: 커밋 실패", error)
+            elif push:
+                self.pushRequested.emit(repo)
 
-        run_async(lambda: claude.commit_message(repo), done, lambda _msg: done(None), target=repo)
+        self._work("커밋", job, done)
 
 
 class GitignoreTab(QWidget):
@@ -648,13 +699,11 @@ class StashDialog(QDialog):
         self._fill()
 
 
-class HistoryTab(QWidget):
+class HistoryTab(_WorkTab):
     PAGE = 300
-    changed = Signal()
 
     def __init__(self):
         super().__init__()
-        self.repo: Path | None = None
         self.commits = QTreeWidget()
         self.commits.setHeaderLabels(["그래프", "메시지", "작성자", "날짜", "해시"])
         self.commits.setRootIsDecorated(False)
@@ -715,31 +764,32 @@ class HistoryTab(QWidget):
         item = self.commits.currentItem()
         if item is None:
             return
+        repo, sha = self.repo, item.data(0, _DATA)  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 커밋에 붙인다
         name, ok = QInputDialog.getText(self, "태그 붙이기", f"{item.text(4)} 「{item.text(1)}」 에 붙일 태그 이름 (예: v1.0)")
         if not ok or not name.strip():
             return
-        push = QMessageBox.question(self, "태그 붙이기", f"태그 {name.strip()} 를 원격(origin)에도 올릴까요?"
-                                    ) == QMessageBox.StandardButton.Yes
-        self.add_tag(name, push)
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(self, "태그 붙이기", f"태그 {name.strip()} 를 원격(origin)에도 올릴까요?",
+                                      buttons.Yes | buttons.No | buttons.Cancel, buttons.Yes)
+        if answer in (buttons.Yes, buttons.No):  # Esc 와 취소는 태그도 붙이지 않는다
+            self.add_tag(name, answer == buttons.Yes, repo, sha)
 
-    def add_tag(self, name: str, push: bool = False) -> None:
-        """고른 커밋에 태그를 붙이고, push 가 참이면 원격에도 올린다."""
+    def add_tag(self, name: str, push: bool = False, repo: Path | None = None, sha: str | None = None) -> None:
+        """커밋(빼면 지금 고른 것)에 태그를 붙이고, push 가 참이면 원격에도 올린다."""
         item = self.commits.currentItem()
-        if item is None:
+        sha = sha or (item.data(0, _DATA) if item else None)
+        if sha is None:
             return
-        try:
-            G.create_tag(self.repo, name, item.data(0, _DATA))
-        except G.GitError as e:
-            warn(self, "태그 붙이기", str(e))
-            return
-        self.changed.emit()
-        if push:
-            repo = self.repo
-            run_async(lambda: G.push_tag(repo, name.strip()), None, lambda msg: warn(self, "태그 올리기", msg),
-                      target=repo)
+
+        def upload(repo: Path, _value) -> None:
+            if push:
+                run_async(lambda: G.push_tag(repo, name.strip()), None,
+                          lambda msg: warn(self, f"{repo.name}: 태그 올리기", msg), target=repo)
+        self._work("태그 붙이기", lambda repo: G.create_tag(repo, name, sha), upload, repo)
 
     def _ask_delete_tag(self) -> None:
-        names = G.tags(self.repo)
+        repo = self.repo
+        names = G.tags(repo)
         if not names:
             warn(self, "태그 삭제", "이 저장소에는 태그가 없습니다.")
             return
@@ -757,25 +807,18 @@ class HistoryTab(QWidget):
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() in (both, local):
-            self.delete_tag(name, remote=box.clickedButton() is both)
+            self.delete_tag(name, box.clickedButton() is both, repo)
 
-    def delete_tag(self, name: str, remote: bool = False) -> None:
-        repo = self.repo
-        if remote:  # 원격에 접속하므로 화면을 멈추지 않게 따로 돌린다
-            run_async(lambda: G.delete_tag(repo, name, remote=True), lambda _r: self.changed.emit(),
-                      lambda msg: (warn(self, "태그 삭제", msg), self.changed.emit()), target=repo)
-            return
-        try:
-            G.delete_tag(repo, name)
-        except G.GitError as e:
-            warn(self, "태그 삭제", str(e))
-        self.changed.emit()
+    def delete_tag(self, name: str, remote: bool = False, repo: Path | None = None) -> None:
+        self._work("태그 삭제", lambda repo: G.delete_tag(repo, name, remote=remote), repo=repo)
 
     def _ask_revert(self) -> None:
         item = self.commits.currentItem()
         if item is None:
             return
+        chosen = self.repo, item.data(0, _DATA)  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 버전으로 되돌린다
         box = QMessageBox(self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle("저장소 되돌리기")
         box.setText(f"저장소를 {item.text(4)} 「{item.text(1)}」 시점으로 되돌립니다.")
         box.setInformativeText(
@@ -789,23 +832,24 @@ class HistoryTab(QWidget):
         box.setDefaultButton(safe)
         box.exec()
         if box.clickedButton() is safe:
-            self._revert(hard=False)
+            self._revert(False, *chosen)
         elif box.clickedButton() is hard:
-            self._revert(hard=True)
+            self._revert(True, *chosen)
 
-    def _revert(self, hard: bool) -> None:
+    def _revert(self, hard: bool, repo: Path | None = None, sha: str | None = None) -> None:
+        """저장소를 커밋(빼면 지금 고른 것)의 버전으로 되돌린다."""
         item = self.commits.currentItem()
-        if item is None:
+        sha = sha or (item.data(0, _DATA) if item else None)
+        if sha is None:
             return
-        sha = item.data(0, _DATA)
-        try:
-            if hard:
-                G.reset_to(self.repo, sha)
-            elif not G.restore_to(self.repo, sha):
-                warn(self, "저장소 되돌리기", "이미 그 버전과 내용이 같아 되돌릴 것이 없습니다.")
-        except G.GitError as e:
-            warn(self, "저장소 되돌리기", str(e))
-        self.changed.emit()
+        if hard:
+            self._work("저장소 되돌리기", lambda repo: G.reset_to(repo, sha), repo=repo)
+            return
+
+        def done(repo: Path, made: bool) -> None:
+            if not made:
+                warn(self, f"{repo.name}: 저장소 되돌리기", "이미 그 버전과 내용이 같아 되돌릴 것이 없습니다.")
+        self._work("저장소 되돌리기", lambda repo: G.restore_to(repo, sha), done, repo)
 
     def _commit_selected(self, item: QTreeWidgetItem | None, _prev) -> None:
         self.files.clear()
@@ -830,13 +874,11 @@ class HistoryTab(QWidget):
             self.diff.setPlainText(str(e))
 
 
-class BranchTab(QWidget):
-    changed = Signal()
-    conflicted = Signal()  # 병합이 충돌로 멈춤
+class BranchTab(_WorkTab):
+    conflicted = Signal(object)  # 병합이 충돌로 멈춘 저장소
 
     def __init__(self):
         super().__init__()
-        self.repo: Path | None = None
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["브랜치", "추적 브랜치", "최근 커밋"])
         self.tree.setColumnWidth(0, 240)
@@ -878,79 +920,77 @@ class BranchTab(QWidget):
         self.tree.expandAll()
 
     def _switch(self) -> None:
-        item = self.tree.currentItem()
-        branch = item.data(0, _DATA) if item else None
-        if branch is None or branch.current:
-            return
-        try:
-            G.switch_branch(self.repo, branch)
-        except G.GitError as e:
-            warn(self, "브랜치 전환 실패", str(e))
-        self.changed.emit()
+        branch = self._branch()
+        if branch is not None and not branch.current:
+            self._work("브랜치 전환 실패", lambda repo: G.switch_branch(repo, branch))
 
     def _branch(self) -> G.Branch | None:
         item = self.tree.currentItem()
         return item.data(0, _DATA) if item else None
 
     def _ask_merge(self) -> None:
-        branch = self._branch()
+        repo, branch = self.repo, self._branch()  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 브랜치에 한다
         if branch is None or branch.current:
             warn(self, "브랜치 병합", "지금 브랜치로 가져올 다른 브랜치를 고르세요.")
             return
         if QMessageBox.question(self, "브랜치 병합", f"{branch.name} 의 커밋을 지금 브랜치로 병합합니다."
                                 ) == QMessageBox.StandardButton.Yes:
-            self.merge()
+            self.merge(repo, branch)
 
-    def merge(self) -> None:
-        branch = self._branch()
+    def merge(self, repo: Path | None = None, branch: G.Branch | None = None) -> None:
+        """브랜치(빼면 지금 고른 것)를 지금 브랜치로 병합한다."""
+        branch = branch or self._branch()
         if branch is None or branch.current:
             return
-        result = S.merge_branch(self.repo, branch.name)
-        self.changed.emit()
-        if result.outcome is Outcome.CONFLICT:
-            self.conflicted.emit()
-        elif result.outcome is not Outcome.SUCCESS:
-            warn(self, f"브랜치 병합: {result.outcome.value}", result.detail)
+
+        def done(repo: Path, result: S.SyncResult) -> None:
+            if result.outcome is Outcome.CONFLICT:
+                self.conflicted.emit(repo)
+            elif result.outcome is not Outcome.SUCCESS:
+                warn(self, f"{repo.name}: 브랜치 병합 {result.outcome.value}", result.detail)
+        self._work("브랜치 병합", lambda repo: S.merge_branch(repo, branch.name), done, repo)
 
     def _ask_delete(self) -> None:
-        branch = self._branch()
+        repo, branch = self.repo, self._branch()
         if branch is None:
             return
         where = "원격 저장소에서" if branch.remote else "이 컴퓨터에서"
         extra = "\n다른 컴퓨터와 GitHub 에서도 사라집니다." if branch.remote else ""
         if QMessageBox.question(self, "브랜치 삭제", f"{branch.name} 브랜치를 {where} 지웁니다.{extra}"
                                 ) == QMessageBox.StandardButton.Yes:
-            self.delete()
+            self.delete(repo=repo, branch=branch)
 
-    def delete(self, force: bool = False) -> None:
-        branch = self._branch()
+    def delete(self, force: bool = False, repo: Path | None = None, branch: G.Branch | None = None) -> None:
+        """브랜치(빼면 지금 고른 것)를 지운다. 병합하지 않은 커밋이 있으면 한 번 더 묻는다."""
+        branch = branch or self._branch()
         if branch is None:
             return
-        if branch.remote:  # 원격에 접속하므로 화면을 멈추지 않게 따로 돌린다
-            repo = self.repo
-            run_async(lambda: G.delete_branch(repo, branch), lambda _r: self.changed.emit(),
-                      lambda msg: (warn(self, "브랜치 삭제 실패", msg), self.changed.emit()), target=repo)
-            return
-        try:
-            G.delete_branch(self.repo, branch, force)
-        except G.NotMergedError as e:
-            if QMessageBox.question(self, "브랜치 삭제", f"{e}\n지우면 그 커밋들을 잃습니다. 그래도 지울까요?"
-                                    ) == QMessageBox.StandardButton.Yes:
-                self.delete(force=True)
-            return
-        except G.GitError as e:
-            warn(self, "브랜치 삭제 실패", str(e))
-        self.changed.emit()
+
+        def job(repo: Path) -> str:
+            try:
+                G.delete_branch(repo, branch, force)
+            except G.NotMergedError as e:
+                return str(e)
+            return ""
+
+        def done(repo: Path, unmerged: str) -> None:
+            if unmerged and QMessageBox.question(
+                    self, "브랜치 삭제", f"{unmerged}\n지우면 그 커밋들을 잃습니다. 그래도 지울까요?"
+                    ) == QMessageBox.StandardButton.Yes:
+                self.delete(True, repo, branch)
+        self._work("브랜치 삭제 실패", job, done, repo)
 
     def _create(self) -> None:
+        repo = self.repo
         name, ok = QInputDialog.getText(self, "새 브랜치", "브랜치 이름 (만든 뒤 바로 전환합니다)")
-        if not ok:
-            return
-        try:
-            G.create_branch(self.repo, name)
-        except G.GitError as e:
-            warn(self, "브랜치 만들기 실패", str(e))
-        self.changed.emit()
+        if ok:
+            self._work("브랜치 만들기 실패", lambda repo: G.create_branch(repo, name), repo=repo)
+
+
+def _show_read_failure(state: QLabel, message: str) -> None:
+    """읽기 실패를 상태 줄에 적는다. 저절로 다시 읽다가 난 실패일 수 있으므로 창을 띄워 하던 일을 막지 않는다."""
+    state.setText("읽기 실패: " + (message.strip().splitlines() or [""])[0])
+    state.setToolTip(message)
 
 
 class PagesTab(QWidget):
@@ -961,6 +1001,8 @@ class PagesTab(QWidget):
         self.repo: Path | None = None
         self.slug: str | None = None
         self.gh_state: tuple[bool, str] | None = None  # None 이면 아직 확인 중
+        self._applying: set[str] = set()  # 적용하는 중인 GitHub 저장소
+        self._read: tuple | None = None  # 읽어 온 설정. 고르는 중인 것과 견준다
         self.notice = label(name="notice")
         self.notice.setWordWrap(True)
         self.repo_label = QLabel()
@@ -999,9 +1041,14 @@ class PagesTab(QWidget):
         lay.addWidget(self.form)
         lay.addStretch()
 
+    def _choice(self) -> tuple:
+        return (self.enabled.isChecked(), self.source.currentData(), self.branch.currentText(), self.folder.currentText())
+
     def load(self, repo: Path, _st: G.RepoStatus) -> None:
-        self.repo = repo
-        self.slug = GH.repo_slug(repo)
+        slug = GH.repo_slug(repo)
+        if (repo, slug) == (self.repo, self.slug) and self._read not in (None, self._choice()):
+            return  # 저절로 다시 읽느라 아직 적용하지 않은 선택을 되돌리지 않는다. 「다시 읽기」는 읽는다
+        self.repo, self.slug, self._read = repo, slug, None
         self.repo_label.setText(self.slug or "")
         problem = ""
         if self.gh_state is None:
@@ -1030,14 +1077,18 @@ class PagesTab(QWidget):
 
     def _fetch(self) -> None:
         slug = self.slug
+        if slug in self._applying:
+            self._busy("적용하는 중…")
+            return  # 끝나면 그 결과를 보여 준다
         self._busy("읽는 중…")
         run_async(lambda: GH.pages_get(slug), lambda info: self._show(slug, info),
-                  lambda msg: self._failed(slug, msg))
+                  lambda msg: self._read_failed(slug, msg))
 
     def _show(self, slug: str, info: GH.PagesInfo) -> None:
-        if slug != self.slug:
+        if slug != self.slug or slug in self._applying:
             return  # 그사이 다른 저장소를 고름
         self.form.setEnabled(True)
+        self.state_label.setToolTip("")
         self.enabled.setChecked(info.enabled)
         if info.enabled:
             self.state_label.setText("켜짐" + (f" ({info.status})" if info.status else ""))
@@ -1052,13 +1103,12 @@ class PagesTab(QWidget):
             self.state_label.setText("꺼짐")
             self.url_label.setText("")
         self._sync_enabled()
+        self._read = self._choice()
 
-    def _failed(self, slug: str, message: str) -> None:
-        if slug != self.slug:
-            return
-        self.form.setEnabled(True)
-        self.state_label.setText("읽기 실패")
-        warn(self, "GitHub Pages", message)
+    def _read_failed(self, slug: str, message: str) -> None:
+        if slug == self.slug and slug not in self._applying:
+            self.form.setEnabled(True)
+            _show_read_failure(self.state_label, message)
 
     def _sync_enabled(self) -> None:
         on = self.enabled.isChecked()
@@ -1074,8 +1124,20 @@ class PagesTab(QWidget):
             job = lambda: GH.pages_apply(*args)
         else:
             job = lambda: (GH.pages_disable(slug), GH.PagesInfo(enabled=False))[1]
+        self._applying.add(slug)
         self._busy("적용하는 중…")
-        run_async(job, lambda info: self._show(slug, info), lambda msg: self._failed(slug, msg))
+
+        def done(info: GH.PagesInfo) -> None:
+            self._applying.discard(slug)
+            self._show(slug, info)
+
+        def failed(message: str) -> None:
+            self._applying.discard(slug)
+            if slug == self.slug:
+                self.form.setEnabled(True)
+                self.state_label.setText("적용하지 못했습니다")
+            warn(self, f"GitHub Pages: {slug}", message)  # 다른 저장소로 옮겼어도 알린다
+        run_async(job, done, failed)
 
 
 class ReleaseTab(QWidget):
@@ -1087,6 +1149,7 @@ class ReleaseTab(QWidget):
         self.slug: str | None = None
         self.status: G.RepoStatus | None = None
         self._filled: Path | None = None  # 입력 칸을 채워 둔 저장소
+        self._making: set[str] = set()  # 릴리스를 만드는 중인 GitHub 저장소
         self.gh_state: tuple[bool, str] | None = None  # None 이면 아직 확인 중
         self.notice = label(name="notice")
         self.notice.setWordWrap(True)
@@ -1167,7 +1230,7 @@ class ReleaseTab(QWidget):
             return
         if repo != self._filled:  # 다른 저장소로 옮겼을 때만 입력을 비운다
             self._filled = repo
-            for w in (self.title, self.notes, self.files):
+            for w in (self.title, self.notes, self.files, self.tree):
                 w.clear()
             try:
                 self.tag.setText(GH.suggest_tag(G.tags(repo)))
@@ -1181,14 +1244,18 @@ class ReleaseTab(QWidget):
 
     def _fetch(self) -> None:
         slug = self.slug
+        if slug in self._making:
+            self._busy("릴리스를 만드는 중…")
+            return  # 입력을 켜면 한 번 더 만들 수 있다. 끝나면 다시 읽는다
         self._busy("읽는 중…")
         run_async(lambda: GH.release_list(slug), lambda found: self._show(slug, found),
-                  lambda msg: self._failed(slug, msg))
+                  lambda msg: self._read_failed(slug, msg))
 
     def _show(self, slug: str, found: list[GH.Release]) -> None:
-        if slug != self.slug:
+        if slug != self.slug or slug in self._making:
             return  # 그사이 다른 저장소를 고름
         self.form.setEnabled(True)
+        self.state_label.setToolTip("")
         self.state_label.setText(f"{len(found)}개" if found else "아직 릴리스가 없습니다")
         self.tree.clear()
         for r in found:
@@ -1196,12 +1263,10 @@ class ReleaseTab(QWidget):
             item.setData(0, _DATA, r.tag)
             self.tree.addTopLevelItem(item)
 
-    def _failed(self, slug: str, message: str) -> None:
-        if slug != self.slug:
-            return
-        self.form.setEnabled(True)
-        self.state_label.setText("실패")
-        warn(self, "GitHub 릴리스", message)
+    def _read_failed(self, slug: str, message: str) -> None:
+        if slug == self.slug and slug not in self._making:
+            self.form.setEnabled(True)
+            _show_read_failure(self.state_label, message)
 
     def open_selected(self) -> None:
         item = self.tree.currentItem()
@@ -1240,11 +1305,19 @@ class ReleaseTab(QWidget):
                     generate_notes=self.generate.isChecked(), prerelease=self.prerelease.isChecked(),
                     draft=self.draft.isChecked(),
                     files=[self.files.item(i).text() for i in range(self.files.count())])
+        self._making.add(slug)
         self._busy("릴리스를 만드는 중…")
-        run_async(lambda: GH.release_create(repo, slug, **args), lambda _url: self._created(slug),
-                  lambda msg: self._failed(slug, msg), target=repo)
+
+        def failed(message: str) -> None:
+            self._making.discard(slug)
+            if slug == self.slug:
+                self.form.setEnabled(True)
+                self.state_label.setText("만들지 못했습니다")
+            warn(self, f"GitHub 릴리스: {slug}", message)  # 다른 저장소로 옮겼어도 알린다
+        run_async(lambda: GH.release_create(repo, slug, **args), lambda _url: self._created(slug), failed, target=repo)
 
     def _created(self, slug: str) -> None:
+        self._making.discard(slug)
         if slug != self.slug:
             return
         for w in (self.title, self.notes, self.files):
@@ -1260,6 +1333,7 @@ class ActionsTab(QWidget):
     """GitHub Actions: 최근 실행을 보고, 진행 중인 실행을 따라가고, 실패한 로그를 보고, 다시 돌린다."""
 
     POLL_MS = 15_000  # 진행 중인 실행이 있을 때 다시 읽는 간격
+    MAX_FAILURES = 5  # 잇달아 이만큼 읽지 못하면 다시 읽기를 멈춘다
     COLORS = {"성공": GREEN, "실패": RED, "시간 초과": RED, "시작 실패": RED, "진행 중": ORANGE, "대기 중": ORANGE}
 
     def __init__(self):
@@ -1269,6 +1343,7 @@ class ActionsTab(QWidget):
         self.gh_state: tuple[bool, str] | None = None  # None 이면 아직 확인 중
         self.runs: list[GH.Run] = []
         self._detail_of: int | None = None  # 아래에 보여 주고 있는 실행
+        self._failures = 0  # 잇달아 읽지 못한 횟수
         self.notice = label(name="notice")
         self.notice.setWordWrap(True)
         self.state_label = label(name="muted")
@@ -1308,7 +1383,8 @@ class ActionsTab(QWidget):
 
     def load(self, repo: Path, _st: G.RepoStatus) -> None:
         if repo != self.repo:
-            self.runs, self._detail_of = [], None
+            self.runs, self._detail_of, self._failures = [], None, 0
+            self.timer.stop()  # 앞 저장소의 실행을 따라가던 것
             self.tree.clear()
             self.detail.clear()
         self.repo = repo
@@ -1346,6 +1422,7 @@ class ActionsTab(QWidget):
     def _show(self, slug: str, runs: list[GH.Run]) -> None:
         if slug != self.slug:
             return  # 그사이 다른 저장소를 고름
+        self._failures = 0
         before = {r.id: r for r in self.runs}
         chosen = self._run()
         self.runs = runs
@@ -1375,10 +1452,10 @@ class ActionsTab(QWidget):
     def _failed(self, slug: str, message: str) -> None:
         if slug != self.slug:
             return
-        # 저절로 다시 읽다가 난 실패일 수 있으므로 창을 띄워 하던 일을 막지 않는다
-        self.timer.stop()
-        self.state_label.setText("읽기 실패: " + (message.strip().splitlines() or [""])[0])
-        self.state_label.setToolTip(message)
+        self._failures += 1
+        if self._failures >= self.MAX_FAILURES:  # 잠깐 끊긴 것이면 계속 따라간다
+            self.timer.stop()
+        _show_read_failure(self.state_label, message)
 
     def _sync_buttons(self) -> None:
         r = self._run()
@@ -1471,14 +1548,11 @@ class DiffWindow(QDialog):
         lay.addWidget(TransferBar(self))
 
 
-class FileTab(QWidget):
+class FileTab(_WorkTab):
     """왼쪽에서 고른 파일이 바뀌어 온 이력."""
-
-    changed = Signal()
 
     def __init__(self):
         super().__init__()
-        self.repo: Path | None = None
         self.file: Path | None = None
         self.rel: str | None = None  # 저장소 안에서의 지금 경로
         self.path_label = label("왼쪽에서 파일을 고르면 그 파일이 바뀐 이력이 보입니다.", "muted")
@@ -1608,29 +1682,20 @@ class FileTab(QWidget):
         v = self._version()
         if v is None:
             return
+        repo, rel = self.repo, self.rel  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 버전으로 되돌린다
         answer = QMessageBox.question(
             self, "파일 되돌리기",
             f"{self.rel} 파일만 {v.date} 「{v.subject}」 시점의 내용으로 바꿉니다.\n\n"
             "커밋은 하지 않습니다. 「변경 사항」 탭에서 확인한 뒤 커밋하세요.\n"
             "이 파일에 커밋하지 않은 변경이 있으면 사라집니다.")
         if answer == QMessageBox.StandardButton.Yes:
-            self.restore_version()
-
-    def restore_version(self) -> None:
-        v = self._version()
-        if v is None:
-            return
-        try:
-            G.restore_file(self.repo, v.sha, v.path, self.rel)
-        except G.GitError as e:
-            warn(self, "파일 되돌리기", str(e))
-            return
-        self.changed.emit()
+            self._work("파일 되돌리기", lambda repo: G.restore_file(repo, v.sha, v.path, rel), repo=repo)
 
 
 class RepoPanel(QWidget):
     statusChanged = Signal(object)  # RepoStatus
     conflictRequested = Signal(object, object, bool)  # 저장소, 커밋 메시지(None 가능), push 여부
+    remoteChecked = Signal(object, str)  # 원격을 확인한 저장소, 실패한 까닭(성공이면 빈 글)
 
     def __init__(self):
         super().__init__()
@@ -1641,14 +1706,16 @@ class RepoPanel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.title = label(name="title")
         self.branch_chip = label(name="chip")
+        for w in (self.title, self.branch_chip):
+            w.setTextFormat(Qt.TextFormat.PlainText)  # 이름에 든 꺾쇠를 서식으로 풀지 않는다
         self.sub = label(name="muted")
         self.busy = label(name="muted")
         self.pull_btn = button("↓  Pull")
         self.push_btn = button("↑  Push")
         self.conflict_btn = button("충돌 해결…", kind="danger")
         self.reload_btn = button("새로 고침")
-        self.pull_btn.clicked.connect(lambda: self._network("pull 하는 중…", S.pull_repo))
-        self.push_btn.clicked.connect(lambda: self._network("push 하는 중…", S.push_repo))
+        self.pull_btn.clicked.connect(lambda: self._network("pull 하는 중…", S.pull_repo, self.repo))
+        self.push_btn.clicked.connect(lambda: self._network("push 하는 중…", S.push_repo, self.repo))
         self.conflict_btn.clicked.connect(
             lambda: self.conflictRequested.emit(self.repo, None, False))
         self.reload_btn.clicked.connect(self.refresh)
@@ -1682,12 +1749,11 @@ class RepoPanel(QWidget):
             self.tabs.addTab(tab, text)
         self.tabs.currentChanged.connect(lambda _i: self._load_tab())
         self.changes.changed.connect(self.reload)
-        self.changes.pushRequested.connect(lambda: self._network("push 하는 중…", S.push_repo))
-        self.branches.changed.connect(self.reload)
-        self.branches.conflicted.connect(lambda: self.conflictRequested.emit(self.repo, None, False))
-        self.history.changed.connect(self.reload)
+        self.changes.pushRequested.connect(lambda repo: self._network("push 하는 중…", S.push_repo, repo))
+        self.branches.conflicted.connect(lambda repo: self.conflictRequested.emit(repo, None, False))
         self.gitignore.changed.connect(self.reload)
-        self.file.changed.connect(self.reload)
+        for tab in (self.changes, self.history, self.branches, self.file):
+            tab.worked.connect(self._worked)
 
         body = QWidget()
         bl = QVBoxLayout(body)
@@ -1743,20 +1809,34 @@ class RepoPanel(QWidget):
             return
         self.reload()
         self.busy.setText("원격을 확인하는 중…")
+        self.busy.setToolTip("")
 
-        def done(_result=None) -> None:
+        def done(error: str) -> None:
             self.busy.setText("")
+            self.remoteChecked.emit(repo, error)
             if repo == self.repo:
                 self.reload()
+                if error:  # 앞섬·뒤처짐이 지난번 확인한 값 그대로라는 것을 알린다
+                    self.busy.setText("원격 확인 실패")
+                    self.busy.setToolTip(error)
 
-        run_async(lambda: S.fetch_repo(repo), done, done, target=repo)
+        run_async(lambda: S.fetch_error(repo), done, done, target=repo)
+
+    def _worked(self, repo: Path) -> None:
+        """탭의 작업이 끝났다. 그사이 다른 저장소로 옮겼으면 왼쪽 목록의 상태만 새로 읽는다."""
+        if repo == self.repo:
+            self.reload()
+        else:
+            self.statusChanged.emit(G.get_status(repo))
 
     def _load_tab(self) -> None:
         if self.repo and self.status:
-            self.tabs.currentWidget().load(self.repo, self.status)
+            tab = self.tabs.currentWidget()
+            tab.load(self.repo, self.status)
+            if isinstance(tab, _WorkTab):
+                tab.sync_lock()
 
-    def _network(self, label: str, fn) -> None:
-        repo = self.repo
+    def _network(self, label: str, fn, repo: Path) -> None:
         self.busy.setText(label)
         self.pull_btn.setEnabled(False)
         self.push_btn.setEnabled(False)

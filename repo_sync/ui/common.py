@@ -230,7 +230,10 @@ def mono_font():
 class _DiffHighlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:
         color = None
-        if text.startswith(("+++", "---", "diff ", "index ")):
+        # 파일마다 첫 @@ 앞이 머리글이다. 그 뒤의 --- 와 +++ 는 -- 나 ++ 로 시작하는 줄을 빼거나 더한 것이다
+        in_hunk = text.startswith("@@") or (self.previousBlockState() == 1 and not text.startswith("diff "))
+        self.setCurrentBlockState(1 if in_hunk else 0)
+        if not in_hunk and text.startswith(("+++", "---", "diff ", "index ")):
             color = GRAY
         elif text.startswith("@@"):
             color = BLUE

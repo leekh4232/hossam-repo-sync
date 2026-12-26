@@ -31,6 +31,12 @@ def wait(cond, timeout=20):
     raise AssertionError("시간 안에 조건이 채워지지 않음")
 
 
+def settle():
+    """백그라운드 작업과 그 결과 처리가 모두 끝나기를 기다린다."""
+    from repo_sync.ui import common
+    wait(lambda: not common._live)
+
+
 @pytest.fixture
 def window(app, world, monkeypatch):
     monkeypatch.setattr(GH, "availability", lambda: (False, "테스트: gh 없음"))
@@ -198,12 +204,16 @@ def test_changes_tab_stage_and_commit(window, world):
     tab.unstaged.setCurrentRow(0)
     assert "+edited" in tab.diff.toPlainText()
     tab._stage(True)
+    settle()
     assert tab.unstaged.count() == 0 and tab.staged.count() == 1
     tab._unstage(True)
+    settle()
     assert tab.staged.count() == 0
     tab._stage(True)
+    settle()
     tab.message.setText("화면에서 커밋")
     tab._commit()
+    settle()
     assert g(world.mine, "log", "-1", "--format=%s") == "화면에서 커밋"
     assert top(window).text(1) == "↑1"
     assert "↑1" in window.panel.sub.text()
@@ -224,6 +234,7 @@ def test_history_and_branch_tabs(window, world):
     assert [local.child(i).text(0) for i in range(local.childCount())] == ["● feature", "main"]
     panel.branches.tree.setCurrentItem(local.child(1))
     panel.branches._switch()
+    settle()
     assert G.get_status(world.mine).branch == "main"
 
 
@@ -322,12 +333,13 @@ def test_actions_tab_follows_runs_and_reruns(window, world, monkeypatch):
     assert tab.rerun_failed_btn.isEnabled()
     tab.rerun(failed_only=True)
     wait(lambda: state["reruns"] == [(1, True)])
-    # 목록을 읽다 실패하면 창을 띄우지 않고 상태 줄에 알리며, 더는 묻지 않는다
+    # 목록을 읽다 실패하면 창을 띄우지 않고 상태 줄에 알린다. 따라가던 실행이 없으면 더 묻지 않는다
     def broken(slug):
         raise GH.GitHubError("HTTP 403: 한도 초과\n자세한 내용")
     monkeypatch.setattr(GH, "run_list", broken)
     tab._fetch()
     wait(lambda: tab.state_label.text() == "읽기 실패: HTTP 403: 한도 초과")
+    assert tab.tree.topLevelItemCount() == 2  # 읽어 둔 목록은 그대로 둔다
     assert not tab.timer.isActive()
 
 
@@ -415,8 +427,10 @@ def test_commit_and_push_button(window, world):
     window.explorer.tree.setCurrentItem(top(window))
     tab = window.panel.changes
     tab._stage(True)
+    settle()
     tab.message.setText("한 번에")
     tab._commit(push=True)
+    settle()
     wait(lambda: window.panel.pull_btn.isEnabled() and G.get_status(world.mine).ahead == 0)
     assert g(world.remote, "log", "-1", "--format=%s", "main") == "한 번에"
 
@@ -450,10 +464,12 @@ def test_revert_repo_from_history_tab(window, world):
     h = panel.history
     h.commits.setCurrentItem(h.commits.topLevelItem(1))  # first
     h._revert(hard=False)
+    settle()
     assert (world.mine / "a.txt").read_text() == "one\n"
     assert h.commits.topLevelItemCount() == 3 and "되돌리기" in h.commits.topLevelItem(0).text(1)
     h.commits.setCurrentItem(h.commits.topLevelItem(2))
     h._revert(hard=True)
+    settle()
     assert h.commits.topLevelItemCount() == 1
 
 
@@ -492,7 +508,7 @@ def test_repo_ssh_key_from_context_menu(window, world, tmp_path):
     assert st.ssh_key is None and [b[0] for b in status_badges(st)] == ["최신"]
 
 
-def test_file_history_open_version_and_restore_file(window, world):
+def test_file_history_open_version_and_restore_file(window, world, monkeypatch):
     commit(world.mine, "app.py", "def old():\n    return 1  # 한글 😀 주석\n", "파이썬 추가")
     commit(world.mine, "app.py", "def new():\n    return 2\n", "파이썬 수정")
     window.explorer.tree.setCurrentItem(top(window))
@@ -510,7 +526,10 @@ def test_file_history_open_version_and_restore_file(window, world):
     assert spans[-1][0] + spans[-1][1] == viewer.view.document().findBlockByNumber(1).length() - 1
     for w in tab.findChildren(type(viewer)):
         w.close()
-    tab.restore_version()
+    from repo_sync.ui.repo_panel import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.Yes)
+    tab._ask_restore()
+    settle()
     assert (world.mine / "app.py").read_text(encoding="utf-8").startswith("def old():")
     assert g(world.mine, "log", "-1", "--format=%s") == "파이썬 수정"  # 커밋은 만들지 않는다
     assert window.explorer.statuses[world.mine].change_count == 1
@@ -537,6 +556,7 @@ def test_discard_mixed_files_only_when_all_confirmed(window, world, monkeypatch,
     window.panel.reload()
     tab.unstaged.selectAll()
     tab._ask_discard()
+    settle()
     assert not left
     assert (world.mine / "a.txt").read_text() == a_text and (world.mine / "new.txt").exists() == new_left
 
@@ -589,10 +609,12 @@ def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):
     window.panel.reload()
     assert tab.unstaged.count() == 2
     tab.discard([tab.unstaged.item(i).data(repo_panel._DATA) for i in range(2)])
+    settle()
     assert tab.unstaged.count() == 0 and not (world.mine / "new.txt").exists()
     # 임시 보관
     write(world.mine, "a.txt", "wip\n")
     tab.stash("나중에")
+    settle()
     assert tab.unstaged.count() == 0 and tab.stash_list_btn.text() == "보관 목록 (1)"
     d = repo_panel.StashDialog(tab, world.mine)
     assert d.list.count() == 1 and "나중에" in d.list.item(0).text() and "+wip" in d.diff.toPlainText()
@@ -603,12 +625,15 @@ def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):
     assert not tab.amend.isChecked() and "이미 push" in warned[-1]
     window.panel.reload()
     tab._stage(True)
+    settle()
     tab.message.setText("첫 커밋")
     tab._commit()
+    settle()
     tab.amend.setChecked(True)
     assert tab.message.text() == "첫 커밋"
     tab.message.setText("고친 메시지")
     tab._commit()
+    settle()
     assert g(world.mine, "log", "-1", "--format=%s") == "고친 메시지" and not tab.amend.isChecked()
     assert g(world.mine, "rev-list", "--count", "HEAD") == "2"
 
@@ -679,12 +704,15 @@ def test_branch_merge_delete_and_tag(window, world, monkeypatch):
 
     pick("feature")
     tab.merge()
+    settle()
     assert (world.mine / "f.txt").exists() and panel.sub.text() == "↑1"
     pick("feature")
     tab.delete()
+    settle()
     assert tab.tree.topLevelItem(0).childCount() == 1
     panel.tabs.setCurrentWidget(panel.history)
     panel.history.add_tag("v0.9", push=True)
+    settle()
     wait(lambda: g(world.remote, "tag", "--list") == "v0.9")
     assert "v0.9" in panel.history.commits.topLevelItem(0).text(1)
     panel.history.delete_tag("v0.9", remote=True)
@@ -1460,6 +1488,7 @@ def test_changes_menu_and_ignore_button(window, world, monkeypatch):
     asked = []
     monkeypatch.setattr(repo_panel, "ask_discard", lambda _p, changes: asked.append(changes) or changes)
     _list_menu(tab, tab.unstaged, monkeypatch, 0)["변경 버리기…"].trigger()
+    settle()
     assert [c.path for c in asked[0]] == ["a.txt"] and (world.mine / "a.txt").read_text() == "one\n"
     # 버튼: 「변경된 파일」에서 고른 파일을 저장소 기준 경로로 더한다
     tab.unstaged.item(0).setSelected(True)
@@ -1469,6 +1498,7 @@ def test_changes_menu_and_ignore_button(window, world, monkeypatch):
     window.panel.reload()
     tab.unstaged.selectAll()  # 여럿을 고르면 고른 파일들을 그대로 더한다
     _list_menu(tab, tab.unstaged, monkeypatch, 0)[".gitignore에 추가 (2개 파일)"].trigger()
+    settle()
     assert (world.mine / ".gitignore").read_text() == "/logs/x.log\n/.gitignore\n/c.txt\n"
 
 
