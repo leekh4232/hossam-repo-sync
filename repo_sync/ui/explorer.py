@@ -16,8 +16,8 @@ from ..core import repos as R
 from ..core.git import RepoStatus, git_name, is_tracked, repo_of, skip_reason, status_text
 from ..core.gitignore import file_pattern
 from ..core.sync import ACTIONS
-from .common import (ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, label, plain,
-                     run_async)
+from .common import (ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, keep_amp, label,
+                     plain, run_async)
 from .repo_panel import ignore_menu
 from .theme import warning_icon
 
@@ -604,7 +604,7 @@ class Explorer(QWidget):
         """「그룹」 하위 메뉴. 고른 저장소가 모두 든 그룹에 체크하고, 누르면 모두 넣거나 뺀다."""
         groups = menu.addMenu("그룹")
         for g in self.config.groups:
-            act = groups.addAction(g.name.replace("&", "&&"))  # & 하나는 단축 글자 표시로 사라진다
+            act = groups.addAction(keep_amp(g.name))
             act.setCheckable(True)
             act.setChecked(all(g.name in self.config.groups_of(r) for r in repos))
             act.toggled.connect(lambda on, n=g.name: self._toggle_group(repos, n, on))

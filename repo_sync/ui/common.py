@@ -107,6 +107,11 @@ def plain(text: str) -> str:
     return html.escape(text).replace("\n", "<br>") if "<" in text else text
 
 
+def keep_amp(text: str) -> str:
+    """메뉴와 단추에 보일 글. & 하나는 단축 글자 표시로 사라진다."""
+    return text.replace("&", "&&")
+
+
 def label(text: str = "", name: str = "") -> QLabel:
     """꾸밈 이름(section, muted, chip, title …)을 붙인 글자. 이름에 든 꺾쇠를 서식으로 풀지 않는다."""
     w = QLabel(text)

@@ -364,10 +364,11 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
         if st.error:
             return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: {st.error}", steps)
         if not is_ancestor(sub.dir, sub.recorded, "HEAD"):
-            if push and message is not None and not is_ancestor(sub.dir, "HEAD", sub.recorded):
+            behind = is_ancestor(sub.dir, "HEAD", sub.recorded)
+            if push and message is not None and not behind:
                 return SyncResult(top, Outcome.FAILED, f"서브모듈 {name}: 상위 저장소가 가리키는 커밋과 갈라져 있어 올리지 않음. "
                                   "먼저 pull 이나 동기화로 맞추세요. 상위 저장소는 커밋·push 하지 않음", steps)
-            if push or not has_commit(sub.dir, sub.recorded) or is_ancestor(sub.dir, "HEAD", sub.recorded):
+            if push or behind or not has_commit(sub.dir, sub.recorded):
                 continue  # 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
         commit = message is not None and st.dirty
         if st.branch is None:

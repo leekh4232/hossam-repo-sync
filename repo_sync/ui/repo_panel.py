@@ -18,7 +18,7 @@ from ..core import gitignore
 from ..core import journal
 from ..core import sync as S
 from ..core.sync import Outcome
-from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, mono_font, plain, run_async, warn
+from .common import GRAY, GREEN, ORANGE, RED, TextView, button, keep_amp, label, mono_font, plain, run_async, warn
 from .transfer_bar import TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
@@ -52,7 +52,7 @@ def ignore_menu(menu: QMenu, paths: list[str], add) -> None:
     if len(paths) == 1:
         sub = menu.addMenu(".gitignore에 추가")
         for text, pattern in G.ignore_choices(paths[0]):
-            sub.addAction(text.replace("&", "&&")).triggered.connect(lambda _checked=False, p=pattern: add([p], paths))
+            sub.addAction(keep_amp(text)).triggered.connect(lambda _checked=False, p=pattern: add([p], paths))
     else:
         menu.addAction(f".gitignore에 추가 ({len(paths)}개 파일)").triggered.connect(
             lambda _checked=False: add([gitignore.file_pattern("", p) for p in paths], paths))
@@ -556,10 +556,10 @@ class IgnoreFileDialog(QDialog):
         ext = gitignore.extension(rel)
         self.every_ext = QRadioButton(f"이 확장자를 모두 (*.{ext})" if ext else "이 확장자를 모두 (확장자 없음)")
         self.every_ext.setEnabled(bool(ext))
-        self.just_file = QRadioButton(f"딱 이 파일만 ({name})".replace("&", "&&"))
+        self.just_file = QRadioButton(keep_amp(f"딱 이 파일만 ({name})"))
         self.just_file.setChecked(True)
         self.everywhere = QRadioButton("모든 폴더에서 이 이름 패턴")
-        self.here_only = QRadioButton(f"이 폴더 안에서만 ({folder or '저장소 맨 위'})".replace("&", "&&"))
+        self.here_only = QRadioButton(keep_amp(f"이 폴더 안에서만 ({folder or '저장소 맨 위'})"))
         self.here_only.setChecked(True)
         self.preview = label()
         self.preview.setFont(mono_font())
@@ -782,7 +782,7 @@ class HistoryTab(_WorkTab):
         if item is None:
             return
         repo, sha = self.repo, item.data(0, _DATA)  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 커밋에 붙인다
-        name, ok = QInputDialog.getText(self, "태그 붙이기", 
+        name, ok = QInputDialog.getText(self, "태그 붙이기",
                                         plain(f"{item.text(4)} 「{item.text(1)}」 에 붙일 태그 이름 (예: v1.0)"))
         if not ok or not name.strip():
             return
