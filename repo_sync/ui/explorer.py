@@ -13,15 +13,18 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 
 from ..core import opener, remove
 from ..core import repos as R
-from ..core.git import RepoStatus, is_tracked, repo_of, skip_reason, status_text
+from ..core.git import RepoStatus, git_name, is_tracked, repo_of, skip_reason, status_text
 from ..core.gitignore import file_pattern
 from ..core.sync import ACTIONS
-from .common import ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, run_async
+from .common import (ARROWS, BADGES, BLUE, GRAY, GREEN, ORANGE, RED, ArrowDelegate, BadgeDelegate, label, plain,
+                     run_async)
 from .repo_panel import ignore_menu
 from .theme import warning_icon
 
 _PATH = Qt.ItemDataRole.UserRole
 _MISSING = Qt.ItemDataRole.UserRole + 1  # 없는 폴더 줄의 등록 경로. 오른쪽 클릭 「등록 해제」에만 쓴다
+_IS_DIR = Qt.ItemDataRole.UserRole + 2
+_LOADED = Qt.ItemDataRole.UserRole + 3  # 펼친 적이 있어 실제 내용이 들어 있는 줄
 
 
 def status_badges(st: RepoStatus) -> list[tuple[str, object]]:
@@ -60,9 +63,9 @@ _FILTERS = [
 ]
 
 
-def _touches(files: frozenset[str], rel: str, prefix: str) -> bool:
-    """files 에 rel 파일이 있거나, rel 폴더 안의 파일이 있는가."""
-    return rel in files or any(f.startswith(prefix) for f in files)
+def _touches(files: frozenset[str], names: set[str]) -> bool:
+    """files 에 names(같은 것을 적는 이름들)의 파일이 있거나, 그 폴더 안의 파일이 있는가."""
+    return not names.isdisjoint(files) or any(f.startswith(tuple(n + "/" for n in names)) for f in files)
 
 
 class Explorer(QWidget):
@@ -107,7 +110,7 @@ class Explorer(QWidget):
             nav.addWidget(b)
         nav.addStretch()
 
-        self.path_label = QLabel()
+        self.path_label = label()
         self.path_label.setObjectName("muted")
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         # 긴 경로가 왼쪽 패널을 밀어 넓히지 않게 한다
@@ -296,7 +299,7 @@ class Explorer(QWidget):
         if at_home:
             for path, st in self.statuses.items():
                 item = self._make_item(path, True)
-                item.setToolTip(0, str(path))
+                item.setToolTip(0, plain(str(path)))
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if path in self.checked
                                    else Qt.CheckState.Unchecked)
@@ -304,8 +307,7 @@ class Explorer(QWidget):
             for path in self.missing:
                 self.tree.addTopLevelItem(self._missing_item(path))
         else:
-            for item in self._entries(self.root):
-                self.tree.addTopLevelItem(item)
+            self._sync_entries(self.tree.invisibleRootItem(), self.root)
         self._filling = False
         # 저장소 목록에서만 Ctrl(macOS 는 ⌘)·Shift 클릭으로 여러 저장소를 고른다
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection if at_home
@@ -318,7 +320,7 @@ class Explorer(QWidget):
         self.up_btn.setEnabled(not at_home)
         self.home_btn.setEnabled(not at_home)
         self.path_label.setText(self.config.summary() if at_home else str(self.root))
-        self.path_label.setToolTip(self.path_label.text())
+        self.path_label.setToolTip(plain(self.path_label.text()))
         if at_home:  # 목록으로 돌아와도 보고 있던 저장소는 그대로 둔다
             self._set_repo(self._repo if self._repo in self.statuses else None)
         else:
@@ -327,6 +329,7 @@ class Explorer(QWidget):
     def _make_item(self, path: Path, is_dir: bool, label: str | None = None) -> QTreeWidgetItem:
         item = QTreeWidgetItem([label or path.name, ""])
         item.setData(0, _PATH, path)
+        item.setData(0, _IS_DIR, is_dir)
         kind = QFileIconProvider.IconType.Folder if is_dir else QFileIconProvider.IconType.File
         item.setIcon(0, self._icons.icon(kind))
         if is_dir:
@@ -343,16 +346,31 @@ class Explorer(QWidget):
         tip = (f"폴더를 찾을 수 없음: {path}\n등록되어 있지만 폴더가 없어 동기화·상태 확인에서 건너뜁니다.\n"
                "폴더가 다시 생기면 새로 고칠 때 경고가 사라집니다. 등록은 오른쪽 클릭 「등록 해제…」나 「관리 대상」에서 풀 수 있습니다.")
         for col in range(self.tree.columnCount()):
-            item.setToolTip(col, tip)
+            item.setToolTip(col, plain(tip))
         return item
 
-    def _entries(self, folder: Path) -> list[QTreeWidgetItem]:
+    def _entries(self, folder: Path) -> list[tuple[Path, bool]]:
+        """폴더 안의 (경로, 폴더인지). 폴더 먼저, 이름 순서."""
         try:
             entries = [e for e in os.scandir(folder) if self._shown(folder, e.name)]
         except OSError:
             return []
-        entries.sort(key=lambda e: (not e.is_dir(), e.name.lower()))
-        return [self._make_item(Path(e.path), e.is_dir()) for e in entries]
+        entries.sort(key=lambda e: (not e.is_dir(), e.name.lower(), e.name))
+        return [(Path(e.path), e.is_dir()) for e in entries]
+
+    def _sync_entries(self, parent: QTreeWidgetItem, folder: Path) -> None:
+        """parent 아래 줄들을 folder 의 지금 내용에 맞춘다. 그대로 있는 줄은 건드리지 않아 펼침과 선택이 남는다."""
+        entries = self._entries(folder)
+        wanted = set(entries)
+        for i in reversed(range(parent.childCount())):
+            child = parent.child(i)
+            if (child.data(0, _PATH), child.data(0, _IS_DIR)) not in wanted:
+                parent.takeChild(i)
+        for i, (path, is_dir) in enumerate(entries):
+            child = parent.child(i)
+            if child is None or child.data(0, _PATH) != path:
+                parent.insertChild(i, self._make_item(path, is_dir))
+        parent.setData(0, _LOADED, True)
 
     def _shown(self, folder: Path, name: str) -> bool:
         """.git 은 숨긴다. .DS_Store 도 숨기되, git 이 추적하거나 새 파일로 잡은 것은 보인다."""
@@ -363,8 +381,9 @@ class Explorer(QWidget):
         repo = repo_of(folder, list(self.statuses))
         if repo is None:
             return False
-        rel = (folder / name).relative_to(repo).as_posix()
-        return rel in self.statuses[repo].untracked or is_tracked(repo, rel)
+        untracked = self.statuses[repo].untracked
+        rel = git_name(repo, folder / name, untracked)
+        return rel in untracked or is_tracked(repo, rel)
 
     def _paint_arrows(self, item: QTreeWidgetItem) -> None:
         """이 항목(저장소·폴더·파일)을 올려야 하면 ↑, 받아야 하면 ↓. 폴더는 안의 파일 하나라도 해당되면 표시한다."""
@@ -376,10 +395,9 @@ class Explorer(QWidget):
             if path == repo:
                 up, down = bool(st.ahead or st.push_files), bool(st.behind)
             else:
-                rel = path.relative_to(repo).as_posix()
-                prefix = rel + "/"
-                up = _touches(st.push_files, rel, prefix)
-                down = _touches(st.behind_files, rel, prefix)
+                names = {path.relative_to(repo).as_posix(), git_name(repo, path)}
+                up = _touches(st.push_files, names)
+                down = _touches(st.behind_files, names)
             if up:
                 arrows.append(("↑", ORANGE))
             if down:
@@ -396,15 +414,19 @@ class Explorer(QWidget):
             item.setText(1, status_text(st))
             item.setData(1, BADGES, status_badges(st))
             tip = st.error or (f"브랜치 {st.branch}" if st.branch else "분리된 HEAD")
-            item.setToolTip(1, f"{tip}\n이 저장소의 SSH 키  {st.ssh_key}" if st.ssh_key else tip)
+            item.setToolTip(1, plain(f"{tip}\n이 저장소의 SSH 키  {st.ssh_key}" if st.ssh_key else tip))
 
     def _refresh_status_cells(self) -> None:
         self._filling = True
+        if self.root is not None:
+            self._sync_entries(self.tree.invisibleRootItem(), self.root)
         stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
         while stack:
             item = stack.pop()
             if item.data(0, _PATH) is not None:
                 self._paint_status(item)
+            if item.data(0, _LOADED) and (item.isExpanded() or not item.childCount()):  # 접힌 것은 펼칠 때 다시 읽는다
+                self._sync_entries(item, item.data(0, _PATH))
             stack.extend(item.child(i) for i in range(item.childCount()))
         self._filling = False
         self._apply_filter()  # 상태가 바뀌면 걸러 보기 결과도 달라진다
@@ -412,11 +434,9 @@ class Explorer(QWidget):
     # ------------------------------------------------------------ 이벤트
 
     def _expand(self, item: QTreeWidgetItem) -> None:
-        if item.childCount() == 1 and item.child(0).data(0, _PATH) is None:
-            item.takeChild(0)
-            self._filling = True
-            item.addChildren(self._entries(item.data(0, _PATH)))
-            self._filling = False
+        self._filling = True
+        self._sync_entries(item, item.data(0, _PATH))
+        self._filling = False
         self._fit_name()
 
     def _double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
@@ -512,11 +532,11 @@ class Explorer(QWidget):
 
     def _show_properties(self, path: Path) -> None:
         if not path.exists():
-            QMessageBox.information(self, "속성", f"{path}\n\n이 경로가 더 이상 없어 속성 창을 열 수 없습니다.")
+            QMessageBox.information(self, "속성", plain(f"{path}\n\n이 경로가 더 이상 없어 속성 창을 열 수 없습니다."))
             return
 
         def failed(msg: str) -> None:
-            QMessageBox.warning(self, "속성", f"속성 창을 열지 못했습니다.\n\n{msg}")
+            QMessageBox.warning(self, "속성", plain(f"속성 창을 열지 못했습니다.\n\n{msg}"))
         if sys.platform == "win32":
             try:
                 opener.show_properties(path)
@@ -549,7 +569,8 @@ class Explorer(QWidget):
             repo = repo_of(path, repos)
             if repo is None or not path.is_file():
                 return
-            by_repo.setdefault(repo, []).append(path.relative_to(repo).as_posix())
+            known = {c.path for c in self.statuses[repo].unstaged}
+            by_repo.setdefault(repo, []).append(git_name(repo, path, known))
         menu.addSeparator()
         discard = menu.addAction("변경 버리기…")
         discard.setEnabled(any(c.path in rels and c.code != "U"  # 버릴 변경이 있을 때만
@@ -583,7 +604,7 @@ class Explorer(QWidget):
         """「그룹」 하위 메뉴. 고른 저장소가 모두 든 그룹에 체크하고, 누르면 모두 넣거나 뺀다."""
         groups = menu.addMenu("그룹")
         for g in self.config.groups:
-            act = groups.addAction(g.name)
+            act = groups.addAction(g.name.replace("&", "&&"))  # & 하나는 단축 글자 표시로 사라진다
             act.setCheckable(True)
             act.setChecked(all(g.name in self.config.groups_of(r) for r in repos))
             act.toggled.connect(lambda on, n=g.name: self._toggle_group(repos, n, on))
@@ -632,7 +653,7 @@ class Explorer(QWidget):
         if not ok or not name:
             return
         if self.config.group(name) is not None:
-            QMessageBox.warning(self, "새 그룹", f"「{name}」 그룹이 이미 있습니다. 「그룹」 메뉴에서 고르세요.")
+            QMessageBox.warning(self, "새 그룹", plain(f"「{name}」 그룹이 이미 있습니다. 「그룹」 메뉴에서 고르세요."))
             return
         self._toggle_group(repos, name, True)
 

@@ -48,7 +48,7 @@ def main() -> int:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("io.github.leekh4232.repo-sync")
     from .ui import theme
-    from .ui.common import app_icon
+    from .ui.common import app_icon, is_running
 
     app.setWindowIcon(app_icon())  # 모든 창과 작업 표시줄·Dock 의 아이콘
 
@@ -87,7 +87,12 @@ def main() -> int:
     QTimer.singleShot(0, opened)
     if window.automation.update_check:
         QTimer.singleShot(2000, lambda: window.check_update(manual=False))
-    return app.exec()
+    code = app.exec()
+    if is_running():  # 응답 없는 원격을 기다리는 작업이 남아 있으면 정상 종료는 그것이 끝날 때까지 멈춘다
+        if window.tray is not None:
+            window.tray.hide()  # 그냥 끝내면 윈도우의 트레이에 아이콘이 남는다
+        os._exit(code)
+    return code
 
 
 if __name__ == "__main__":

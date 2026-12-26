@@ -1,5 +1,6 @@
 """자동 업데이트: 버전 비교, 릴리스 응답 해석, 첨부 파일 고르기, 건너뛴 버전, 받기, 보조 스크립트."""
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -216,6 +217,14 @@ def test_download_cancel_and_network_error(tmp_path):
 
     with pytest.raises(U.UpdateError, match="받지 못했습니다"):
         U.download(asset, tmp_path, opener=offline)
+
+    def cut(req, timeout):
+        raise http.client.IncompleteRead(b"")
+
+    with pytest.raises(U.UpdateError, match="받지 못했습니다"):
+        U.download(asset, tmp_path, opener=cut)
+    with pytest.raises(U.UpdateError, match="연결하지 못했습니다"):
+        U.fetch_latest(lambda url: cut(url, 0))
     assert not (tmp_path / asset.name).exists()
 
 
@@ -310,10 +319,10 @@ def test_mac_script_replaces_app(tmp_path):
     work.mkdir()
     archive = zipped(fake_app(tmp_path / "build", "new"), work / "hossam-repo-sync-macos-arm64.zip")
     p = U.start_install(installed, archive, pid=ended_pid(), platform="darwin", relaunch=False)
-    assert p.wait(timeout=60) == 0, (work / "update.log").read_text()
+    assert p.wait(timeout=60) == 0, U.take_error()
     assert (installed / "version.txt").read_text() == "new"
     assert os.access(installed / "Contents" / "MacOS" / "hossam-repo-sync", os.X_OK)
-    assert not Path(f"{installed}.old").exists() and not archive.exists()
+    assert not Path(f"{installed}.old").exists() and not work.exists()  # 받은 파일과 임시 폴더도 남기지 않는다
     assert U.take_error() == ""
 
 
@@ -345,7 +354,7 @@ def test_mac_script_keeps_old_app_when_archive_is_bad(tmp_path):
     p = U.start_install(installed, work / "bad.zip", pid=ended_pid(), platform="darwin", relaunch=False)
     assert p.wait(timeout=60) == 1
     assert (installed / "version.txt").read_text() == "old"
-    assert "압축" in U.take_error()
+    assert "압축" in U.take_error() and not work.exists()
 
 
 @mac_only

@@ -93,7 +93,7 @@ def test_availability_not_logged_in(monkeypatch):
     assert GH.availability() == (True, "")
     fake.fail = "You are not logged into any GitHub hosts."
     ok, why = GH.availability()
-    assert not ok and "gh auth login" in why
+    assert not ok and "gh auth login" in why and "다시 켜" in why
 
 
 def test_pages_off_then_enable_branch(monkeypatch):
@@ -246,6 +246,16 @@ def test_release_create_tags_head_pushes_and_calls_gh(world, monkeypatch, tmp_pa
         GH.release_create(world.mine, "me/site", "  ")
     with pytest.raises(GH.GitHubError, match="첨부할 파일이 없습니다"):
         GH.release_create(world.mine, "me/site", "v2.0.0", files=[str(tmp_path / "없음.zip")])
+    # gh 는 # 뒤를 표시 이름으로 읽는다. 파일 이름의 # 은 막고, 폴더 이름의 # 은 옮겨 적어 올린다
+    sharp = tmp_path / "C#" / "앱.zip"
+    sharp.parent.mkdir()
+    sharp.write_bytes(b"zip")
+    GH.release_create(world.mine, "me/site", "v1.0.0", files=[str(sharp)])
+    assert "#" not in gh.calls[-1][0][-1] and gh.calls[-1][0][-1].endswith("앱.zip")
+    bad = tmp_path / "a#b.zip"
+    bad.write_bytes(b"zip")
+    with pytest.raises(GH.GitHubError, match="이름에 #"):
+        GH.release_create(world.mine, "me/site", "v2.0.0", files=[str(bad)])
     assert "v2.0.0" not in g(world.mine, "tag")  # 미리 걸러서 태그도 만들지 않는다
     gh.fail = "HTTP 422"
     with pytest.raises(GH.GitHubError, match="올렸지만 릴리스를 만들지 못했습니다"):

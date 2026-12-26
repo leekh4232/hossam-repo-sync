@@ -26,11 +26,12 @@ from ..core import settings
 from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
-from ..core.batch import PARALLEL
+from ..core.batch import PARALLEL, run_many
 from ..core.sync import Outcome
-from .common import app_icon, button, is_busy, label, run_async, show_in_dock, warn
+from .common import (app_icon, button, is_busy, is_changing, label, plain, run_async, session_ending, show_in_dock,
+                     warn)
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, ManageDialog, McpDialog,
-                      QuitSyncDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
+                      QuitSyncDialog, QuitWaitDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
 from .explorer import Explorer
 from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
@@ -155,6 +156,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._asking_quit = False
         self._quit_box: QuitSyncDialog | None = None
+        self._wait_box: QuitWaitDialog | None = None  # 종료하기 전에 확인이나 하던 작업이 끝나기를 기다리는 중
         self._hidden_at = datetime.now()  # 트레이로 숨은 시각(창 없이 시작했으면 시작한 시각)
         QApplication.instance().setQuitOnLastWindowClosed(False)  # 끝내는 것은 quit() 이 맡는다
         self._apply_tray()
@@ -168,7 +170,7 @@ class MainWindow(QMainWindow):
 
     def _show_config(self) -> None:
         self.home_label.setText(f"관리 대상  {self.config.summary()}")
-        self.home_label.setToolTip(self.config.describe())
+        self.home_label.setToolTip(plain(self.config.describe()))
 
     def _targets(self) -> list[Path]:
         """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(등록한 저장소)."""
@@ -181,7 +183,7 @@ class MainWindow(QMainWindow):
 
     def open_manage(self) -> None:
         self._reload_config()
-        dialog = ManageDialog(self, self.config, list(self.explorer.statuses))
+        dialog = ManageDialog(self, self.config)
         if dialog.exec():
             self.config = dialog.config
             self._save_config()
@@ -211,8 +213,8 @@ class MainWindow(QMainWindow):
             what = f"저장소 {len(repos)}개의 등록을 해제해 목록에서 뺍니다.\n" + "\n".join(f"· {r}" for r in repos)
         answer = QMessageBox.question(
             self, "등록 해제",
-            f"{what}\n\n폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. "
-            "「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다.")
+            plain(f"{what}\n\n폴더와 파일은 지우지 않습니다. 그룹에서도 빠집니다. "
+                  "「관리 대상」 창이나 「저장소 추가」, 목록으로 끌어다 놓기로 다시 넣을 수 있습니다."))
         if answer != QMessageBox.StandardButton.Yes:
             return
         for repo in repos:
@@ -242,7 +244,7 @@ class MainWindow(QMainWindow):
             self.refresh()
             self.statusBar().showMessage(f"저장소 {len(added)}개를 등록했습니다: {', '.join(added)}")
         if refused:
-            QMessageBox.information(self, "등록하지 못한 항목", "\n".join(refused))
+            QMessageBox.information(self, "등록하지 못한 항목", plain("\n".join(refused)))
 
     def _reload_config(self) -> bool:
         """명령줄·AI 도구(MCP)가 설정 파일에 바꿔 둔 등록 저장소와 그룹을 받아들인다. 바뀌었으면 True.
@@ -277,7 +279,7 @@ class MainWindow(QMainWindow):
 
         run_async(work, lambda result: self._scanned(scan_id, *result),
                   lambda msg: self.statusBar().showMessage(f"훑기 실패: {msg}"),
-                  target=self._targets() if fetch else None)
+                  target=self._targets() if fetch else None, reads_only=True)
 
     def _scanned(self, scan_id: int, statuses: list[G.RepoStatus], missing: list[Path],
                  errors: dict[Path, str] | None) -> None:
@@ -343,7 +345,8 @@ class MainWindow(QMainWindow):
         show_in_dock(False)
 
     def closeEvent(self, event) -> None:
-        if self._quitting:
+        if self._quitting or session_ending():  # 로그아웃·시스템 종료를 막지 않는다
+            self._quitting = True
             event.accept()
             return
         event.ignore()
@@ -365,11 +368,34 @@ class MainWindow(QMainWindow):
         if self.automation.sync_on_quit and not self._auto_syncing:
             # 모든 저장소가 최신이면 묻지 않고 그대로 끝낸다
             self._asking_quit = True
-            self._check_then(self._quit_checked)
+
+            def leave() -> None:
+                self._asking_quit = False
+                self._finish_quit()
+
+            def cancel() -> None:
+                self._asking_quit = False
+            box = self._wait("종료하기 전에 저장소가 모두 최신인지 확인하는 중…", "확인하지 않고 종료", leave, cancel)
+            self._check_then(lambda needed: self._quit_checked(box, needed))
             return
         self._finish_quit()
 
-    def _quit_checked(self, needed: bool) -> None:
+    def _wait(self, text: str, leave_text: str, leave, cancel) -> QuitWaitDialog:
+        """종료하기 전에 기다리는 창을 띄운다. 기다리지 않겠다고 하면 leave, 종료를 그만두면 cancel 을 부른다."""
+        self._wait_box = QuitWaitDialog(self._dialog_parent(), text, leave_text)
+        self._wait_box.accepted.connect(leave)
+        self._wait_box.rejected.connect(cancel)
+        self._wait_box.show()
+        return self._wait_box
+
+    def _dialog_parent(self) -> QWidget | None:
+        """새 창을 붙일 곳. 다른 대화 상자가 떠 있으면 그 위에 뜨게 한다."""
+        return QApplication.activeModalWidget() or (self if self.isVisible() else None)
+
+    def _quit_checked(self, box: QuitWaitDialog, needed: bool) -> None:
+        if not box.isVisible():
+            return  # 확인하는 사이에 그대로 종료했거나 종료를 그만두었다
+        box.hide()
         if needed and not self._auto_syncing:
             answer = self._ask("종료하기 전에 정기작업을 할까요?", self._check_reason,
                                "실행하고 종료", "실행하지 않고 종료", "취소")
@@ -384,10 +410,25 @@ class MainWindow(QMainWindow):
     def _finish_quit(self) -> None:
         self._quitting = True
         if not self._auto_syncing:
-            QApplication.quit()
+            self._leave()
             return
         self._quit_box = QuitSyncDialog(self if self.isVisible() else None, self._sync_stop)
         self._quit_box.show()
+
+    def _leave(self) -> None:
+        """프로그램을 끝낸다. 저장소를 바꾸는 작업(직접 시킨 동기화, 클론 등)이 돌고 있으면 끝나기를 기다린다."""
+        if not is_changing():
+            QApplication.quit()
+            return
+
+        def cancel() -> None:
+            self._quitting = False
+        box = self._wait("하던 작업을 마치는 중입니다. 끝나면 저절로 종료합니다…", "기다리지 않고 종료",
+                         lambda: QApplication.quit(), cancel)
+        timer = QTimer(box)
+        timer.timeout.connect(lambda: is_changing() or box.accept())
+        box.finished.connect(timer.stop)
+        timer.start(200)
 
     def _ask(self, question: str, reason: str, *choices: str) -> int:
         """정기작업을 할지 묻고 고른 버튼의 순번을 돌려준다. Esc 나 창 닫기는 마지막 버튼을 고른 것으로 친다.
@@ -397,7 +438,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(QMessageBox.Icon.NoIcon, "정기작업", question,
                           parent=self if self.isVisible() else None)
         info = "모든 저장소를 pull → 커밋 → push 합니다. 하는 도중에 중단할 수 있습니다."
-        box.setInformativeText(f"{reason}\n\n{info}" if reason else info)
+        box.setInformativeText(plain(f"{reason}\n\n{info}") if reason else info)
         roles = [QMessageBox.ButtonRole.AcceptRole] + [QMessageBox.ButtonRole.DestructiveRole] * (len(choices) - 2)
         buttons = [box.addButton(text, role)
                    for text, role in zip(choices, roles + [QMessageBox.ButtonRole.RejectRole])]
@@ -520,7 +561,8 @@ class MainWindow(QMainWindow):
 
     def _check_pending(self, repos, done) -> None:
         """repos() 의 저장소를 백그라운드에서 확인하고 done(확인 결과) 를 부른다. 확인 자체가 실패하면 done(None)."""
-        run_async(lambda: S.check_all(repos()), done, lambda _msg: done(None), target=self._targets())
+        run_async(lambda: S.check_all(repos()), done, lambda _msg: done(None), target=self._targets(),
+                  reads_only=True)
 
     def _fresh_until(self) -> float:
         """지금 시작하는 원격 확인의 결과를 다시 쓸 수 있는 기한(time.monotonic 기준). 원격 확인 간격(끔이면 기본값)만큼."""
@@ -574,7 +616,7 @@ class MainWindow(QMainWindow):
         if self._quitting:
             if self._quit_box is not None:
                 self._quit_box.accept()
-            QApplication.quit()
+            self._leave()
             return
         self.refresh()
         counts = {o: sum(r.outcome is o for r in results) for o in Outcome}
@@ -628,7 +670,7 @@ class MainWindow(QMainWindow):
 
     def _update_checked(self, release, manual: bool, error: str = "") -> None:
         self._update_checking = False
-        parent = QApplication.activeModalWidget() or (self if self.isVisible() else None)
+        parent = self._dialog_parent()
         if release is None:
             if manual and error:
                 QMessageBox.warning(parent, "업데이트 확인", f"새 버전을 확인하지 못했습니다.\n{error}")
@@ -703,12 +745,13 @@ class MainWindow(QMainWindow):
             self._batch_checking = False
             self.statusBar().clearMessage()
             if checks is not None and S.all_clean(checks):
-                QMessageBox.information(self, "일괄 작업", "모든 저장소가 최신이므로 수행할 작업이 없습니다.")
+                what = f"체크한 저장소 {len(checked)}개가 모두" if checked else "모든 저장소가"
+                QMessageBox.information(self, "일괄 작업", f"{what} 최신이므로 수행할 작업이 없습니다.")
                 return
             self._open_sync_dialog(checked, checks, fresh_until)
 
         run_async(lambda: S.check_all(checked or config.managed()), done, lambda _msg: done(None),
-                  target=self._targets())
+                  target=self._targets(), reads_only=True)
 
     def _open_sync_dialog(self, checked: list[Path], checks: list[S.Check] | None = None,
                           fresh_until: float = 0.0) -> None:
@@ -793,69 +836,104 @@ class MainWindow(QMainWindow):
                 QLineEdit.EchoMode.Normal, prefill)
             if not ok or (prefill and not message.strip()):
                 return
-        for repo in repos:
-            self.run_repo_action(repo, action, message)
+        self.run_action(repos, action, message)
 
-    def run_repo_action(self, repo: Path, action: str, message: str | None = None) -> None:
-        """저장소 하나에 작업(동기화·pull·커밋·push·커밋+push)을 한다."""
+    def run_action(self, repos: list[Path], action: str, message: str | None = None) -> None:
+        """저장소들에 작업(동기화·pull·커밋·push·커밋+push)을 한다. 서로 얽힌 저장소(워크트리, 같은 원격)는 차례로 한다."""
         name = S.ACTIONS[action][0]
         message = (message or "").strip()
         # 저장소 하나를 직접 고른 push 는 추적 브랜치가 없으면 origin 에 올리며 추적을 건다
-        def push():
-            result = S.push_repo(repo)
-            journal.record(name, result)
-            return result
+        def job(repo: Path) -> tuple[S.SyncResult, G.RepoStatus]:
+            try:
+                if action == "push":
+                    result = S.push_repo(repo)
+                    journal.record(name, result)
+                else:
+                    result = S.run_action(repo, action, message)
+            except Exception as e:  # noqa: BLE001 - 하나가 깨져도 나머지는 계속한다
+                result = S.SyncResult(repo, Outcome.FAILED, str(e) or type(e).__name__)
+            return result, G.get_status(repo)
 
-        job = push if action == "push" else (lambda: S.run_action(repo, action, message))
-        self.statusBar().showMessage(f"{repo.name}: {name} 하는 중…")
-        task = Task(name)
-        task.update(detail=repo.name)
+        self.statusBar().showMessage(f"{self._repos_label(repos)}: {name} 하는 중…")
+        tasks = {repo: Task(name) for repo in repos}
+        for repo, task in tasks.items():
+            task.update(detail=repo.name)
 
-        def done(result: S.SyncResult) -> None:
-            task.end()
-            self._repo_action_done(action, message, result)
+        def done(value: tuple[S.SyncResult, G.RepoStatus]) -> None:
+            tasks.pop(value[0].path).end()
+            self._repo_action_done(action, message, *value)
 
-        run_async(job, done, lambda msg: done(S.SyncResult(repo, Outcome.FAILED, msg)), target=repo)
+        def failed(msg: str) -> None:
+            for repo in list(tasks):
+                done((S.SyncResult(repo, Outcome.FAILED, msg), self.explorer.statuses[repo]))
 
-    def _repo_action_done(self, action: str, message: str, result: S.SyncResult) -> None:
+        run_async(lambda progress: run_many(repos, job, on_result=progress), None, failed, done, target=repos)
+
+    def _repo_action_done(self, action: str, message: str, result: S.SyncResult, status: G.RepoStatus) -> None:
         repo = result.path
-        self.explorer.update_status(G.get_status(repo))
+        self.explorer.update_status(status)
         if self.panel.repo == repo:
             self.panel.reload()
         self.statusBar().showMessage(f"{repo.name}: {result.outcome.value} — {result.detail}")
         if result.outcome is Outcome.CONFLICT:
             full = action == "sync"
             self.open_conflict(repo, message if full else None, full)
-            self.explorer.update_status(G.get_status(repo))
+            self._reread(repo)
         elif result.outcome is not Outcome.SUCCESS:
             warn(self, f"{repo.name}: {result.outcome.value}", result.detail)
 
     def _file_changed(self, repo: Path) -> None:
         """파일을 고친 뒤 왼쪽 목록과 오른쪽 패널을 새 상태로 맞춘다."""
-        self.explorer.update_status(G.get_status(repo))
+        self._reread(repo)
         if self.panel.repo == repo:
             self.panel.reload()
 
+    def _reread(self, repo: Path) -> None:
+        """왼쪽 목록에 저장소의 지금 상태를 보여 준다. 큰 저장소는 오래 걸리므로 작업 스레드에서 읽는다."""
+        run_async(lambda: G.get_status(repo), self.explorer.update_status)
+
     def discard_files(self, paths: list[Path]) -> None:
         """왼쪽 파일 탐색기에서 고른 파일들의 변경을 버린다. 「변경 버리기」 버튼과 같은 확인을 한 번만 거친다."""
-        rels: dict[Path, set[str]] = {}
+        chosen: dict[Path, list[Path]] = {}
         repos = list(self.explorer.statuses)
         for path in paths:
-            repo = G.repo_of(path, repos)
-            rels.setdefault(repo, set()).add(path.relative_to(repo).as_posix())
-        by_repo = {repo: [c for c in G.get_status(repo).unstaged if c.path in mine and c.code != "U"]
-                   for repo, mine in rels.items()}
+            chosen.setdefault(G.repo_of(path, repos), []).append(path)
+
+        def read() -> dict[Path, list[G.FileChange]]:
+            found = {}
+            for repo, mine in chosen.items():
+                changes = {c.path: c for c in G.get_status(repo).unstaged if c.code != "U"}
+                names = [G.git_name(repo, p, changes) for p in mine]
+                found[repo] = [changes[n] for n in names if n in changes]
+            return found
+
+        run_async(read, lambda by_repo: self._discard(paths, by_repo),
+                  lambda msg: warn(self, "변경 버리기", msg))
+
+    def _discard(self, paths: list[Path], by_repo: dict[Path, list[G.FileChange]]) -> None:
         chosen = {id(c) for c in ask_discard(self, [c for changes in by_repo.values() for c in changes])}
-        for repo, changes in by_repo.items():
-            mine = [c for c in changes if id(c) in chosen]  # 저장소가 달라도 경로가 같을 수 있어 객체로 가린다
-            if mine:
+        # 저장소가 달라도 경로가 같을 수 있어 객체로 가린다
+        by_repo = {repo: mine for repo, changes in by_repo.items() if (mine := [c for c in changes if id(c) in chosen])}
+        if not by_repo:
+            return
+
+        def work() -> list[str]:
+            failed = []
+            for repo, changes in by_repo.items():
                 try:
-                    G.discard(repo, mine)
+                    G.discard(repo, changes)
                 except G.GitError as e:
-                    warn(self, "변경 버리기", str(e))
-            self._file_changed(repo)
-        for path in paths:
-            self.explorer.forget_missing(path)
+                    failed.append(f"{repo.name}: {e}")
+            return failed
+
+        def done(failed: list[str]) -> None:
+            for repo in by_repo:
+                self._file_changed(repo)
+            for path in paths:
+                self.explorer.forget_missing(path)
+            if failed:
+                warn(self, "변경 버리기", "\n".join(failed))
+        run_async(work, done, lambda msg: done([msg]), target=list(by_repo))
 
     def ignore_file(self, repo: Path, patterns: list[str], files: list[str]) -> None:
         add_ignores(self, repo, patterns, files)

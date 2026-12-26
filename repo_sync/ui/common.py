@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import html
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, Signal, Slot
@@ -101,9 +102,15 @@ class ArrowDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+def plain(text: str) -> str:
+    """꺾쇠를 서식으로 풀어 버리는 자리(말풍선, 물음 창)에 저장소·파일 이름을 적힌 그대로 보여 주는 글."""
+    return html.escape(text).replace("\n", "<br>") if "<" in text else text
+
+
 def label(text: str = "", name: str = "") -> QLabel:
-    """꾸밈 이름(section, muted, chip, title …)을 붙인 글자."""
+    """꾸밈 이름(section, muted, chip, title …)을 붙인 글자. 이름에 든 꺾쇠를 서식으로 풀지 않는다."""
     w = QLabel(text)
+    w.setTextFormat(Qt.TextFormat.PlainText)
     if name:
         w.setObjectName(name)
     return w
@@ -141,6 +148,32 @@ def show_in_dock(on: bool) -> None:
     set_policy(app, objc.sel_registerName(b"setActivationPolicy:"), 0 if on else 1)  # 0: 일반 앱, 1: Dock 에 없는 앱
 
 
+def session_ending() -> bool:
+    """맥이 로그아웃·재시동·시스템 종료 때문에 끝내 달라고 한 것인지. 사용자가 고른 「종료」와 창 닫기는 거짓.
+
+    둘 다 같은 종료 요청(Apple Event)으로 오고, 로그아웃 쪽에만 까닭(why?)이 붙어 있다.
+    """
+    if QGuiApplication.platformName() != "cocoa":
+        return False
+    objc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+    pointer = ctypes.c_void_p
+    objc.objc_getClass.restype = objc.sel_registerName.restype = pointer
+
+    def send(to, name: bytes, *codes: int, result=pointer):
+        kinds = [ctypes.c_uint32] * len(codes)
+        return ctypes.CFUNCTYPE(result, pointer, pointer, *kinds)(("objc_msgSend", objc))(
+            to, objc.sel_registerName(name), *codes)
+
+    def code(name: bytes) -> int:
+        return int.from_bytes(name, "big")
+    manager = send(objc.objc_getClass(b"NSAppleEventManager"), b"sharedAppleEventManager")
+    event = send(manager, b"currentAppleEvent")  # 없으면 0 이고, 0 에 보낸 메시지의 답도 0 이다
+    if send(event, b"eventID", result=ctypes.c_uint32) != code(b"quit"):
+        return False
+    why = send(send(event, b"attributeDescriptorForKeyword:", code(b"why?")), b"typeCodeValue", result=ctypes.c_uint32)
+    return why in {code(c) for c in (b"rlgo", b"logo", b"rrst", b"rest", b"rsdn", b"shut", b"quia")}
+
+
 _live: set = set()  # 실행 중인 작업이 수거되지 않게 잡아 둔다
 
 
@@ -149,15 +182,26 @@ def is_busy(repo: Path) -> bool:
     return any(t == repo or t in repo.parents for b in _live for t in b.targets)
 
 
+def is_changing() -> bool:
+    """저장소를 바꾸는 작업이 돌고 있는지. 읽기와 원격 확인은 도중에 끝내도 되므로 치지 않는다."""
+    return any(b.targets and not b.reads_only for b in _live)
+
+
+def is_running() -> bool:
+    """끝나지 않은 백그라운드 작업이 있는지."""
+    return bool(_live)
+
+
 class _Bridge(QObject):
     done = Signal(object)
     failed = Signal(str)
     progress = Signal(object)
 
-    def __init__(self, on_done, on_error, on_progress, target):
+    def __init__(self, on_done, on_error, on_progress, target, reads_only):
         super().__init__()
         # 여러 저장소를 함께 바꾸는 작업은 목록으로 받는다
         self.targets = () if target is None else (target,) if isinstance(target, Path) else tuple(target)
+        self.reads_only = reads_only
         self._on_done, self._on_error, self._on_progress = on_done, on_error, on_progress
         self.done.connect(self._done)
         self.failed.connect(self._failed)
@@ -208,19 +252,21 @@ class _Job(QRunnable):
             pass  # 작업이 끝나기 전에 프로그램이 종료됨
 
 
-def run_async(fn, on_done=None, on_error=None, on_progress=None, target: Path | list[Path] | None = None):
+def run_async(fn, on_done=None, on_error=None, on_progress=None, target: Path | list[Path] | None = None,
+              reads_only: bool = False):
     """fn 을 백그라운드 스레드에서 돌리고 결과를 화면 스레드의 콜백으로 넘긴다.
 
     on_progress 를 주면 fn 은 진행 상황을 알릴 함수를 인자로 받는다.
     target 은 fn 이 바꾸는 저장소(여럿이면 그 목록). 그동안 그 저장소를 지우지 못하게 한다(is_busy).
+    reads_only 는 원격 확인처럼 저장소의 내용을 바꾸지 않는 작업. 끝나기를 기다리지 않고 프로그램을 끝내도 된다(is_changing).
     """
-    bridge = _Bridge(on_done, on_error, on_progress, target)
+    bridge = _Bridge(on_done, on_error, on_progress, target, reads_only)
     _live.add(bridge)
     QThreadPool.globalInstance().start(_Job(fn, bridge, on_progress is not None))
 
 
 def warn(parent, title: str, text: str) -> None:
-    QMessageBox.warning(parent, title, text)
+    QMessageBox.warning(parent, title, plain(text))
 
 
 def mono_font():

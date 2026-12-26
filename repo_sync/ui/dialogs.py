@@ -7,11 +7,11 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTime, QUrl
+from PySide6.QtCore import Qt, QTime, QTimer, QUrl
 from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGroupBox,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
                                QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -29,8 +29,8 @@ from ..core import sync as S
 from ..core import update as U
 from ..core.batch import run_many
 from ..core.sync import Outcome
-from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button, label,
-                     run_async, warn)
+from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button,
+                     is_changing, label, plain, run_async, warn)
 from .transfer_bar import Task, TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
@@ -49,6 +49,7 @@ class ConflictDialog(QDialog):
         self.work = S.conflict_repo(repo)
         self.result: S.SyncResult | None = None
         self.aborted = False
+        self._busy = False  # 마무리하는 중
         where = repo.name if self.work == repo else f"{repo.name} / 서브모듈 {S.sub_name(repo, self.work)}"
         self.setWindowTitle(f"충돌 해결 — {where}")
         self.resize(1200, 720)
@@ -172,6 +173,7 @@ class ConflictDialog(QDialog):
         self._apply(S.resolve_manual, text)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
+        self._busy = busy
         for b in self.buttons:
             b.setEnabled(not busy)
         if text:
@@ -182,7 +184,7 @@ class ConflictDialog(QDialog):
         self._set_busy(True, "마무리하는 중…")
         run_async(lambda: S.continue_after_conflict(repo, message if push else None, push),
                   self._finished,
-                  lambda msg: self._finished(S.SyncResult(repo, Outcome.FAILED, msg)))
+                  lambda msg: self._finished(S.SyncResult(repo, Outcome.FAILED, msg)), target=repo)
 
     def _finished(self, result: S.SyncResult) -> None:
         self._set_busy(False)
@@ -208,6 +210,10 @@ class ConflictDialog(QDialog):
             return
         self.aborted = True
         self.reject()
+
+    def reject(self) -> None:  # 마무리하는 중에는 닫지 않는다. 닫으면 결과를 알릴 곳이 없다
+        if not self._busy:
+            super().reject()
 
 
 class SyncDialog(QDialog):
@@ -348,7 +354,7 @@ class SyncDialog(QDialog):
             run_many(repos, lambda repo: S.run_action(repo, action, message),
                      lambda repo: progress(("start", repo)), lambda r: progress(("result", r)), stop)
 
-        run_async(work, lambda _r: self._done(), lambda msg: self._done(msg), self._progress)
+        run_async(work, lambda _r: self._done(), lambda msg: self._done(msg), self._progress, target=list(config.repos))
 
     def _set_running(self, running: bool) -> None:
         self._running = running
@@ -384,7 +390,7 @@ class SyncDialog(QDialog):
         item = self._rows[result.path]
         item.setText(1, result.outcome.value)
         item.setText(2, result.detail)
-        item.setToolTip(2, result.detail)
+        item.setToolTip(2, plain(result.detail))
         item.setData(1, BADGES, [(result.outcome.value, _OUTCOME_COLOR[result.outcome])])
         self._summarize()
 
@@ -442,6 +448,7 @@ class CreateDialog(QDialog):
         super().__init__(parent)
         self.home = home
         self.created: Path | None = None
+        self._busy = False
         self.setWindowTitle("새 저장소")
         self.setMinimumWidth(520)
 
@@ -483,10 +490,10 @@ class CreateDialog(QDialog):
 
         self.status = label(f"만들 위치: {home}", "muted")
         self.create_btn = button("만들기", self._create, "primary")
-        cancel_btn = button("닫기", self.reject)
+        self.close_btn = button("닫기", self.reject)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
-        bottom.addWidget(cancel_btn)
+        bottom.addWidget(self.close_btn)
         bottom.addWidget(self.create_btn)
 
         lay = QVBoxLayout(self)
@@ -514,9 +521,18 @@ class CreateDialog(QDialog):
             except GH.GitHubError as e:
                 return path, "", str(e)
 
-        self.create_btn.setEnabled(False)
+        self._set_busy(True)
         self.status.setText("만드는 중…")
-        run_async(work, self._created, self._failed)
+        run_async(work, self._created, self._failed, target=home / name.strip())
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.create_btn.setEnabled(not busy)
+        self.close_btn.setEnabled(not busy)
+
+    def reject(self) -> None:  # 만드는 도중에는 닫지 않는다. 닫으면 만든 저장소가 등록되지 않는다
+        if not self._busy:
+            super().reject()
 
     def _created(self, value) -> None:
         path, url, gh_error = value
@@ -528,7 +544,7 @@ class CreateDialog(QDialog):
         self.accept()
 
     def _failed(self, message: str) -> None:
-        self.create_btn.setEnabled(True)
+        self._set_busy(False)
         self.status.setText(f"만들 위치: {self.home}")
         warn(self, "새 저장소", message)
 
@@ -787,9 +803,9 @@ class CloneDialog(QDialog):
             state = self._state.get(r.url) or ("이미 있음" if exists else "")
             item = QTreeWidgetItem([r.name, "비공개" if r.private else "공개", state, r.description])
             item.setData(0, _DATA, r.url)
-            item.setToolTip(3, r.description)
+            item.setToolTip(3, plain(r.description))
             if r.description:
-                item.setToolTip(0, r.description)
+                item.setToolTip(0, plain(r.description))
             if exists:  # 같은 이름의 폴더가 있으면 받을 수 없으므로 체크하지 못하게 한다
                 self._checked.discard(r.url)
                 item.setCheckState(0, Qt.CheckState.Unchecked)  # 다른 줄과 줄이 맞게 빈 칸은 보인다
@@ -865,7 +881,8 @@ class CloneDialog(QDialog):
         home, url, name = self.home, self.url.text(), self.name.text()
         self._set_busy(True)
         self.status.setText("받는 중… 저장소가 크면 오래 걸립니다.")
-        run_async(lambda: C.clone_repo(home, url, name), self._cloned, self._failed)
+        run_async(lambda: C.clone_repo(home, url, name), self._cloned, self._failed,
+                  target=home / (name.strip() or C.name_from_url(url)))
 
     def _cloned(self, path: Path) -> None:
         self.cloned.append(path)
@@ -900,7 +917,8 @@ class CloneDialog(QDialog):
             self.task.update(i - (state == "받는 중…"), len(urls), C.name_from_url(url))
             self._fill()
 
-        run_async(work, self._many_done, self._failed, step)
+        run_async(work, self._many_done, self._failed, step,
+                  target=[home / C.name_from_url(u) for u in urls])
 
     def _many_done(self, done: list[tuple[str, Path | None, str]]) -> None:
         failed = []
@@ -969,8 +987,8 @@ class JournalDialog(QDialog):
             action = f"{e.action} (정기)" if e.auto else e.action
             item = QTreeWidgetItem([e.time, name, action, e.outcome, e.detail])
             item.setData(3, BADGES, [(e.outcome, colors.get(e.outcome, GRAY))])
-            item.setToolTip(1, e.repo)
-            item.setToolTip(4, e.detail)
+            item.setToolTip(1, plain(e.repo))
+            item.setToolTip(4, plain(e.detail))
             self.tree.addTopLevelItem(item)
         self.count.setText(f"{len(entries)}건 · 이 컴퓨터에서 한 작업만 기록됩니다")
 
@@ -1153,10 +1171,9 @@ class ManageDialog(QDialog):
     등록을 풀거나 그룹을 지워도 폴더와 파일은 건드리지 않는다.
     """
 
-    def __init__(self, parent, config: R.Config, repos: list[Path]):
+    def __init__(self, parent, config: R.Config):
         super().__init__(parent)
         self.config = copy.deepcopy(config)
-        self.repos = repos  # 지금 목록에 있는 저장소. 그룹에 넣을 저장소를 고를 때 쓴다
         self._filling = False
         self.setWindowTitle("관리 대상")
         self.resize(780, 600)
@@ -1164,6 +1181,7 @@ class ManageDialog(QDialog):
         tabs = QTabWidget()
         tabs.addTab(self._repo_tab(), "저장소")
         tabs.addTab(self._group_tab(), "그룹")
+        tabs.currentChanged.connect(lambda _i: self._show_group())  # 「저장소」 탭에서 더하거나 뺀 것을 따른다
 
         row = QHBoxLayout()
         row.addWidget(self._note("심볼릭 링크로 가리킨 경로는 실제 경로로 저장하고, 같은 저장소는 목록에 한 번만 나옵니다."), 1)
@@ -1278,9 +1296,9 @@ class ManageDialog(QDialog):
         self.members.clear()
         if g is not None:
             members = g.members()
-            for repo in self.repos:
+            for repo in self.config.managed():
                 item = QListWidgetItem(repo.name)
-                item.setToolTip(str(repo))
+                item.setToolTip(plain(str(repo)))
                 item.setData(_DATA, repo)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked if R.real(repo) in members else Qt.CheckState.Unchecked)
@@ -1336,7 +1354,7 @@ class ManageDialog(QDialog):
         g = self._current_group()
         if g is None:
             return
-        if QMessageBox.question(self, "그룹 삭제", f"「{g.name}」 그룹을 지웁니다. 저장소와 파일은 그대로입니다."
+        if QMessageBox.question(self, "그룹 삭제", plain(f"「{g.name}」 그룹을 지웁니다. 저장소와 파일은 그대로입니다.")
                                 ) == QMessageBox.StandardButton.Yes:
             row = self.group_list.currentRow()
             self.config.groups.remove(g)
@@ -1397,7 +1415,7 @@ class McpDialog(QDialog):
             item = QTreeWidgetItem([t.title, t.state, str(t.folder), t.detail])
             item.setData(1, BADGES, [(t.state, self._COLORS.get(t.state, GRAY))])
             for col in (0, 2, 3):
-                item.setToolTip(col, item.text(col))
+                item.setToolTip(col, plain(item.text(col)))
             if t.usable and self.command is not None:
                 item.setCheckState(0, Qt.CheckState.Unchecked)
             else:
@@ -1463,8 +1481,11 @@ class QuitSyncDialog(QDialog):
         self.setMinimumWidth(520)  # 진행 막대의 글이 잘리지 않을 너비
         self.text = label("종료하기 전에 정기작업을 하는 중…")
         self.stop_btn = button("중단하고 종료", self._request_stop)
+        self.leave_btn = button("기다리지 않고 종료", lambda: QApplication.quit())  # 중단해도 하던 전송이 끝나지 않을 때
+        self.leave_btn.hide()
         row = QHBoxLayout()
         row.addStretch()
+        row.addWidget(self.leave_btn)
         row.addWidget(self.stop_btn)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
@@ -1480,10 +1501,33 @@ class QuitSyncDialog(QDialog):
     def _request_stop(self) -> None:
         self._stop.set()
         self.stop_btn.setEnabled(False)
+        self.leave_btn.show()
         self.text.setText("새 저장소는 시작하지 않고 하던 저장소들까지만 마치고 종료합니다…")
 
     def reject(self) -> None:  # Esc 나 창 닫기로는 닫지 않는다. 멈추는 것은 버튼으로만 한다
         pass
+
+
+class QuitWaitDialog(QDialog):
+    """종료하기 전에 확인이나 하던 작업이 끝나기를 기다린다. 기다리지 않고 끝내면 accept, 종료를 그만두면 reject 다."""
+
+    def __init__(self, parent, text: str, leave: str):
+        super().__init__(parent)
+        self.setWindowTitle("Hossam Repo Sync")
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setMinimumWidth(520)
+        self.leave_btn = button(leave, self.accept)
+        self.cancel_btn = button("취소", self.reject)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(self.leave_btn)
+        row.addWidget(self.cancel_btn)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(12)
+        lay.addWidget(label(text))
+        lay.addLayout(row)
+        lay.addWidget(TransferBar(self))
 
 
 class UpdateDialog(QDialog):
@@ -1579,6 +1623,10 @@ class UpdateDialog(QDialog):
     def _downloaded(self, path: Path) -> None:
         if self._cancel.is_set():
             return self._clean()
+        if is_changing():  # 보조 스크립트는 프로그램이 끝나기를 잠깐만 기다리므로 하던 작업부터 마친다
+            self.note.setText("새 버전을 받았습니다. 하던 작업이 끝나면 바꿔서 다시 엽니다…")
+            QTimer.singleShot(500, self, lambda: self._downloaded(path))
+            return
         try:
             U.start_install(self.target, path)
         except OSError as e:

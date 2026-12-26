@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -127,6 +129,19 @@ def repo_of(path: Path, repos: list[Path]) -> Path | None:
             if best is None or len(r.parts) > len(best.parts):
                 best = r
     return best
+
+
+def git_name(repo: Path, path: Path, known=()) -> str:
+    """탐색기에서 고른 파일·폴더를 git 이 부르는 이름(저장소 기준 경로).
+
+    맥의 git 은 자모가 풀린(NFD) 한글 이름을 모아 쓴 것(NFC)으로 바꿔 알려 주므로 디스크의 이름과 글자가 다를 수 있다.
+    known(git 이 알려 준 이름들)에 있는 쪽을 쓰고, 어느 쪽도 없으면 맥에서만 모아 쓴 것을 쓴다.
+    """
+    rel = path.relative_to(repo).as_posix()
+    composed = unicodedata.normalize("NFC", rel)
+    if rel in known:
+        return rel
+    return composed if composed in known or sys.platform == "darwin" else rel
 
 
 # ---------------------------------------------------------------- 상태

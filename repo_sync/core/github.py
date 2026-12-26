@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,9 +30,9 @@ def _gh(args: list[str], cwd: str | None = None, input: bytes | None = None,
 def availability() -> tuple[bool, str]:
     """(쓸 수 있는지, 못 쓰는 이유)"""
     if not shutil.which("gh", path=build_env().get("PATH")):
-        return False, "gh CLI 가 설치되어 있지 않아 GitHub 기능을 쓸 수 없습니다. https://cli.github.com 에서 설치하세요."
+        return False, "gh CLI 가 설치되어 있지 않아 GitHub 기능을 쓸 수 없습니다. https://cli.github.com 에서 설치하고 로그인한 뒤 이 앱을 다시 켜세요."
     if not _gh(["auth", "status"]).ok:
-        return False, "gh CLI 에 로그인되어 있지 않아 GitHub 기능을 쓸 수 없습니다. 터미널에서 `gh auth login` 을 실행하세요."
+        return False, "gh CLI 에 로그인되어 있지 않아 GitHub 기능을 쓸 수 없습니다. 터미널에서 `gh auth login` 을 실행한 뒤 이 앱을 다시 켜세요."
     return True, ""
 
 
@@ -248,6 +249,9 @@ def release_create(repo: Path | str, slug: str, tag: str, title: str = "", notes
     missing = [f for f in files or [] if not Path(f).is_file()]
     if missing:
         raise GitHubError("첨부할 파일이 없습니다: " + ", ".join(missing))
+    marked = [f for f in files or [] if "#" in Path(f).name]
+    if marked:  # gh 는 # 뒤를 파일 이름이 아니라 화면에 보일 이름으로 읽는다. 태그를 올리기 전에 막는다
+        raise GitHubError("이름에 # 이 든 파일은 첨부할 수 없습니다. 이름을 바꾼 뒤 다시 하세요: " + ", ".join(marked))
     if not git_run(repo, "rev-parse", "-q", "--verify", f"refs/tags/{tag}").ok:
         create_tag(repo, tag, "HEAD")
     push_tag(repo, tag)
@@ -259,7 +263,10 @@ def release_create(repo: Path | str, slug: str, tag: str, title: str = "", notes
         args.append("--prerelease")
     if draft:
         args.append("--draft")
-    r = _gh(args + list(files or []), timeout=UPLOAD_TIMEOUT)
+    with tempfile.TemporaryDirectory() as folder:
+        # 폴더 이름의 # 도 gh 가 잘라 읽으므로 그런 파일만 다른 곳에 옮겨 적어 올린다
+        paths = [shutil.copy(f, tempfile.mkdtemp(dir=folder)) if "#" in f else f for f in files or []]
+        r = _gh(args + paths, timeout=UPLOAD_TIMEOUT)
     if not r.ok:
         raise GitHubError(f"태그 {tag} 는 원격에 올렸지만 릴리스를 만들지 못했습니다: {r.message}")
     return release_url(slug, tag)

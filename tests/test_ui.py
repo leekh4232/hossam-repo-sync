@@ -442,17 +442,17 @@ def test_right_click_action_on_single_repo(window, world, monkeypatch):
     write(world.mine, "local.txt", "l\n")
     window.show()
     assert bars() == []
-    window.run_repo_action(world.mine, "commit", "우클릭 커밋")
+    window.run_action([world.mine], "commit", "우클릭 커밋")
     assert len(bars()) == 1  # 작업하는 동안 진행 막대가 보인다
     wait(lambda: "성공" in window.statusBar().currentMessage())
     assert bars() == []
     assert g(world.mine, "log", "-1", "--format=%s") == "우클릭 커밋" and top(window).text(1) == "↑1"
-    window.run_repo_action(world.mine, "sync", "우클릭 동기화")
+    window.run_action([world.mine], "sync", "우클릭 동기화")
     wait(lambda: "pull → push" in window.statusBar().currentMessage())
     assert top(window).text(1) == "최신" and (world.mine / "r.txt").exists()
     # 추적 브랜치가 없어도 직접 고른 push 는 올리면서 추적을 건다
     g(world.mine, "switch", "-q", "-c", "feature")
-    window.run_repo_action(world.mine, "push")
+    window.run_action([world.mine], "push")
     wait(lambda: G.get_status(world.mine).upstream == "origin/feature")
 
 
@@ -728,9 +728,9 @@ def test_journal_dialog_and_ignore_menu(window, world, monkeypatch):
     assert tab.unstaged.count() == 1
     tab.ignore("*.log")
     assert [tab.unstaged.item(i).text() for i in range(tab.unstaged.count())] == ["[새 파일] .gitignore"]
-    window.run_repo_action(world.mine, "commit_push", "기록 남기기")
+    window.run_action([world.mine], "commit_push", "기록 남기기")
     wait(lambda: "성공" in window.statusBar().currentMessage())
-    window.run_repo_action(world.mine, "push")
+    window.run_action([world.mine], "push")
     wait(lambda: len(journal.load()) == 2)
     d = dialogs.JournalDialog(window)
     assert d.tree.topLevelItemCount() == 2
@@ -1240,7 +1240,7 @@ def test_one_bar_in_scheduled_sync_follows_dialogs(two_repos, world, slow_push):
 
 
 def test_one_bar_in_single_push(two_repos, world, slow_push):
-    two_repos.run_repo_action(world.mine, "push")
+    two_repos.run_action([world.mine], "push")
     assert host()[0] is two_repos
     wait(lambda: host()[1] == (55, 100))
     time.sleep(0.3)
@@ -1401,7 +1401,7 @@ def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypa
         return S.SyncResult(world.mine, Outcome.SUCCESS, "끝")
     monkeypatch.setattr(S, "run_action", slow)
     monkeypatch.setattr(S, "sync_all", lambda *_a: (go.wait(10), [])[1])
-    for start, finished in ((lambda: window.run_repo_action(world.mine, "pull"), "성공"),
+    for start, finished in ((lambda: window.run_action([world.mine], "pull"), "성공"),
                             (window.run_scheduled_sync, "정기작업 끝")):
         go.clear()
         deletable.clear()
@@ -1529,6 +1529,7 @@ def test_explorer_file_menu_discards_and_ignores(window, world, monkeypatch):
     monkeypatch.setattr(MW, "ask_discard", lambda _p, changes: changes)
     window.explorer._context_menu(tree.visualItemRect(items["a.txt"]).center())
     actions["변경 버리기…"].trigger()
+    settle()
     assert (world.mine / "a.txt").read_text() == "one\n"
     window.explorer._context_menu(tree.visualItemRect(items["a.txt"]).center())
     assert not actions["변경 버리기…"].isEnabled()  # 이제 버릴 변경이 없다

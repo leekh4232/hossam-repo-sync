@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QBoxLayout, QProgressBar, QSizePolicy, QWidget
 from shiboken6 import isValid
 
 from ..core import progress
-from .common import label
+from .common import label, plain
 
 
 class _Hub(QObject):
@@ -174,7 +174,7 @@ class TransferBar(QWidget):
         self._lay.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
         self._lay.setSpacing(6 if narrow else 12)
         self.text.setText(text)
-        self.text.setToolTip(text)  # 그래도 잘리면 올려 두어 읽는다
+        self.text.setToolTip(plain(text))  # 그래도 잘리면 올려 두어 읽는다
         self.bar.setRange(0, total)  # 0 이면 움직이는 막대
         self.bar.setValue(done)
         self.percent.setText(percent)

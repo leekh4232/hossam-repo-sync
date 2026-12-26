@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -120,7 +121,7 @@ def fetch_latest(get=_http_get) -> Release | None:
         if e.code == 404:
             return None
         raise UpdateError(f"GitHub 이 요청을 받지 않았습니다 (HTTP {e.code}).") from e
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         raise UpdateError(f"GitHub 에 연결하지 못했습니다.\n{e}") from e
     try:
         return parse_release(json.loads(raw))
@@ -225,7 +226,7 @@ def download(asset: Asset, folder: Path, progress=None, cancelled=None, opener=_
     except UpdateError:
         path.unlink(missing_ok=True)
         raise
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         path.unlink(missing_ok=True)
         raise UpdateError(f"업데이트 파일을 받지 못했습니다.\n{e}") from e
     return path
@@ -296,6 +297,8 @@ NEW="$WORK/new/{_APP_NAME}"
 OLD="$APP.old"
 
 finish() {{
+    rm -rf "$WORK/new" "$ZIP" "$WORK/update.sh" "$WORK/update.log"
+    rmdir "$WORK" 2>/dev/null
     {'open "$APP"' if relaunch else ':'}
     exit "$1"
 }}
@@ -324,7 +327,7 @@ if ! mv "$NEW" "$APP"; then
     mv "$OLD" "$APP"
     fail "새 앱을 제자리에 놓지 못해 원래 앱으로 되돌렸습니다."
 fi
-rm -rf "$OLD" "$WORK/new" "$ZIP"
+rm -rf "$OLD"
 finish 0
 """
 
@@ -367,6 +370,8 @@ try {{
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $err) | Out-Null
     Set-Content -LiteralPath $err -Value $_.Exception.Message -Encoding UTF8
 }}
+Remove-Item -LiteralPath $new, $PSCommandPath -Force -ErrorAction SilentlyContinue
+try {{ [IO.Directory]::Delete((Split-Path -Parent $new)) }} catch {{ }}  # 비어 있을 때만 지워진다
 {'Start-Process -FilePath $exe' if relaunch else ''}
 """
 

@@ -18,7 +18,7 @@ from ..core import gitignore
 from ..core import journal
 from ..core import sync as S
 from ..core.sync import Outcome
-from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, mono_font, run_async, warn
+from .common import GRAY, GREEN, ORANGE, RED, TextView, button, label, mono_font, plain, run_async, warn
 from .transfer_bar import TransferBar
 
 _DATA = Qt.ItemDataRole.UserRole
@@ -39,7 +39,7 @@ def ask_discard(parent, changes: list[G.FileChange]) -> list[G.FileChange]:
     keep = "\n「아니요」를 누르면 고친 파일의 변경도 버리지 않습니다." if old else ""
     if new and QMessageBox.question(
             parent, "새 파일 삭제",
-            f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?{keep}\n\n{names}") != yes:
+            plain(f"새 파일 {len(new)}개는 버리면 파일 자체가 삭제됩니다. 삭제할까요?{keep}\n\n{names}")) != yes:
         return []
     return old + new
 
@@ -52,7 +52,7 @@ def ignore_menu(menu: QMenu, paths: list[str], add) -> None:
     if len(paths) == 1:
         sub = menu.addMenu(".gitignore에 추가")
         for text, pattern in G.ignore_choices(paths[0]):
-            sub.addAction(text).triggered.connect(lambda _checked=False, p=pattern: add([p], paths))
+            sub.addAction(text.replace("&", "&&")).triggered.connect(lambda _checked=False, p=pattern: add([p], paths))
     else:
         menu.addAction(f".gitignore에 추가 ({len(paths)}개 파일)").triggered.connect(
             lambda _checked=False: add([gitignore.file_pattern("", p) for p in paths], paths))
@@ -73,7 +73,7 @@ def add_ignores(parent, repo: Path, patterns: list[str], files: list[str] | tupl
             warn(parent, ".gitignore에 추가", str(e))
             return
     if existing:
-        QMessageBox.information(parent, ".gitignore에 추가", "\n".join(existing) + "\n\n이 항목은 이미 .gitignore 에 있습니다.")
+        QMessageBox.information(parent, ".gitignore에 추가", plain("\n".join(existing) + "\n\n이 항목은 이미 .gitignore 에 있습니다."))
     tracked = [f for f in G.ignored_tracked(repo) if f not in before or f in files]
     if tracked:
         ask_untrack(parent, repo, tracked)
@@ -501,7 +501,7 @@ class GitignoreTab(QWidget):
     def add_pattern(self, pattern: str) -> None:
         """맨 끝에 한 줄을 더한다. 같은 줄이 이미 있으면 알리고 두지 않는다."""
         if any(line.text.strip() == pattern for line in self.lines):
-            QMessageBox.information(self, ".gitignore", f"{pattern}\n\n이 항목은 이미 .gitignore 에 있습니다.")
+            QMessageBox.information(self, ".gitignore", plain(f"{pattern}\n\n이 항목은 이미 .gitignore 에 있습니다."))
             return
         self._save(gitignore.appended(self.lines, pattern))
 
@@ -551,16 +551,16 @@ class IgnoreFileDialog(QDialog):
         ext = gitignore.extension(rel)
         self.every_ext = QRadioButton(f"이 확장자를 모두 (*.{ext})" if ext else "이 확장자를 모두 (확장자 없음)")
         self.every_ext.setEnabled(bool(ext))
-        self.just_file = QRadioButton(f"딱 이 파일만 ({name})")
+        self.just_file = QRadioButton(f"딱 이 파일만 ({name})".replace("&", "&&"))
         self.just_file.setChecked(True)
         self.everywhere = QRadioButton("모든 폴더에서 이 이름 패턴")
-        self.here_only = QRadioButton(f"이 폴더 안에서만 ({folder or '저장소 맨 위'})")
+        self.here_only = QRadioButton(f"이 폴더 안에서만 ({folder or '저장소 맨 위'})".replace("&", "&&"))
         self.here_only.setChecked(True)
-        self.preview = QLabel()
+        self.preview = label()
         self.preview.setFont(mono_font())
         self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form = QFormLayout()
-        form.addRow("고른 파일", QLabel(rel))
+        form.addRow("고른 파일", label(rel))
         for title, a, b in (("대상", self.every_ext, self.just_file), ("적용 위치", self.everywhere, self.here_only)):
             group = QButtonGroup(self)
             box = QVBoxLayout()
@@ -765,11 +765,12 @@ class HistoryTab(_WorkTab):
         if item is None:
             return
         repo, sha = self.repo, item.data(0, _DATA)  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 커밋에 붙인다
-        name, ok = QInputDialog.getText(self, "태그 붙이기", f"{item.text(4)} 「{item.text(1)}」 에 붙일 태그 이름 (예: v1.0)")
+        name, ok = QInputDialog.getText(self, "태그 붙이기", 
+                                        plain(f"{item.text(4)} 「{item.text(1)}」 에 붙일 태그 이름 (예: v1.0)"))
         if not ok or not name.strip():
             return
         buttons = QMessageBox.StandardButton
-        answer = QMessageBox.question(self, "태그 붙이기", f"태그 {name.strip()} 를 원격(origin)에도 올릴까요?",
+        answer = QMessageBox.question(self, "태그 붙이기", plain(f"태그 {name.strip()} 를 원격(origin)에도 올릴까요?"),
                                       buttons.Yes | buttons.No | buttons.Cancel, buttons.Yes)
         if answer in (buttons.Yes, buttons.No):  # Esc 와 취소는 태그도 붙이지 않는다
             self.add_tag(name, answer == buttons.Yes, repo, sha)
@@ -933,7 +934,7 @@ class BranchTab(_WorkTab):
         if branch is None or branch.current:
             warn(self, "브랜치 병합", "지금 브랜치로 가져올 다른 브랜치를 고르세요.")
             return
-        if QMessageBox.question(self, "브랜치 병합", f"{branch.name} 의 커밋을 지금 브랜치로 병합합니다."
+        if QMessageBox.question(self, "브랜치 병합", plain(f"{branch.name} 의 커밋을 지금 브랜치로 병합합니다.")
                                 ) == QMessageBox.StandardButton.Yes:
             self.merge(repo, branch)
 
@@ -956,7 +957,7 @@ class BranchTab(_WorkTab):
             return
         where = "원격 저장소에서" if branch.remote else "이 컴퓨터에서"
         extra = "\n다른 컴퓨터와 GitHub 에서도 사라집니다." if branch.remote else ""
-        if QMessageBox.question(self, "브랜치 삭제", f"{branch.name} 브랜치를 {where} 지웁니다.{extra}"
+        if QMessageBox.question(self, "브랜치 삭제", plain(f"{branch.name} 브랜치를 {where} 지웁니다.{extra}")
                                 ) == QMessageBox.StandardButton.Yes:
             self.delete(repo=repo, branch=branch)
 
@@ -975,7 +976,7 @@ class BranchTab(_WorkTab):
 
         def done(repo: Path, unmerged: str) -> None:
             if unmerged and QMessageBox.question(
-                    self, "브랜치 삭제", f"{unmerged}\n지우면 그 커밋들을 잃습니다. 그래도 지울까요?"
+                    self, "브랜치 삭제", plain(f"{unmerged}\n지우면 그 커밋들을 잃습니다. 그래도 지울까요?")
                     ) == QMessageBox.StandardButton.Yes:
                 self.delete(True, repo, branch)
         self._work("브랜치 삭제 실패", job, done, repo)
@@ -990,7 +991,7 @@ class BranchTab(_WorkTab):
 def _show_read_failure(state: QLabel, message: str) -> None:
     """읽기 실패를 상태 줄에 적는다. 저절로 다시 읽다가 난 실패일 수 있으므로 창을 띄워 하던 일을 막지 않는다."""
     state.setText("읽기 실패: " + (message.strip().splitlines() or [""])[0])
-    state.setToolTip(message)
+    state.setToolTip(plain(message))
 
 
 class PagesTab(QWidget):
@@ -1005,7 +1006,7 @@ class PagesTab(QWidget):
         self._read: tuple | None = None  # 읽어 온 설정. 고르는 중인 것과 견준다
         self.notice = label(name="notice")
         self.notice.setWordWrap(True)
-        self.repo_label = QLabel()
+        self.repo_label = label()
         self.state_label = QLabel()
         self.url_label = QLabel()
         self.url_label.setOpenExternalLinks(True)
@@ -1118,7 +1119,7 @@ class PagesTab(QWidget):
         self.folder.setEnabled(on and by_branch)
 
     def _apply(self) -> None:
-        slug = self.slug
+        repo, slug = self.repo, self.slug
         if self.enabled.isChecked():
             args = (slug, self.source.currentData(), self.branch.currentText(), self.folder.currentText())
             job = lambda: GH.pages_apply(*args)
@@ -1137,7 +1138,7 @@ class PagesTab(QWidget):
                 self.form.setEnabled(True)
                 self.state_label.setText("적용하지 못했습니다")
             warn(self, f"GitHub Pages: {slug}", message)  # 다른 저장소로 옮겼어도 알린다
-        run_async(job, done, failed)
+        run_async(job, done, failed, target=repo)
 
 
 class ReleaseTab(QWidget):
@@ -1493,7 +1494,7 @@ class ActionsTab(QWidget):
         if r is None:
             return
         what = "실패한 작업만" if failed_only else "모든 작업을"
-        if QMessageBox.question(self, "다시 실행", f"「{r.workflow}」 {r.title}\n{what} 다시 실행할까요?"
+        if QMessageBox.question(self, "다시 실행", plain(f"「{r.workflow}」 {r.title}\n{what} 다시 실행할까요?")
                                 ) == QMessageBox.StandardButton.Yes:
             self.rerun(failed_only)
 
@@ -1685,9 +1686,9 @@ class FileTab(_WorkTab):
         repo, rel = self.repo, self.rel  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 버전으로 되돌린다
         answer = QMessageBox.question(
             self, "파일 되돌리기",
-            f"{self.rel} 파일만 {v.date} 「{v.subject}」 시점의 내용으로 바꿉니다.\n\n"
-            "커밋은 하지 않습니다. 「변경 사항」 탭에서 확인한 뒤 커밋하세요.\n"
-            "이 파일에 커밋하지 않은 변경이 있으면 사라집니다.")
+            plain(f"{self.rel} 파일만 {v.date} 「{v.subject}」 시점의 내용으로 바꿉니다.\n\n"
+                  "커밋은 하지 않습니다. 「변경 사항」 탭에서 확인한 뒤 커밋하세요.\n"
+                  "이 파일에 커밋하지 않은 변경이 있으면 사라집니다."))
         if answer == QMessageBox.StandardButton.Yes:
             self._work("파일 되돌리기", lambda repo: G.restore_file(repo, v.sha, v.path, rel), repo=repo)
 
@@ -1706,8 +1707,6 @@ class RepoPanel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.title = label(name="title")
         self.branch_chip = label(name="chip")
-        for w in (self.title, self.branch_chip):
-            w.setTextFormat(Qt.TextFormat.PlainText)  # 이름에 든 꺾쇠를 서식으로 풀지 않는다
         self.sub = label(name="muted")
         self.busy = label(name="muted")
         self.pull_btn = button("↓  Pull")
@@ -1818,9 +1817,9 @@ class RepoPanel(QWidget):
                 self.reload()
                 if error:  # 앞섬·뒤처짐이 지난번 확인한 값 그대로라는 것을 알린다
                     self.busy.setText("원격 확인 실패")
-                    self.busy.setToolTip(error)
+                    self.busy.setToolTip(plain(error))
 
-        run_async(lambda: S.fetch_error(repo), done, done, target=repo)
+        run_async(lambda: S.fetch_error(repo), done, done, target=repo, reads_only=True)
 
     def _worked(self, repo: Path) -> None:
         """탭의 작업이 끝났다. 그사이 다른 저장소로 옮겼으면 왼쪽 목록의 상태만 새로 읽는다."""
