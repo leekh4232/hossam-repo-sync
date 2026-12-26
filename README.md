@@ -346,6 +346,13 @@ python -m repo_sync
 
 ![새 버전 받는 중](docs/screenshots/20-update-downloading.png)
 
+### 도움말 메뉴
+
+「도움말 → 사용법」(0.25.0 부터)을 누르면 [사용법 매뉴얼](https://hrs.hossam.kr/manual.html)이 기본 브라우저로 열립니다.
+
+- macOS: 화면 맨 위 메뉴 막대의 「도움말」
+- Windows: 프로그램 창 맨 위의 「도움말」
+
 ### 불편한 점 보내기
 
 창 오른쪽 아래의 「불편한 점 보내기」(0.24.0 부터)에서 제목과 내용을 적어 전송하면 이 저장소의 공개 이슈로 등록합니다. 처음 보낼 때 브라우저에서 GitHub 에 로그인하며, 로그인 정보는 운영체제의 자격 증명 저장소에만 보관합니다. 동작 규격은 [docs/feedback-spec.md](docs/feedback-spec.md) 에 있습니다.

@@ -57,6 +57,18 @@ def test_app_icon_files(app):
     assert (assets / "icon.icns").read_bytes()[:4] == b"icns"
 
 
+def test_help_menu_opens_manual(window, monkeypatch):
+    """메뉴 막대의 「도움말 → 사용법」이 매뉴얼 주소를 기본 브라우저로 연다."""
+    from repo_sync.ui import main_window
+    opened = []
+    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    (top,) = window.menuBar().actions()
+    (manual,) = top.menu().actions()
+    assert (top.text(), manual.text()) == ("도움말", "사용법")
+    manual.trigger()
+    assert opened == ["https://hrs.hossam.kr/manual.html"]
+
+
 def bars():
     """화면에 보이는 진행률 막대 전부."""
     from PySide6.QtWidgets import QProgressBar

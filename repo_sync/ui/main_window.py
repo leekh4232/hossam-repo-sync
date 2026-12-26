@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
                                QMenu, QMessageBox, QSizePolicy, QSplitter, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
@@ -35,6 +36,8 @@ from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
 
+MANUAL_URL = "https://hrs.hossam.kr/manual.html"
+
 
 class MainWindow(QMainWindow):
     RETRY_WAIT_MS = 30_000  # 정기작업 전 원격 확인에 실패했을 때 다시 확인하기까지 기다리는 시간
@@ -49,6 +52,7 @@ class MainWindow(QMainWindow):
         self._scan_id = 0
         self.setWindowTitle(f"Hossam Repo Sync {__version__}")
         self.resize(1360, 840)
+        self.menuBar().addMenu("도움말").addAction("사용법", lambda: QDesktopServices.openUrl(QUrl(MANUAL_URL)))
 
         self.home_label = label(name="chip")
         self.home_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

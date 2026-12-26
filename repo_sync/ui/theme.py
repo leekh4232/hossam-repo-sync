@@ -46,6 +46,9 @@ QToolButton#nav:hover {{ background: {hover}; }}
 QToolButton#nav:disabled {{ color: {muted}; }}
 QToolButton#addRepo {{ padding: 3px 8px; font-size: 12px; border-radius: 6px; }}
 
+QMenuBar {{ background: {bg}; padding: 2px 10px; }}
+QMenuBar::item {{ padding: 5px 10px; border-radius: 5px; }}
+QMenuBar::item:selected {{ background: {selection}; color: {text}; }}
 QMenu {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; padding: 5px; }}
 QMenu::item {{ padding: 7px 22px 7px 14px; border-radius: 5px; }}
 QMenu::item:selected {{ background: {selection}; color: {text}; }}
