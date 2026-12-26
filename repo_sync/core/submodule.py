@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .git import NET_TIMEOUT, git, git_run
+from .git import NET_TIMEOUT, git, git_run, is_ancestor, on_remote
 
 
 @dataclass
@@ -70,13 +70,22 @@ def attach_target(sub: Submodule, parent: Path, learn: bool = False) -> tuple[st
 def attach(sub: Submodule, branch: str) -> str | None:
     """가지 없이(분리된 HEAD) 있는 서브모듈을 branch 가지에 올리고 origin 의 같은 가지를 추적하게 한다. 실패하면 까닭.
 
-    가지가 이미 있으면 그 가지로 옮기고, 없으면 지금 커밋에서 새로 만든다. 지금 커밋은 버리지 않는다.
+    가지가 없으면 지금 커밋에서 새로 만들고, 지금 커밋보다 뒤처졌으면 지금 커밋까지 앞으로 옮긴다.
+    가지와 갈라진 지금 커밋이 원격에 없으면, 옮겼을 때 그 커밋을 잃으므로 옮기지 않는다.
     커밋 안 된 변경과 겹쳐 옮길 수 없으면 git 이 거부하고, 그 까닭을 돌려준다.
     """
     remote = f"origin/{branch}"
     if not git_run(sub.dir, "rev-parse", "-q", "--verify", f"refs/remotes/{remote}").ok:
         return f"원격에 {branch} 가지가 없음"
     exists = git_run(sub.dir, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").ok
+    if exists and is_ancestor(sub.dir, f"refs/heads/{branch}", "HEAD"):
+        r = git_run(sub.dir, "branch", "-q", "-f", branch, "HEAD")
+        if not r.ok:
+            return r.message
+    elif exists and not is_ancestor(sub.dir, "HEAD", f"refs/heads/{branch}") and not on_remote(sub.dir):
+        sha = git(sub.dir, "rev-parse", "HEAD").strip()[:7]
+        return (f"올리지 않은 커밋({sha})이 {branch} 가지와 갈라져 있어, 옮기면 그 커밋을 잃으므로 그대로 둠. "
+                f"서브모듈에서 그 커밋에 가지를 만들어 {branch} 가지에 병합한 뒤 다시 하세요")
     r = git_run(sub.dir, "switch", "-q", *([] if exists else ["-c"]), branch)
     if not r.ok:
         return r.message

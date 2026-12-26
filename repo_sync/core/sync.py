@@ -20,7 +20,7 @@ from pathlib import Path
 from . import claude, journal, lock, schedule, submodule
 from .batch import PARALLEL, run_many
 from .git import (LITERAL, TRANSFER_TIMEOUT, GitError, RepoStatus, get_status, git, git_dir, git_run, git_transfer,
-                  head_pushed, in_progress, is_binary, skip_reason)
+                  in_progress, is_binary, on_remote, skip_reason)
 from .proc import run
 from .progress import Transfer, transfer
 
@@ -170,7 +170,7 @@ def commit_all(repo: Path | str, message: str) -> bool:
 #   fetch 는 --no-recurse-submodules 로 한다. submodule.recurse 설정이 켜져 있으면 git 이 서브모듈까지 받으려다
 #   받지 않은 서브모듈 폴더에 파일이 남아 있을 때 fetch 전체를 실패로 끝내기 때문이다. 서브모듈은 여기서 하나씩 받는다.
 # 올릴 때: 안쪽 서브모듈부터 변경을 커밋하고 올릴 커밋을 push 한 뒤에 상위 저장소를 커밋·push 한다.
-#   서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않는다.
+#   서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않는다. 가리키는 서브모듈 커밋이 원격에 없어도 push 하지 않는다.
 
 
 def sub_name(top: Path, folder: Path) -> str:
@@ -344,20 +344,23 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
             continue  # 상위 저장소가 가리키는 커밋보다 뒤처짐: 받기(pull·동기화)에서 맞춘다. 포인터도 commit_all 이 되돌리지 않는다
         commit = message is not None and st.dirty
         if st.branch is None:
-            if not commit and (not push or head_pushed(sub.dir)):
+            if not commit and (not push or on_remote(sub.dir)):
                 continue  # 원격에 있는 커밋을 보고만 있다. 할 일 없음
             _branch, err = submodule.attach_target(sub, repo)
             if err:
                 return SyncResult(top, Outcome.FAILED, f"서브모듈 {name} 가지 연결 실패: {err}", steps)
             st = get_status(sub.dir)
         if push and st.upstream is None:
-            if not commit and head_pushed(sub.dir):
+            if not commit and on_remote(sub.dir):
                 continue
             return SyncResult(top, Outcome.FAILED,
                               f"서브모듈 {name}: 원격 가지를 추적하지 않아 올릴 수 없음. 상위 저장소는 커밋·push 하지 않음", steps)
         if commit and commit_all(sub.dir, message):
             steps.append(f"서브모듈 {name} 커밋")
         if push and _count(sub.dir, "@{u}..HEAD") > 0:
+            stopped = _pointer_blocker(top, sub.dir, steps)
+            if stopped:
+                return stopped
             with transfer(f"{top.name}/{name}", "Push") as t:
                 r = git_transfer(t, sub.dir, "push")
             if not r.ok:
@@ -365,6 +368,33 @@ def _commit_submodules(top: Path, repo: Path, message: str | None, push: bool,
                                   f"서브모듈 {name} push 실패: {r.message} (상위 저장소는 커밋·push 하지 않음)", steps)
             steps.append(f"서브모듈 {name} push")
     return None
+
+
+def _gitlinks(repo: Path, ref: str) -> set[tuple[str, str]]:
+    """그 커밋에 기록된 서브모듈의 (경로, 가리키는 커밋). ref 가 없으면 빈 집합."""
+    out = set()
+    for line in git_run(repo, "ls-tree", "-r", "-z", ref).text.split("\0"):
+        if line.startswith("160000 "):
+            meta, path = line.split("\t", 1)
+            out.add((path, meta.split()[2]))
+    return out
+
+
+def _pointer_blocker(top: Path, repo: Path, steps: list[str]) -> SyncResult | None:
+    """push 할 repo 가 새로 가리키는 서브모듈 커밋이 원격에 없으면 FAILED. 그대로 올리면 다른 컴퓨터가 받지 못한다.
+
+    이 컴퓨터에 없는 커밋은 판단할 수 없어 막지 않는다.
+    """
+    missing = []
+    for path, sha in sorted(_gitlinks(repo, "HEAD") - _gitlinks(repo, "@{u}")):
+        sub = repo / path
+        if ((sub / ".git").exists() and git_run(sub, "cat-file", "-e", f"{sha}^{{commit}}").ok
+                and not on_remote(sub, sha)):
+            missing.append(f"{sub_name(top, sub)}({sha[:7]})")
+    if not missing:
+        return None
+    return SyncResult(top, Outcome.FAILED, f"서브모듈 {', '.join(missing)}: 가리키는 커밋이 서브모듈 원격에 없어 "
+                      "상위 저장소를 push 하지 않음. 서브모듈의 커밋을 먼저 push 하세요", steps)
 
 
 def _merging(repo: Path) -> Path | None:
@@ -485,6 +515,9 @@ def _commit_and_push(repo: Path, message: str | None, steps: list[str]) -> SyncR
     if message is not None and commit_all(repo, message):
         steps.append("커밋")
     if _count(repo, "@{u}..HEAD") > 0:
+        stopped = _pointer_blocker(repo, repo, steps)
+        if stopped:
+            return stopped
         with transfer(repo.name, "Push") as t:
             r = git_transfer(t, repo, "push")
         if not r.ok:
@@ -543,7 +576,8 @@ def push_repo(repo: Path | str) -> SyncResult:
             if st.branch is None:
                 return SyncResult(repo, Outcome.SKIPPED, "분리된 HEAD")
             stopped = (submodule_blocker(repo, repo, secrets=False)
-                       or _commit_submodules(repo, repo, None, True, steps))
+                       or _commit_submodules(repo, repo, None, True, steps)
+                       or _pointer_blocker(repo, repo, steps))
             if stopped:
                 return stopped
             args = [] if st.upstream else ["-u", "origin", st.branch]

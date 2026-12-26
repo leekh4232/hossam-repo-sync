@@ -1,6 +1,7 @@
 import subprocess
 from datetime import datetime
 
+import pytest
 from conftest import commit, g, remote_change, write
 
 from repo_sync.core import git as G
@@ -438,6 +439,88 @@ def test_submodule_push_failure_keeps_parent_unpushed(world):
     assert r.outcome is Outcome.FAILED and r.detail.startswith("서브모듈 lib push 실패")
     assert g(world.remote, "rev-parse", "main") == before
     assert "커밋" not in r.steps
+
+
+def _detached_commit(world, diverged=False):
+    """분리된 HEAD 에서 만든, 올리지 않은 서브모듈 커밋. diverged 면 로컬 main 도 다른 커밋을 가져 갈라진다."""
+    lib = world.mine / "lib"
+    if diverged:
+        commit(lib, "main.txt", "main\n", "on main")
+        g(lib, "checkout", "-q", "--detach", "HEAD^")
+    else:
+        g(lib, "checkout", "-q", "--detach")
+    commit(lib, "work.txt", "work\n", "detached work")
+    g(world.mine, "add", "lib")
+    g(world.mine, "commit", "-q", "-m", "point at detached work")
+    write(world.mine, "f.txt", "f\n")
+    return g(lib, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("action", ["commit_push", "push", "sync"])
+def test_detached_submodule_commit_is_pushed_not_dropped(world, action):
+    """분리된 HEAD 에 만든 서브모듈 커밋은 가지를 그 커밋까지 앞으로 옮겨 함께 올린다."""
+    _add_lib(world)
+    work = _detached_commit(world)
+    assert S.run_action(world.mine, action, MSG).outcome is Outcome.SUCCESS
+    lib = world.mine / "lib"
+    assert (lib / "work.txt").exists() and g(lib, "branch", "--show-current") == "main"
+    assert g(world.lib_remote, "rev-parse", "main") == work == g(world.remote, "rev-parse", "main:lib")
+
+
+@pytest.mark.parametrize("action", ["commit_push", "push", "commit", "sync", "pull"])
+def test_diverged_detached_submodule_commit_is_left_alone(world, action):
+    """가지로 옮기면 어느 가지에도 남지 않을 커밋이 있으면 옮기지 않고 까닭을 알리며, 상위 저장소도 올리지 않는다."""
+    _add_lib(world)
+    work = _detached_commit(world, diverged=True)
+    lib = world.mine / "lib"
+    write(lib, "l.txt", "dirty\n")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.run_action(world.mine, action, MSG)
+    assert r.outcome in (Outcome.FAILED, Outcome.PARTIAL)
+    assert "서브모듈 lib" in r.detail and work[:7] in r.detail and "main" in r.detail
+    assert g(lib, "rev-parse", "HEAD") == work and (lib / "l.txt").read_text() == "dirty\n"
+    assert g(world.remote, "rev-parse", "main") == before
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_parent_is_not_pushed_while_submodule_commit_is_only_local(world, committed):
+    """상위 저장소가 기록한 커밋과 갈라진 서브모듈 커밋은 올리지 못하므로, 그것을 가리키는 상위 저장소도 올리지 않는다."""
+    work = _add_lib(world)
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    lib = world.mine / "lib"
+    g(lib, "pull", "-q")
+    g(world.mine, "commit", "-q", "-a", "-m", "lib2")
+    g(world.mine, "push", "-q")
+    g(lib, "checkout", "-q", "-b", "side", "HEAD^")
+    commit(lib, "l.txt", "side\n", "side")
+    if committed:  # 포인터는 이미 커밋했고, 서브모듈은 그 커밋이 없는 가지를 보고 있음
+        g(world.mine, "commit", "-q", "-a", "-m", "point at side")
+        g(lib, "checkout", "-q", "main")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.push_repo(world.mine) if committed else S.run_action(world.mine, "commit_push", MSG)
+    assert r.outcome is Outcome.FAILED and "서브모듈 lib" in r.detail and "원격에 없" in r.detail
+    assert g(world.remote, "rev-parse", "main") == before
+
+
+def test_submodule_pinned_to_remote_tag_does_not_block_parent(world):
+    """원격의 태그에만 있는 커밋에 고정한 서브모듈은 옮기지 않고, 상위 저장소도 그대로 올린다."""
+    work = _add_lib(world)
+    g(work, "checkout", "-q", "--detach")
+    commit(work, "l.txt", "tagged\n", "tagged")
+    g(work, "tag", "v1")
+    g(work, "push", "-q", "origin", "v1")
+    lib = world.mine / "lib"
+    commit(lib, "main.txt", "main\n", "main moved")
+    g(lib, "push", "-q")
+    g(lib, "fetch", "-q", "--tags")
+    g(lib, "checkout", "-q", "v1")
+    write(world.mine, "f.txt", "f\n")
+    # 처음에는 포인터가 바뀐 커밋을, 다음에는 다른 파일만 바뀐 커밋을 올린다
+    assert S.run_action(world.mine, "commit_push", MSG).outcome is Outcome.SUCCESS
+    write(world.mine, "f.txt", "f2\n")
+    assert S.run_action(world.mine, "commit_push", MSG).outcome is Outcome.SUCCESS
+    assert g(lib, "rev-parse", "HEAD") == g(lib, "rev-parse", "v1") == g(world.remote, "rev-parse", "main:lib")
 
 
 def test_pending_summary_names_repos(world):

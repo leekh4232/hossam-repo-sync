@@ -544,6 +544,21 @@ def head_pushed(repo: Path | str) -> bool:
     return bool(git(repo, "branch", "-r", "--contains", "HEAD").strip())
 
 
+def on_remote(repo: Path | str, sha: str = "HEAD") -> bool:
+    """다른 컴퓨터가 원격에서 받을 수 있는 커밋인지. 원격 가지에 없으면, 이 컴퓨터의 태그 중 원격에도 있는 것에 들었는지 본다."""
+    if not git(repo, "rev-list", "-n", "1", sha, "--not", "--remotes").strip():
+        return True
+    tags = git(repo, "for-each-ref", f"--contains={sha}", "--format=%(objectname)%09%(refname)", "refs/tags").splitlines()
+    if not tags:
+        return False
+    r = git_run(repo, "ls-remote", "--tags", "origin", timeout=NET_TIMEOUT)
+    return r.ok and not set(tags).isdisjoint(r.text.splitlines())
+
+
+def is_ancestor(repo: Path | str, old: str, new: str) -> bool:
+    return git_run(repo, "merge-base", "--is-ancestor", old, new).ok
+
+
 def ensure_amendable(repo: Path | str) -> None:
     if not has_head(repo):
         raise GitError("고칠 커밋이 아직 없습니다")
