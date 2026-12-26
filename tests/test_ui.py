@@ -1197,21 +1197,22 @@ def test_update_dialog_download_failure_keeps_dialog_usable(window, tmp_path, mo
 
 
 def test_check_update_is_quiet_on_start_and_tells_on_manual(window, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QDialog, QMessageBox
     from repo_sync.core import update as U
     from repo_sync.ui import main_window
     said, opened = [], []
     monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: said.append(text))
     monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: said.append(text))
 
-    class FakeDialog:
+    class FakeDialog(QDialog):
         restart = False
 
         def __init__(self, parent, release, current):
+            super().__init__(parent)
             opened.append(release.version)
 
         def exec(self):
-            return 0
+            self.accept()
 
     monkeypatch.setattr(main_window, "UpdateDialog", FakeDialog)
 

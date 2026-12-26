@@ -8,8 +8,8 @@ from conftest import commit, g, register, write
 from test_panel import slow
 from test_ui import app, settle, top, wait, window  # noqa: F401
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from repo_sync.core import create as C
 from repo_sync.core import git as G
@@ -325,6 +325,31 @@ def test_update_waits_for_running_work(app, world, tmp_path, monkeypatch):  # no
     assert len(started) == 1
     settle()
     QApplication.processEvents()
+
+
+def test_update_ends_the_program_under_another_dialog(window, quits, monkeypatch):  # noqa: F811
+    """나-43: 업데이트 창 위에 다른 창이 떠 있어도 받기를 마치면 바로 끝낸다. 업데이트 창은 하나만 띄운다."""
+    from repo_sync.core import update as U
+    seen = []
+
+    def act() -> None:
+        update = QApplication.activeModalWidget()
+        above = QDialog(update)
+
+        def downloaded() -> None:
+            update.restart = True
+            update.accept()
+            seen.extend([list(quits), window._update_checking])
+            above.reject()
+        seen.append(window._update_checking)  # 참인 동안은 자동 확인이 창을 띄우지 않는다
+        QTimer.singleShot(0, downloaded)
+        above.exec()
+
+    QTimer.singleShot(200, act)
+    monkeypatch.setattr(U, "find_update", lambda *_: U.Release("9.9.9", "", "https://example.com"))
+    window.check_update()
+    wait(lambda: len(seen) == 3)
+    assert seen == [True, [1], False] and window._quitting
 
 
 def test_program_ends_while_a_remote_does_not_answer():

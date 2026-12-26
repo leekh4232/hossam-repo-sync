@@ -720,20 +720,25 @@ class MainWindow(QMainWindow):
                   lambda message: self._update_checked(None, manual, message))
 
     def _update_checked(self, release, manual: bool, error: str = "") -> None:
-        self._update_checking = False
         parent = self._dialog_parent()
         if release is None:
+            self._update_checking = False
             if manual and error:
                 QMessageBox.warning(parent, "업데이트 확인", f"새 버전을 확인하지 못했습니다.\n{error}")
             elif manual:
                 QMessageBox.information(parent, "업데이트 확인", f"지금 쓰는 {self.version} 이 가장 새 버전입니다.")
             return
         d = UpdateDialog(parent, release, self.version)
+
+        def finished() -> None:
+            self._update_checking = False  # 창이 떠 있는 동안 자동 확인이 창을 하나 더 띄우지 않게 이제야 푼다
+            if d.restart:
+                # 보조 스크립트가 이 프로그램이 끝나기를 기다리므로, 종료할 때의 정기작업은 건너뛰고 바로 끝낸다.
+                # exec 뒤에 하면 위에 다른 창이 떠 있을 때 그 창이 닫힐 때까지 끝나지 않는다
+                self._quitting = True
+                QApplication.quit()
+        d.finished.connect(finished)
         d.exec()
-        if d.restart:
-            # 보조 스크립트가 이 프로그램이 끝나기를 기다리므로, 종료할 때의 정기작업은 건너뛰고 바로 끝낸다
-            self._quitting = True
-            QApplication.quit()
 
     def show_update_error(self) -> None:
         """지난 업데이트가 실패해 원래 버전으로 다시 열린 경우 그 이유를 알린다."""
