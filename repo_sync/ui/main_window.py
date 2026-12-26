@@ -45,8 +45,12 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.config = R.load()  # 관리 대상: 등록한 저장소와 그룹
         self._config_stamp = settings.stamp()  # 창이 마지막으로 읽거나 쓴 설정 파일
+        self._config_error = ""  # 설정 파일을 읽지 못한 까닭. 다시 읽힐 때까지 관리 대상과 설정을 바꾸지 않는다
+        try:
+            self.config = R.load()  # 관리 대상: 등록한 저장소와 그룹
+        except settings.SettingsError as e:
+            self.config, self._config_error = R.Config(), str(e)
         self.gh_state: tuple[bool, str] | None = None
         self.version = __version__
         self._update_checking = False
@@ -169,20 +173,47 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _show_config(self) -> None:
-        self.home_label.setText(f"관리 대상  {self.config.summary()}")
-        self.home_label.setToolTip(plain(self.config.describe()))
+        unread = "  (설정 파일을 읽지 못함)" if self._config_error else ""
+        self.home_label.setText(f"관리 대상  {self.config.summary()}{unread}")
+        self.home_label.setToolTip(plain(self._config_error or self.config.describe()))
 
     def _targets(self) -> list[Path]:
         """여러 저장소를 함께 바꾸는 작업이 도는 동안 지우지 못하게 할 곳(등록한 저장소)."""
         return list(self.config.repos)
 
-    def _save_config(self) -> None:
-        R.save(self.config)
+    def _save_config(self) -> bool:
+        try:
+            R.save(self.config)
+        except settings.SettingsError as e:
+            warn(self, "관리 대상", str(e))
+            self._config_error = str(e)  # 다음에 파일을 다시 읽어, 저장하지 못한 변경을 화면에서도 되돌린다
+            self._show_config()
+            return False
         self._config_stamp = settings.stamp()
         self._show_config()
+        return True
+
+    def _ready_to_change(self) -> bool:
+        """관리 대상이나 설정을 바꾸기 전에 부른다. 밖에서 바뀐 것을 받아들이고, 파일을 읽지 못하면 알리고 False."""
+        self._reload_config()
+        if self._config_error:
+            warn(self, "설정", self._config_error)
+        return not self._config_error
+
+    def show_settings_error(self, kept: Path | None) -> None:
+        """시작할 때 설정 파일이 깨져 있었거나(kept: 다른 이름으로 남긴 파일) 읽지 못했으면 알린다."""
+        if kept:
+            text = (f"설정 파일의 내용이 깨져 있어 새 설정으로 시작했습니다. 등록한 저장소와 그룹을 다시 등록해야 합니다.\n\n"
+                    f"깨진 파일은 지우지 않고 남겨 두었습니다.\n{kept}\n\n"
+                    "프로그램을 끝낸 뒤 이 파일을 고쳐 이름을 settings.json 으로 되돌리면 예전 목록을 다시 쓸 수 있습니다.")
+        else:
+            text = self._config_error
+        if text:
+            QMessageBox.warning(self if self.isVisible() else None, "설정", text)
 
     def open_manage(self) -> None:
-        self._reload_config()
+        if not self._ready_to_change():
+            return
         dialog = ManageDialog(self, self.config)
         if dialog.exec():
             self.config = dialog.config
@@ -193,7 +224,8 @@ class MainWindow(QMainWindow):
 
     def set_group_member(self, repo: Path, name: str, on: bool) -> None:
         """왼쪽 목록의 오른쪽 클릭 메뉴에서 저장소를 그룹에 넣거나 뺀다. 새 그룹이면 만든다."""
-        self._reload_config()
+        if not self._ready_to_change():
+            return
         if self.config.group(name) is None:
             self.config.groups.append(R.Group(name))
         self.config.set_member(name, repo, on)
@@ -207,6 +239,8 @@ class MainWindow(QMainWindow):
 
     def unregister_repos(self, repos: list[Path]) -> None:
         """저장소들을 관리 대상에서 뺀다. 한 번만 묻고, 폴더와 파일은 그대로 둔다."""
+        if not self._ready_to_change():
+            return
         if len(repos) == 1:
             what = f"「{repos[0].name}」의 등록을 해제해 목록에서 뺍니다.\n폴더: {repos[0]}"
         else:
@@ -223,14 +257,16 @@ class MainWindow(QMainWindow):
 
     def _forget(self, repo: Path) -> None:
         """저장소의 등록을 풀고(그룹 소속도) 목록에서 뺀다. 폴더는 건드리지 않는다."""
-        self._reload_config()
+        if not self._ready_to_change():
+            return
         self.config.unregister(repo)
         self._save_config()
         self.explorer.drop_repo(repo)
 
     def register_folders(self, paths: list[Path]) -> None:
         """왼쪽 목록으로 끌어다 놓거나 「저장소 추가」로 고른 폴더를 저장소로 등록한다."""
-        self._reload_config()
+        if not self._ready_to_change():
+            return
         added, refused = [], []
         for path in paths:
             label = path.name or str(path)
@@ -239,8 +275,7 @@ class MainWindow(QMainWindow):
                 refused.append(f"{label}: {reason}")
             else:
                 added.append(label)
-        if added:
-            self._save_config()
+        if added and self._save_config():
             self.refresh()
             self.statusBar().showMessage(f"저장소 {len(added)}개를 등록했습니다: {', '.join(added)}")
         if refused:
@@ -250,13 +285,25 @@ class MainWindow(QMainWindow):
         """명령줄·AI 도구(MCP)가 설정 파일에 바꿔 둔 등록 저장소와 그룹을 받아들인다. 바뀌었으면 True.
 
         받지 않으면 창이 다음에 저장할 때 그 변경을 덮어쓴다. 그래서 관리 대상을 바꾸기 전과 훑기 전에 부른다.
-        창이 마지막으로 읽거나 쓴 뒤로 파일이 그대로이면 읽지 않는다.
+        창이 마지막으로 읽거나 쓴 뒤로 파일이 그대로이면 읽지 않는다. 읽지 못하면 지금 목록을 그대로 두고,
+        다시 읽힐 때까지 부를 때마다 읽어 본다.
         """
         stamp = settings.stamp()
-        if stamp == self._config_stamp:
+        if stamp == self._config_stamp and not self._config_error:
+            return False
+        try:
+            saved = R.load()
+        except settings.SettingsError as e:
+            self._config_error = str(e)
+            self._show_config()
             return False
         self._config_stamp = stamp
-        saved = R.load()
+        if self._config_error:
+            self._config_error = ""
+            self._show_config()
+            self.automation = schedule.load()
+            SSH.load_saved()
+            self._apply_tray()
         if (saved.repos, saved.groups) == (self.config.repos, self.config.groups):
             return False
         self.config = saved
@@ -648,6 +695,8 @@ class MainWindow(QMainWindow):
         self._feedback.exec()
 
     def open_settings(self) -> None:
+        if not self._ready_to_change():
+            return
         if SettingsDialog(self).exec():
             self.automation = schedule.load()
             self._sync_checked = self._last_remote = datetime.now()
@@ -760,6 +809,8 @@ class MainWindow(QMainWindow):
         self.panel.reload()
 
     def open_ssh(self) -> None:
+        if not self._ready_to_change():
+            return
         SshDialog(self, self.gh_state).exec()
 
     def choose_repos_ssh_key(self, repos: list[Path], choose: bool) -> None:
@@ -798,7 +849,8 @@ class MainWindow(QMainWindow):
 
     def _register_new(self, paths: list[Path]) -> None:
         """받거나 만든 저장소를 등록하고 목록을 새로 고친다."""
-        self._reload_config()
+        if not self._ready_to_change():
+            return
         for path in paths:
             self.config.add_repo(path)
         self._save_config()

@@ -28,6 +28,7 @@ from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
 from ..core.batch import run_many
+from ..core.settings import SettingsError
 from ..core.sync import Outcome
 from .common import (BADGES, BLUE, GRAY, GREEN, ORANGE, RED, BadgeDelegate, TextView, button,
                      is_changing, label, plain, run_async, warn)
@@ -77,6 +78,9 @@ class ConflictDialog(QDialog):
                                            lambda: self._choose("theirs"))
         merged_box, self.manual_btn = pane("결과 (직접 고칠 수 있음)", GREEN, self.merged,
                                            "직접 편집한 결과로 저장", self._save_manual)
+        self.manual_note = label(name="muted")  # 직접 편집을 막은 까닭
+        self.manual_note.setWordWrap(True)
+        merged_box.layout().addWidget(self.manual_note)
         panes = QSplitter(Qt.Orientation.Horizontal)
         for box in (ours_box, theirs_box, merged_box):
             panes.addWidget(box)
@@ -142,12 +146,15 @@ class ConflictDialog(QDialog):
 
     def _show_file(self) -> None:
         file = self._current()
-        editable = False
-        for view, side in ((self.ours, "ours"), (self.theirs, "theirs"), (self.merged, "result")):
-            text, ok = S.decode_for_view(S.read_side(self.work, file, side)) if file else ("", False)
-            view.setPlainText(text)
-            if side == "result":
-                editable = ok
+        for view, side in ((self.ours, "ours"), (self.theirs, "theirs")):
+            view.setPlainText(S.decode_for_view(S.read_side(self.work, file, side)) if file else "")
+        text, blocked = S.manual_text(self.work, file) if file else ("", None)
+        self.merged.setPlainText(text)
+        if not blocked and self.merged.raw_text() != text:
+            blocked = "화면이 그대로 담지 못하는 글자가 있어 직접 편집을 막았습니다. 「내 것 사용」이나 「원격 것 사용」을 고르세요."
+        editable = file is not None and not blocked
+        self.manual_note.setText(blocked or "")
+        self.manual_note.setVisible(bool(blocked))
         self.merged.setReadOnly(not editable)
         self.manual_btn.setEnabled(editable)
         self.ours_btn.setEnabled(file is not None)
@@ -157,14 +164,15 @@ class ConflictDialog(QDialog):
         try:
             fn(self.work, self._current(), *args)
         except G.GitError as e:
-            warn(self, "git 오류", str(e))
+            warn(self, "충돌 해결", str(e))
+            return  # 다시 읽으면 저장하지 못한 직접 편집이 지워진다
         self._reload()
 
     def _choose(self, side: str) -> None:
         self._apply(S.resolve_with, side)
 
     def _save_manual(self) -> None:
-        text = self.merged.toPlainText()
+        text = self.merged.raw_text()
         if "<<<<<<<" in text or ">>>>>>>" in text:
             answer = QMessageBox.question(self, "충돌 표시가 남아 있음",
                                           "결과에 충돌 표시(<<<<<<<, >>>>>>>)가 남아 있습니다. 그대로 저장할까요?")
@@ -193,7 +201,7 @@ class ConflictDialog(QDialog):
             self._reload()
             return
         self.result = result
-        if result.outcome is Outcome.FAILED:
+        if result.outcome is not Outcome.SUCCESS:  # 병합은 마쳤으나 비밀 파일 때문에 push 하지 않은 것도 알린다
             warn(self, "충돌 해결", result.detail)
         self.accept()
 
@@ -640,7 +648,7 @@ class SshDialog(QDialog):
     def _activate(self, path) -> bool:
         try:
             SSH.activate(path)
-        except SSH.SshError as e:
+        except (SSH.SshError, SettingsError) as e:
             warn(self, "SSH 키", str(e))
             return False
         self.status.setText("이제부터 이 프로그램의 pull·push 는 이 키를 씁니다." if path
@@ -1160,7 +1168,11 @@ class SettingsDialog(QDialog):
             except OSError as e:
                 warn(self, "자동 시작", f"자동 시작 설정을 바꾸지 못했습니다.\n{e}")
                 return
-        schedule.save(self.value())
+        try:
+            schedule.save(self.value())
+        except SettingsError as e:
+            warn(self, "환경설정", str(e))
+            return
         self.accept()
 
 
@@ -1595,7 +1607,10 @@ class UpdateDialog(QDialog):
         self.accept()
 
     def _skip(self) -> None:
-        U.skip(self.release.version)
+        try:
+            U.skip(self.release.version)
+        except SettingsError as e:
+            warn(self, "업데이트", str(e))
         self.reject()
 
     def _busy(self, on: bool) -> None:

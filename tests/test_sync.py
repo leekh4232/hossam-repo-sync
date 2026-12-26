@@ -1,6 +1,7 @@
 import subprocess
 from datetime import datetime
 
+import pytest
 from conftest import commit, g, remote_change, write
 
 from repo_sync.core import git as G
@@ -157,6 +158,159 @@ def test_conflict_resolve_manual(world):
     assert g(world.remote, "show", "main:a.txt") == "both"
 
 
+def _byte_conflict(world, base, mine, theirs):
+    """바이트로 준 세 내용으로 k.txt 를 충돌시킨다."""
+    def put(repo, data, msg):
+        (repo / "k.txt").write_bytes(data)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", msg)
+
+    put(world.mine, base, "base")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    put(world.other, theirs, "theirs")
+    g(world.other, "push", "-q")
+    put(world.mine, mine, "mine")
+    assert S.pull_repo(world.mine).conflicts == ["k.txt"]
+    return world.mine / "k.txt"
+
+
+def _drop_markers(text):
+    return "".join(line for line in text.splitlines(True) if not line.startswith(("<<<<<<<", "=======", ">>>>>>>")))
+
+
+@pytest.mark.parametrize("encoding, bom", [("cp949", b""), ("utf-8", b""), ("utf-8", b"\xef\xbb\xbf")])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_manual_resolve_keeps_encoding_bom_and_newlines(world, encoding, bom, newline):
+    def data(*lines):
+        return bom + "".join(line + newline for line in lines).encode(encoding)
+
+    file = _byte_conflict(world, data("첫 줄", "가운데", "끝"), data("첫 줄", "내 것", "끝"), data("첫 줄", "원격 것", "끝"))
+    text, reason = S.manual_text(world.mine, "k.txt")
+    assert reason is None and "첫 줄" in text and "\ufeff" not in text and "\r" not in text
+    S.resolve_manual(world.mine, "k.txt", _drop_markers(text).replace("원격 것", "더한 글"))
+    assert file.read_bytes() == data("첫 줄", "내 것", "더한 글", "끝")
+    assert not S.unmerged_files(world.mine)
+
+
+def test_manual_resolve_keeps_mixed_newlines_of_untouched_lines(world):
+    file = _byte_conflict(world, b"a\r\nb\nc\r\nd\n", b"a\r\nb\nmine\r\nd\n", b"a\r\nb\ntheirs\r\nd\n")
+    text, _reason = S.manual_text(world.mine, "k.txt")
+    S.resolve_manual(world.mine, "k.txt", _drop_markers(text) + "new\n")
+    assert file.read_bytes() == b"a\r\nb\nmine\r\ntheirs\r\nd\nnew\n"
+
+
+def test_manual_resolve_refuses_letters_the_encoding_cannot_hold(world):
+    file = _byte_conflict(world, "가\n".encode("cp949"), "나\n".encode("cp949"), "다\n".encode("cp949"))
+    before = file.read_bytes()
+    with pytest.raises(G.GitError, match="CP949.*😀"):
+        S.resolve_manual(world.mine, "k.txt", "나 😀\n")
+    assert file.read_bytes() == before and S.unmerged_files(world.mine) == ["k.txt"]
+
+
+@pytest.mark.parametrize("mine, theirs", [
+    ("한글 나\n".encode("cp949"), "한글 다\n".encode("utf-8")),  # 한 파일에 두 인코딩이 섞임
+    (b"\xff\xff mine\n", b"\xff\xff theirs\n"),  # 알 수 없는 인코딩
+])
+def test_manual_resolve_is_blocked_when_encoding_is_unsure(world, mine, theirs):
+    file = _byte_conflict(world, b"base\n", mine, theirs)
+    before = file.read_bytes()
+    _text, reason = S.manual_text(world.mine, "k.txt")
+    assert reason and "직접 편집" in reason
+    with pytest.raises(G.GitError, match="직접 편집"):
+        S.resolve_manual(world.mine, "k.txt", "x\n")
+    assert file.read_bytes() == before
+    S.resolve_with(world.mine, "k.txt", "ours")  # 한쪽 것 고르기는 그대로 쓸 수 있고 바이트도 그대로다
+    assert file.read_bytes() == mine
+
+
+def _bracket_conflict(world, theirs):
+    """[id].tsx 만 충돌하고, 글롭으로 풀면 맞는 i.tsx 에는 커밋 안 된 변경이 있는 상태. theirs 가 None 이면 원격에서 지움."""
+    for name in ("[id].tsx", "i.tsx"):
+        write(world.mine, name, "old\n")
+    g(world.mine, "add", "-A")
+    g(world.mine, "commit", "-q", "-m", "brackets")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    if theirs is None:
+        (world.other / "[id].tsx").unlink()
+    else:
+        write(world.other, "[id].tsx", theirs)
+    g(world.other, "commit", "-q", "-a", "-m", "remote edit")
+    g(world.other, "push", "-q")
+    commit(world.mine, "[id].tsx", "mine\n", "my edit")
+    write(world.mine, "i.tsx", "uncommitted\n")
+    assert S.pull_repo(world.mine).conflicts == ["[id].tsx"]
+
+
+def _bracket_neighbor_kept(world):
+    st = G.get_status(world.mine)
+    return ((world.mine / "i.tsx").read_text() == "uncommitted\n" and not st.conflicted
+            and [c.path for c in st.unstaged] == ["i.tsx"])
+
+
+def test_resolve_takes_bracket_names_literally(world):
+    _bracket_conflict(world, "theirs\n")
+    S.resolve_with(world.mine, "[id].tsx", "ours")
+    assert _bracket_neighbor_kept(world)
+    S.resolve_with(world.mine, "[id].tsx", "theirs")
+    assert _bracket_neighbor_kept(world) and (world.mine / "[id].tsx").read_text() == "theirs\n"
+    S.resolve_manual(world.mine, "[id].tsx", "both\n")
+    assert _bracket_neighbor_kept(world)
+
+
+def test_resolve_deleted_side_takes_bracket_names_literally(world):
+    _bracket_conflict(world, None)
+    S.resolve_with(world.mine, "[id].tsx", "theirs")
+    assert not (world.mine / "[id].tsx").exists() and _bracket_neighbor_kept(world)
+
+
+def test_auto_resolve_takes_bracket_names_literally(world):
+    _bracket_conflict(world, "theirs\n")
+    assert S.auto_resolve(world.mine, "text", "ours") == ["[id].tsx"]
+    assert _bracket_neighbor_kept(world)
+
+
+def test_continue_after_conflict_does_not_commit_secret(world):
+    """충돌로 멈춘 동안 생긴 비밀 파일은 마무리할 때도 커밋하지 않는다. 고른 병합까지만 마치고 알린다."""
+    make_conflict(world)
+    S.sync_repo(world.mine, MSG)
+    write(world.mine, ".env", "KEY=1\n")
+    S.resolve_with(world.mine, "a.txt", "ours")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.continue_after_conflict(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and ".env" in r.detail and "pull(충돌 해결)" in r.detail
+    st = G.get_status(world.mine)
+    assert st.in_progress is None and st.untracked == [".env"] and g(world.remote, "rev-parse", "main") == before
+
+
+def test_continue_after_submodule_conflict_checks_secrets_everywhere(world):
+    work = _add_lib(world)
+    commit(work, "l.txt", "theirs\n", "theirs")
+    g(work, "push", "-q")
+    lib = world.mine / "lib"
+    commit(lib, "l.txt", "mine\n", "mine")
+    assert S.sync_repo(world.mine, MSG).outcome is Outcome.CONFLICT
+    write(lib, "key.pem", "x\n")
+    S.resolve_with(lib, "l.txt", "ours")
+    before = g(world.lib_remote, "rev-parse", "main")
+    r = S.continue_after_conflict(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and "서브모듈 lib" in r.detail and "key.pem" in r.detail
+    assert G.get_status(lib).untracked == ["key.pem"] and g(world.lib_remote, "rev-parse", "main") == before
+
+
+def test_secret_unignored_by_pull_is_not_committed(world):
+    """받은 변경이 .gitignore 에서 .env 를 빼도, 이미 검사를 지났다고 그 .env 를 커밋하지 않는다."""
+    commit(world.mine, ".gitignore", ".env\n", "ignore")
+    g(world.mine, "push", "-q")
+    g(world.other, "pull", "-q")
+    write(world.mine, ".env", "KEY=1\n")
+    remote_change(world, ".gitignore", "*.log\n")
+    r = S.sync_repo(world.mine, MSG)
+    assert r.outcome is Outcome.SKIPPED and ".env" in r.detail and r.steps == ["pull"]
+    assert G.get_status(world.mine).untracked == [".env"]
+
+
 def test_conflict_with_uncommitted_change_commits_first_and_can_roll_back(world):
     """커밋 안 된 변경이 원격 변경과 겹치면 먼저 커밋해 충돌로 보여 주고, 취소하면 커밋 전으로 돌아간다."""
     remote_change(world, "a.txt", "theirs\n", "remote edit")
@@ -193,7 +347,7 @@ def test_conflict_delete_vs_modify(world):
     commit(world.mine, "a.txt", "mine\n", "my edit")
     assert S.sync_repo(world.mine, MSG).outcome is Outcome.CONFLICT
     assert S.read_side(world.mine, "a.txt", "theirs") is None
-    assert S.decode_for_view(None)[1] is False
+    assert "삭제됨" in S.decode_for_view(None)
     S.resolve_with(world.mine, "a.txt", "theirs")
     assert not (world.mine / "a.txt").exists()
     assert S.continue_after_conflict(world.mine, MSG).outcome is Outcome.SUCCESS
@@ -301,6 +455,23 @@ def test_pull_fills_empty_submodule_on_branch_at_latest(world):
     assert g(world.other / "lib", "rev-parse", "HEAD") == g(work, "rev-parse", "HEAD")
 
 
+def test_submodule_folder_with_bracket_name(world):
+    """서브모듈 폴더 이름의 [ ] 도 글자 그대로 다룬다. 뒤처진 포인터를 커밋에서 뺄 때 다른 파일이 빠지지 않는다."""
+    work = _add_lib(world)
+    g(world.mine, "mv", "lib", "[ab]")
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    g(world.mine / "[ab]", "pull", "-q")
+    commit(world.mine, "r.txt", "r\n", "move and update lib")
+    g(world.mine, "push", "-q")
+    assert S.pull_repo(world.other).outcome is Outcome.SUCCESS
+    assert (world.other / "[ab]" / "l.txt").read_text() == "2\n"
+    g(world.other / "[ab]", "checkout", "-q", "HEAD^")
+    write(world.other, "a", "a\n")
+    assert S.commit_all(world.other, MSG)
+    assert g(world.other, "show", "--name-only", "--format=").splitlines() == ["a"]
+
+
 def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
     """받지 않은 서브모듈 폴더에 파일이 남아 있으면 지우지 않고, 상위 저장소만 받은 부분 성공으로 알린다.
 
@@ -374,6 +545,88 @@ def test_submodule_push_failure_keeps_parent_unpushed(world):
     assert r.outcome is Outcome.FAILED and r.detail.startswith("서브모듈 lib push 실패")
     assert g(world.remote, "rev-parse", "main") == before
     assert "커밋" not in r.steps
+
+
+def _detached_commit(world, diverged=False):
+    """분리된 HEAD 에서 만든, 올리지 않은 서브모듈 커밋. diverged 면 로컬 main 도 다른 커밋을 가져 갈라진다."""
+    lib = world.mine / "lib"
+    if diverged:
+        commit(lib, "main.txt", "main\n", "on main")
+        g(lib, "checkout", "-q", "--detach", "HEAD^")
+    else:
+        g(lib, "checkout", "-q", "--detach")
+    commit(lib, "work.txt", "work\n", "detached work")
+    g(world.mine, "add", "lib")
+    g(world.mine, "commit", "-q", "-m", "point at detached work")
+    write(world.mine, "f.txt", "f\n")
+    return g(lib, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("action", ["commit_push", "push", "sync"])
+def test_detached_submodule_commit_is_pushed_not_dropped(world, action):
+    """분리된 HEAD 에 만든 서브모듈 커밋은 가지를 그 커밋까지 앞으로 옮겨 함께 올린다."""
+    _add_lib(world)
+    work = _detached_commit(world)
+    assert S.run_action(world.mine, action, MSG).outcome is Outcome.SUCCESS
+    lib = world.mine / "lib"
+    assert (lib / "work.txt").exists() and g(lib, "branch", "--show-current") == "main"
+    assert g(world.lib_remote, "rev-parse", "main") == work == g(world.remote, "rev-parse", "main:lib")
+
+
+@pytest.mark.parametrize("action", ["commit_push", "push", "commit", "sync", "pull"])
+def test_diverged_detached_submodule_commit_is_left_alone(world, action):
+    """가지로 옮기면 어느 가지에도 남지 않을 커밋이 있으면 옮기지 않고 까닭을 알리며, 상위 저장소도 올리지 않는다."""
+    _add_lib(world)
+    work = _detached_commit(world, diverged=True)
+    lib = world.mine / "lib"
+    write(lib, "l.txt", "dirty\n")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.run_action(world.mine, action, MSG)
+    assert r.outcome in (Outcome.FAILED, Outcome.PARTIAL)
+    assert "서브모듈 lib" in r.detail and work[:7] in r.detail and "main" in r.detail
+    assert g(lib, "rev-parse", "HEAD") == work and (lib / "l.txt").read_text() == "dirty\n"
+    assert g(world.remote, "rev-parse", "main") == before
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_parent_is_not_pushed_while_submodule_commit_is_only_local(world, committed):
+    """상위 저장소가 기록한 커밋과 갈라진 서브모듈 커밋은 올리지 못하므로, 그것을 가리키는 상위 저장소도 올리지 않는다."""
+    work = _add_lib(world)
+    commit(work, "l.txt", "2\n", "lib2")
+    g(work, "push", "-q")
+    lib = world.mine / "lib"
+    g(lib, "pull", "-q")
+    g(world.mine, "commit", "-q", "-a", "-m", "lib2")
+    g(world.mine, "push", "-q")
+    g(lib, "checkout", "-q", "-b", "side", "HEAD^")
+    commit(lib, "l.txt", "side\n", "side")
+    if committed:  # 포인터는 이미 커밋했고, 서브모듈은 그 커밋이 없는 가지를 보고 있음
+        g(world.mine, "commit", "-q", "-a", "-m", "point at side")
+        g(lib, "checkout", "-q", "main")
+    before = g(world.remote, "rev-parse", "main")
+    r = S.push_repo(world.mine) if committed else S.run_action(world.mine, "commit_push", MSG)
+    assert r.outcome is Outcome.FAILED and "서브모듈 lib" in r.detail and ("원격에 없" if committed else "갈라져") in r.detail
+    assert g(world.remote, "rev-parse", "main") == before
+
+
+def test_submodule_pinned_to_remote_tag_does_not_block_parent(world):
+    """원격의 태그에만 있는 커밋에 고정한 서브모듈은 옮기지 않고, 상위 저장소도 그대로 올린다."""
+    work = _add_lib(world)
+    g(work, "checkout", "-q", "--detach")
+    commit(work, "l.txt", "tagged\n", "tagged")
+    g(work, "tag", "v1")
+    g(work, "push", "-q", "origin", "v1")
+    lib = world.mine / "lib"
+    commit(lib, "main.txt", "main\n", "main moved")
+    g(lib, "push", "-q")
+    g(lib, "fetch", "-q", "--tags")
+    g(lib, "checkout", "-q", "v1")
+    write(world.mine, "f.txt", "f\n")
+    # 처음에는 포인터가 바뀐 커밋을, 다음에는 다른 파일만 바뀐 커밋을 올린다
+    assert S.run_action(world.mine, "commit_push", MSG).outcome is Outcome.SUCCESS
+    write(world.mine, "f.txt", "f2\n")
+    assert S.run_action(world.mine, "commit_push", MSG).outcome is Outcome.SUCCESS
+    assert g(lib, "rev-parse", "HEAD") == g(lib, "rev-parse", "v1") == g(world.remote, "rev-parse", "main:lib")
 
 
 def test_pending_summary_names_repos(world):

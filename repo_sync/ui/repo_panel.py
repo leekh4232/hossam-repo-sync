@@ -658,7 +658,7 @@ class StashDialog(QDialog):
         self.diff.clear()
         for s in G.stash_list(self.repo):
             item = QListWidgetItem(f"{s.date}  {s.message}")
-            item.setData(_DATA, s.ref)
+            item.setData(_DATA, s.sha)
             self.list.addItem(item)
         self.pop_btn.setEnabled(self.list.count() > 0)
         self.drop_btn.setEnabled(self.list.count() > 0)
@@ -667,19 +667,19 @@ class StashDialog(QDialog):
         else:
             self.diff.setPlainText("보관한 변경이 없습니다.")
 
-    def _ref(self) -> str | None:
+    def _sha(self) -> str | None:
         item = self.list.currentItem()
         return item.data(_DATA) if item else None
 
     def _show(self) -> None:
-        if self._ref():
-            self.diff.setPlainText(G.stash_diff(self.repo, self._ref()))
+        if self._sha():
+            self.diff.setPlainText(G.stash_diff(self.repo, self._sha()))
 
     def pop(self) -> None:
-        if self._ref() is None:
+        if self._sha() is None:
             return
         try:
-            G.stash_pop(self.repo, self._ref())
+            G.stash_pop(self.repo, self._sha())
         except G.GitError as e:
             warn(self, "꺼내기", str(e))
         self._fill()
@@ -690,10 +690,10 @@ class StashDialog(QDialog):
             self.drop()
 
     def drop(self) -> None:
-        if self._ref() is None:
+        if self._sha() is None:
             return
         try:
-            G.stash_drop(self.repo, self._ref())
+            G.stash_drop(self.repo, self._sha())
         except G.GitError as e:
             warn(self, "보관 삭제", str(e))
         self._fill()
@@ -743,6 +743,7 @@ class HistoryTab(_WorkTab):
         self.commits.clear()
         self.files.clear()
         self.diff.clear()
+        self._head = G.head_position(repo)
         self._append(G.log(repo, self.PAGE))
         if self.commits.topLevelItemCount():
             self.commits.setCurrentItem(self.commits.topLevelItem(0))
@@ -817,7 +818,7 @@ class HistoryTab(_WorkTab):
         item = self.commits.currentItem()
         if item is None:
             return
-        chosen = self.repo, item.data(0, _DATA)  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 버전으로 되돌린다
+        chosen = self.repo, item.data(0, _DATA), self._head  # 묻는 사이에 화면이 다시 읽혀도 지금 고른 버전으로 되돌린다
         box = QMessageBox(self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle("저장소 되돌리기")
@@ -837,14 +838,16 @@ class HistoryTab(_WorkTab):
         elif box.clickedButton() is hard:
             self._revert(True, *chosen)
 
-    def _revert(self, hard: bool, repo: Path | None = None, sha: str | None = None) -> None:
-        """저장소를 커밋(빼면 지금 고른 것)의 버전으로 되돌린다."""
+    def _revert(self, hard: bool, repo: Path | None = None, sha: str | None = None,
+                head: tuple[str, str] | None = None) -> None:
+        """저장소를 커밋(빼면 지금 고른 것)의 버전으로 되돌린다. head 는 그것을 고를 때 보이던 브랜치와 커밋이다."""
         item = self.commits.currentItem()
         sha = sha or (item.data(0, _DATA) if item else None)
         if sha is None:
             return
         if hard:
-            self._work("저장소 되돌리기", lambda repo: G.reset_to(repo, sha), repo=repo)
+            seen = head or self._head
+            self._work("저장소 되돌리기", lambda repo: G.reset_to(repo, sha, seen), repo=repo)
             return
 
         def done(repo: Path, made: bool) -> None:

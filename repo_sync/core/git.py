@@ -82,6 +82,10 @@ def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeou
     return r
 
 
+# 경로를 받는 명령 앞에 붙인다. 없으면 git 이 이름의 [ ] * ? 를 글롭으로 풀어 고르지 않은 파일까지 건드린다
+LITERAL = "--literal-pathspecs"
+
+
 def git(repo: Path | str, *args: str, input: bytes | None = None,
         timeout: float = LOCAL_TIMEOUT) -> str:
     r = git_run(repo, *args, input=input, timeout=timeout)
@@ -393,8 +397,8 @@ def commit_diff(repo: Path | str, sha: str, file: str | None = None) -> str:
     tail = ["--", file] if file else []
     parents = _parents(repo, sha)
     if parents:
-        return git(repo, "diff", parents[0], sha, *tail)
-    return git(repo, "show", "--format=", sha, *tail)
+        return git(repo, LITERAL, "diff", parents[0], sha, *tail)
+    return git(repo, LITERAL, "show", "--format=", sha, *tail)
 
 
 @dataclass
@@ -410,7 +414,7 @@ class FileVersion:
 def file_log(repo: Path | str, file: str, limit: int = 300) -> list[FileVersion]:
     """파일 하나가 바뀐 커밋들. 이름이 바뀌기 전의 이력까지 따라간다."""
     fmt = "%x1e" + "%x1f".join(["%H", "%h", "%s", "%an", "%ad"])
-    r = git_run(repo, "log", "--follow", "--name-only", f"--max-count={limit}",
+    r = git_run(repo, LITERAL, "log", "--follow", "--name-only", f"--max-count={limit}",
                 "--date=format:%Y-%m-%d %H:%M", f"--pretty=format:{fmt}", "--", file)
     if not r.ok:
         return []
@@ -457,9 +461,20 @@ def restore_to(repo: Path | str, sha: str) -> bool:
     return True
 
 
-def reset_to(repo: Path | str, sha: str) -> None:
-    """브랜치를 그 커밋으로 옮긴다(reset --hard). 그 뒤의 커밋은 히스토리에서 사라진다."""
+def head_position(repo: Path | str) -> tuple[str, str]:
+    """지금 브랜치(분리된 HEAD 면 빈 글자)와 커밋. 화면을 그린 뒤 다른 곳에서 바뀌었는지 견줄 때 쓴다."""
+    return (git_run(repo, "symbolic-ref", "-q", "HEAD").text.strip(),
+            git_run(repo, "rev-parse", "-q", "--verify", "HEAD").text.strip())
+
+
+def reset_to(repo: Path | str, sha: str, seen: tuple[str, str] | None = None) -> None:
+    """브랜치를 그 커밋으로 옮긴다(reset --hard). 그 뒤의 커밋은 히스토리에서 사라진다.
+
+    seen(화면을 그릴 때의 head_position)을 주면, 그 뒤로 브랜치나 커밋이 바뀌었을 때 옮기지 않는다.
+    """
     _ensure_revertible(repo)
+    if seen is not None and head_position(repo) != seen:
+        raise GitError("그사이 다른 곳에서 브랜치를 바꾸거나 커밋해 되돌리지 않았습니다. 새로 읽은 히스토리를 보고 다시 고르세요.")
     git(repo, "reset", "--hard", "-q", sha)
 
 
@@ -497,7 +512,7 @@ def working_diff(repo: Path | str, file: str, staged: bool, untracked: bool = Fa
             return "(바이너리 파일)"
         return "".join("+" + line for line in data.decode("utf-8", errors="replace").splitlines(True))
     args = ["diff", "--cached"] if staged else ["diff"]
-    return git(repo, *args, "--", file)
+    return git(repo, LITERAL, *args, "--", file)
 
 
 def has_head(repo: Path | str) -> bool:
@@ -506,16 +521,16 @@ def has_head(repo: Path | str) -> bool:
 
 def stage(repo: Path | str, files: list[str]) -> None:
     if files:
-        git(repo, "add", "-A", "--", *files)
+        git(repo, LITERAL, "add", "-A", "--", *files)
 
 
 def unstage(repo: Path | str, files: list[str]) -> None:
     if not files:
         return
     if has_head(repo):
-        git(repo, "reset", "-q", "HEAD", "--", *files)
+        git(repo, LITERAL, "reset", "-q", "HEAD", "--", *files)
     else:
-        git(repo, "rm", "--cached", "-q", "-r", "--", *files)
+        git(repo, LITERAL, "rm", "--cached", "-q", "-r", "--", *files)
 
 
 def commit(repo: Path | str, message: str) -> None:
@@ -530,7 +545,7 @@ def discard(repo: Path | str, changes: list[FileChange]) -> None:
         raise GitError("충돌 파일은 버릴 수 없습니다. 충돌을 먼저 해결하세요.")
     tracked = [c.path for c in changes if c.code != "?"]
     if tracked:
-        git(repo, "checkout", "-q", "--", *tracked)
+        git(repo, LITERAL, "checkout", "-q", "--", *tracked)
     for c in changes:
         if c.code == "?":
             try:
@@ -546,6 +561,21 @@ def last_message(repo: Path | str) -> str:
 def head_pushed(repo: Path | str) -> bool:
     """지금 커밋이 이미 원격 브랜치에 올라가 있는지."""
     return bool(git(repo, "branch", "-r", "--contains", "HEAD").strip())
+
+
+def on_remote(repo: Path | str, sha: str = "HEAD") -> bool:
+    """다른 컴퓨터가 원격에서 받을 수 있는 커밋인지. 원격 가지에 없으면, 이 컴퓨터의 태그 중 원격에도 있는 것에 들었는지 본다."""
+    if not git(repo, "rev-list", "-n", "1", sha, "--not", "--remotes").strip():
+        return True
+    tags = git(repo, "for-each-ref", f"--contains={sha}", "--format=%(objectname)%09%(refname)", "refs/tags").splitlines()
+    if not tags:
+        return False
+    r = git_run(repo, "ls-remote", "--tags", "origin", timeout=NET_TIMEOUT)
+    return r.ok and not set(tags).isdisjoint(r.text.splitlines())
+
+
+def is_ancestor(repo: Path | str, old: str, new: str) -> bool:
+    return git_run(repo, "merge-base", "--is-ancestor", old, new).ok
 
 
 def ensure_amendable(repo: Path | str) -> None:
@@ -569,20 +599,24 @@ def amend(repo: Path | str, message: str) -> None:
 
 @dataclass
 class Stash:
-    ref: str  # stash@{0}
+    sha: str  # 보관마다 다르고 바뀌지 않는다. 순번(stash@{0})은 다른 곳에서 보관을 더하거나 지우면 밀린다
     message: str
     date: str
 
 
 def stash_list(repo: Path | str) -> list[Stash]:
-    r = git_run(repo, "stash", "list", "--date=format:%Y-%m-%d %H:%M", "--format=%gd%x1f%gs%x1f%cd")
+    r = git_run(repo, "stash", "list", "--date=format:%Y-%m-%d %H:%M", "--format=%H%x1f%gs%x1f%cd")
     if not r.ok:
         return []
-    out = []
-    for line in r.text.splitlines():
-        _ref, message, date = line.split("\x1f")
-        out.append(Stash(f"stash@{{{len(out)}}}", message, date))  # --date 를 주면 %gd 가 날짜로 바뀌므로 순번으로 만든다
-    return out
+    return [Stash(*line.split("\x1f")) for line in r.text.splitlines()]
+
+
+def _stash_ref(repo: Path | str, sha: str) -> str:
+    """고른 보관의 지금 순번. 지우기와 꺼내기는 순번으로만 할 수 있어 실행 직전에 다시 찾는다."""
+    for i, s in enumerate(stash_list(repo)):
+        if s.sha == sha:
+            return f"stash@{{{i}}}"
+    raise GitError("고른 보관이 이미 없습니다. 다른 곳에서 꺼냈거나 지웠습니다. 목록을 새로 읽었으니 다시 고르세요.")
 
 
 def stash_save(repo: Path | str, message: str = "") -> None:
@@ -593,9 +627,9 @@ def stash_save(repo: Path | str, message: str = "") -> None:
     git(repo, *args, *(["-m", message.strip()] if message.strip() else []))
 
 
-def stash_pop(repo: Path | str, ref: str) -> None:
+def stash_pop(repo: Path | str, sha: str) -> None:
     """보관한 변경을 다시 꺼낸다. 충돌이 나면 보관한 것은 목록에 남는다."""
-    r = git_run(repo, "stash", "pop", "-q", ref)
+    r = git_run(repo, "stash", "pop", "-q", _stash_ref(repo, sha))
     if r.ok:
         return
     if get_status(repo).conflicted:
@@ -604,14 +638,14 @@ def stash_pop(repo: Path | str, ref: str) -> None:
     raise GitError(r.message)
 
 
-def stash_drop(repo: Path | str, ref: str) -> None:
-    git(repo, "stash", "drop", "-q", ref)
+def stash_drop(repo: Path | str, sha: str) -> None:
+    git(repo, "stash", "drop", "-q", _stash_ref(repo, sha))
 
 
-def stash_diff(repo: Path | str, ref: str) -> str:
-    r = git_run(repo, "stash", "show", "-p", "--include-untracked", ref)
+def stash_diff(repo: Path | str, sha: str) -> str:
+    r = git_run(repo, "stash", "show", "-p", "--include-untracked", sha)
     if not r.ok:  # 오래된 git 은 --include-untracked 를 모른다
-        r = git_run(repo, "stash", "show", "-p", ref)
+        r = git_run(repo, "stash", "show", "-p", sha)
     return r.text if r.ok else r.message
 
 
@@ -626,7 +660,7 @@ def diff_with_working(repo: Path | str, v: FileVersion, target: str) -> str:
     """고른 시점과 지금 작업 폴더의 파일 사이의 차이."""
     if not (Path(repo) / target).is_file():
         raise GitError("지금은 이 파일이 없습니다")
-    return git(repo, "diff", f"{v.sha}:{v.path}", "--", target)
+    return git(repo, LITERAL, "diff", f"{v.sha}:{v.path}", "--", target)
 
 
 # ---------------------------------------------------------------- 브랜치
@@ -637,19 +671,20 @@ class Branch:
     remote: bool
     current: bool
     upstream: str
+    sha: str
     short: str
     subject: str
 
 
 def branches(repo: Path | str) -> list[Branch]:
     fmt = "%1f".join(["%(refname)", "%(refname:short)", "%(HEAD)", "%(upstream:short)",
-                      "%(objectname:short)", "%(subject)"])
+                      "%(objectname)", "%(objectname:short)", "%(subject)"])
     out = []
     for line in git(repo, "for-each-ref", f"--format={fmt}", "refs/heads", "refs/remotes").splitlines():
-        ref, name, head, upstream, short, subject = line.split("\x1f")
+        ref, name, head, upstream, sha, short, subject = line.split("\x1f")
         if ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
             continue
-        out.append(Branch(name, ref.startswith("refs/remotes/"), head == "*", upstream, short, subject))
+        out.append(Branch(name, ref.startswith("refs/remotes/"), head == "*", upstream, sha, short, subject))
     return out
 
 
@@ -678,16 +713,23 @@ def delete_branch(repo: Path | str, branch: Branch, force: bool = False) -> None
     """브랜치를 지운다. 원격 브랜치는 원격 저장소에서 지운다.
 
     병합되지 않은 커밋이 있는 로컬 브랜치는 force 없이는 지우지 않는다(NotMergedError).
+    branch 를 읽은 뒤 다른 곳에서 새 커밋이 붙었으면 그 커밋을 잃지 않게 지우지 않는다.
     """
+    moved = GitError(f"{branch.name} 가 그사이 다른 곳에서 바뀌어(새 커밋이 붙거나 지워짐) 지우지 않았습니다. 새로 고친 뒤 확인하고 다시 지우세요.")
     if branch.remote:
         remote, name = branch.name.split("/", 1)
         with transfer(Path(repo).name, "원격 브랜치 삭제") as t:
-            r = git_transfer(t, repo, "push", remote, "--delete", name)
+            r = git_transfer(t, repo, "push", f"--force-with-lease={name}:{branch.sha}", remote, f":refs/heads/{name}",
+                             env=_ENGLISH)
         if not r.ok:
+            if "stale info" in r.message:
+                raise moved
             raise GitError(r.message)
         return
     if branch.current:
         raise GitError("지금 쓰고 있는 브랜치는 지울 수 없습니다. 다른 브랜치로 전환한 뒤 지우세요.")
+    if git_run(repo, "rev-parse", "-q", "--verify", f"refs/heads/{branch.name}").text.strip() != branch.sha:
+        raise moved
     r = git_run(repo, "branch", "-D" if force else "-d", branch.name, env=_ENGLISH)
     if not r.ok:
         if "not fully merged" in r.message:
@@ -775,7 +817,7 @@ def ignored_tracked_text(files: list[str], total: int, limit: int = 3) -> str:
 
 
 def is_tracked(repo: Path | str, file: str) -> bool:
-    return git_run(repo, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", file).ok
+    return git_run(repo, LITERAL, "ls-files", "--error-unmatch", "--", file).ok
 
 
 def untrack(repo: Path | str, files: list[str]) -> None:
@@ -784,5 +826,5 @@ def untrack(repo: Path | str, files: list[str]) -> None:
     이름에 [ ] * 같은 글자가 있어도 그 이름 그대로 다룬다. 파일이 많아도 명령 줄 길이에 걸리지 않게 이름은 표준 입력으로 넘긴다.
     """
     if files:
-        git(repo, "--literal-pathspecs", "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
+        git(repo, LITERAL, "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul",
             input="\0".join(files).encode())

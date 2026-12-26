@@ -11,6 +11,20 @@ from dataclasses import dataclass
 # Finder 에서 띄운 맥 앱은 PATH 가 /usr/bin:/bin 뿐이라 Homebrew 의 gh·git 을 못 찾는다.
 _MAC_EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"]
 
+# 저장소의 위치나 내용을 다른 저장소의 것으로 바꾸는 환경 변수(git rev-parse --local-env-vars). git 훅 안에서는 git 이
+# 스스로 넣으므로, 물려주면 고른 저장소가 아니라 훅이 도는 저장소에 커밋된다. git -c 로 준 설정(GIT_CONFIG_PARAMETERS,
+# GIT_CONFIG_COUNT)은 위치가 아니라 사용자 설정이고, git 도 서브모듈로 넘어갈 때 남기므로 지우지 않는다.
+_OUTER_REPO_VARS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+    "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+)
+
+
+def forget_outer_repo(env) -> None:
+    for name in _OUTER_REPO_VARS:
+        env.pop(name, None)
+
 
 @dataclass
 class Result:
@@ -33,8 +47,9 @@ class Result:
 
 
 def build_env(extra: dict[str, str | None] | None = None) -> dict[str, str]:
-    """extra 의 값이 None 인 변수는 지운다."""
+    """이 프로그램이 띄우는 명령의 환경. extra 의 값이 None 인 변수는 지운다."""
     env = os.environ.copy()
+    forget_outer_repo(env)
     if sys.platform == "darwin":
         parts = env.get("PATH", "").split(os.pathsep)
         env["PATH"] = os.pathsep.join(parts + [p for p in _MAC_EXTRA_PATHS if p not in parts])

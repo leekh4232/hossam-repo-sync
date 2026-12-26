@@ -34,7 +34,7 @@ class Automation:
 
 
 def load() -> Automation:
-    saved = settings.load().get("automation")
+    saved = settings.peek().get("automation")
     if not isinstance(saved, dict):
         return Automation()
     known = {f.name: f.type for f in fields(Automation)}

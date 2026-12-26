@@ -49,6 +49,36 @@ def test_status_reports_ignored_tracked_files(world, capsys):
                                 "      추적 중인데 무시 규칙에 걸린 파일 25개: f00.tmp, f01.tmp, f02.tmp 외 22개"]
 
 
+@pytest.mark.parametrize("name", ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"])
+def test_outer_repository_environment_is_ignored(world, capsys, monkeypatch, name):
+    """git 훅처럼 다른 저장소를 가리키는 환경 변수가 있는 곳에서 불러도, 시킨 저장소에만 커밋하고 올린다."""
+    register(world.mine)
+    write(world.mine, "new.txt", "n\n")
+    before = g(world.other, "rev-parse", "HEAD"), g(world.other, "status", "--porcelain")
+    git_dir = world.other / ".git"
+    monkeypatch.setenv(name, str({"GIT_WORK_TREE": world.other, "GIT_INDEX_FILE": git_dir / "index",
+                                  "GIT_OBJECT_DIRECTORY": git_dir / "objects"}.get(name, git_dir)))
+    code, _, err = run_cli(capsys, "commit-push", "mine", "-m", "훅에서")
+    monkeypatch.delenv(name)
+    assert code == cli.EXIT_OK, err
+    assert g(world.mine, "show", "--name-only", "--format=%s").split() == ["훅에서", "new.txt"]
+    assert g(world.remote, "log", "-1", "--format=%s", "main") == "훅에서"
+    assert (g(world.other, "rev-parse", "HEAD"), g(world.other, "status", "--porcelain")) == before
+
+
+def test_every_repository_variable_git_knows_is_dropped(monkeypatch):
+    """git 이 저장소에 딸린 것으로 치는 변수를 모두 지운다. git -c 로 준 사용자 설정과 사용자의 ssh·프록시 설정은 남긴다."""
+    import subprocess
+    from repo_sync.core.proc import build_env
+    known = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True).stdout.split()
+    kept = {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "HTTPS_PROXY"}
+    for name in {*known, *kept}:
+        monkeypatch.setenv(name, "x")
+    env = build_env()
+    assert {n for n in {*known, *kept} if n in env} == kept
+    assert build_env({"GIT_INDEX_FILE": "mine"})["GIT_INDEX_FILE"] == "mine"  # 앱이 일부러 준 값은 지킨다
+
+
 def test_actions_need_target_and_use_the_journal(world, capsys):
     register(world.mine)
     write(world.mine, "a.txt", "edit\n")

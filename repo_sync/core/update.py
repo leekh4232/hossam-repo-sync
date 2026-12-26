@@ -153,7 +153,7 @@ def pick_asset(release: Release, platform: str | None = None, arm: bool | None =
 
 
 def skipped() -> str:
-    return str(settings.load().get("update_skipped") or "")
+    return str(settings.peek().get("update_skipped") or "")
 
 
 def skip(version: str) -> None:

@@ -214,7 +214,8 @@ def load() -> Config:
     _migrate(data)
     if data != before:
         settings.save(data)
-    groups = [g for g in (_group(r) for r in data.get("groups") or []) if g is not None]
+    saved = data.get("groups")
+    groups = [g for g in map(_group, saved if isinstance(saved, list) else []) if g is not None]
     return Config(_paths(data.get("repos")), groups)
 
 

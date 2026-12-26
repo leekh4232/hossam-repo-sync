@@ -397,6 +397,97 @@ def test_conflict_dialog_resolve_and_abort(window, world):
     assert g(world.remote, "show", "main:a.txt") == "mine"
 
 
+def test_conflict_dialog_keeps_special_letters_and_edits(window, world, monkeypatch):
+    """직접 편집은 고치지 않은 줄의 특수 공백과 인코딩을 지키고, 저장하지 못하면 고친 글을 화면에 남긴다."""
+    warned = []
+    monkeypatch.setattr(dialogs, "warn", lambda _p, _t, text: warned.append(text))
+    head = "넓은\u00a0공백\u2028줄\r\n"
+    for repo, text in ((world.other, "원격 것\r\n"), (world.mine, "내 것\r\n")):
+        write(repo, "n.txt", head + text)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", "n")
+    g(world.other, "push", "-q")
+    assert S.pull_repo(world.mine).outcome is Outcome.CONFLICT
+    d = dialogs.ConflictDialog(window, world.mine, None, push=False)
+    assert d.manual_btn.isEnabled()
+    cursor = d.merged.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    cursor.insertText("더함\n")
+    monkeypatch.setattr(dialogs.QMessageBox, "question", lambda *a: dialogs.QMessageBox.StandardButton.Yes)
+    d._save_manual()
+    saved = (world.mine / "n.txt").read_bytes()
+    assert saved.startswith(head.encode()) and saved.endswith("더함\r\n".encode()) and b"\r\r" not in saved
+
+    # 저장하지 못한 글은 화면에 그대로 남는다
+    monkeypatch.setattr(S, "resolve_manual", lambda *a: (_ for _ in ()).throw(G.GitError("적을 수 없음")))
+    d.merged.setPlainText("고치던 글")
+    d._save_manual()
+    assert warned == ["적을 수 없음"] and d.merged.toPlainText() == "고치던 글"
+
+
+def test_conflict_dialog_tells_why_manual_edit_is_blocked(window, world):
+    for repo, data in ((world.other, "한글 원격\n".encode()), (world.mine, "한글 내 것\n".encode("cp949"))):
+        (repo / "k.txt").write_bytes(data)
+        g(repo, "add", "-A")
+        g(repo, "commit", "-q", "-m", "k")
+    g(world.other, "push", "-q")
+    assert S.pull_repo(world.mine).outcome is Outcome.CONFLICT
+    d = dialogs.ConflictDialog(window, world.mine, None, push=False)
+    assert "한글 내 것" in d.ours.toPlainText() and "한글 원격" in d.theirs.toPlainText()
+    assert not d.manual_btn.isEnabled() and d.merged.isReadOnly() and "직접 편집" in d.manual_note.text()
+    d._choose("ours")
+    assert (world.mine / "k.txt").read_bytes() == "한글 내 것\n".encode("cp949")
+
+
+def test_window_keeps_list_while_settings_file_is_broken(window, world, monkeypatch):
+    """켜 둔 창은 설정 파일이 깨져도 목록을 지키고 파일을 덮어쓰지 않으며, 파일이 고쳐지면 이어서 쓴다."""
+    from repo_sync.core import settings
+    from repo_sync.ui import main_window
+    warned = []
+    monkeypatch.setattr(main_window, "warn", lambda _p, _t, text: warned.append(text))
+    file = settings.config_dir() / "settings.json"
+    good = file.read_bytes()
+    file.write_bytes(b"{broken")
+    window.automation_tick()
+    assert window.config.repos == [world.mine] and "읽지 못함" in window.home_label.text() and not warned
+    window.register_folders([world.other])
+    window.set_group_member(world.mine, "앱", True)
+    window.unregister_repos([world.mine])
+    window.open_settings()  # 창을 열지 않고 까닭만 알린다
+    window.open_manage()
+    assert len(warned) == 5 and all("settings.json" in w for w in warned)
+    assert file.read_bytes() == b"{broken" and window.config.repos == [world.mine] and not window.config.groups
+    file.write_bytes(good)
+    window.register_folders([world.other])
+    assert len(warned) == 5 and "읽지 못함" not in window.home_label.text()
+    assert window.config.repos == [world.mine, world.other]
+    # 저장하지 못한 변경은 등록했다고 하지 않고, 다음에 파일을 읽어 되돌린다
+    monkeypatch.setattr(settings, "save", lambda _d: (_ for _ in ()).throw(settings.SettingsError("쓰지 못함")))
+    window.set_group_member(world.mine, "앱", True)
+    assert warned[-1] == "쓰지 못함"
+    window._reload_config()
+    assert not window.config.groups
+    wait(lambda: len(window.explorer.statuses) == 2)
+
+
+def test_start_with_broken_settings_tells_where_it_was_kept(app, world, monkeypatch):
+    from repo_sync.core import settings
+    from repo_sync.ui import main_window
+    monkeypatch.setattr(GH, "availability", lambda: (False, "테스트: gh 없음"))
+    shown = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda _p, _t, text: shown.append(text))
+    settings.config_dir().mkdir(parents=True, exist_ok=True)
+    (settings.config_dir() / "settings.json").write_bytes(b"[]")
+    w = MainWindow()  # 옮기지 못해 깨진 채 남았어도 창은 열린다
+    w.show_settings_error(None)
+    kept = settings.set_aside_broken()
+    w.show_settings_error(kept)
+    assert "깨져" in shown[0] and str(kept) in shown[1]
+    wait(lambda: w.gh_state is not None)
+    QThreadPool.globalInstance().waitForDone()
+    w.close()
+
+
 def test_create_dialog_makes_local_repo(window, world):
     d = dialogs.CreateDialog(window, world.home, (False, "gh 없음"))
     assert not d.github.isEnabled() and d.notice.text() == "gh 없음"
@@ -616,6 +707,16 @@ def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):
     tab.stash("나중에")
     settle()
     assert tab.unstaged.count() == 0 and tab.stash_list_btn.text() == "보관 목록 (1)"
+    # 목록을 연 뒤 다른 곳에서 보관이 늘어도 고른 보관만 지운다
+    write(world.mine, "a.txt", "junk\n")
+    tab.stash("버릴 것")
+    settle()
+    d = repo_panel.StashDialog(tab, world.mine)
+    write(world.mine, "a.txt", "outside\n")
+    g(world.mine, "stash", "push", "-q", "-m", "밖에서")
+    d.drop()
+    assert ["밖에서" in d.list.item(0).text(), "나중에" in d.list.item(1).text(), d.list.count()] == [True, True, 2]
+    d.drop()
     d = repo_panel.StashDialog(tab, world.mine)
     assert d.list.count() == 1 and "나중에" in d.list.item(0).text() and "+wip" in d.diff.toPlainText()
     d.pop()
