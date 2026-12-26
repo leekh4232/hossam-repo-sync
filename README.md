@@ -2,8 +2,8 @@
 
 Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관리하고, 한 번에 pull·커밋·push 하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
 
-- 소개 페이지: <https://hrs.hossam.kr>
-- 사용법 매뉴얼: <https://hrs.hossam.kr/manual.html>
+- 소개 페이지: <https://hossam.kr/apps/hossam-repo-sync/>
+- 사용법 매뉴얼: <https://hossam.kr/apps/hossam-repo-sync/manual.html>
 - 내려받기: [최신 릴리스](https://github.com/leekh4232/hossam-repo-sync/releases/latest)
 
 ![주 화면](docs/screenshots/01-main-changes.png)
@@ -348,7 +348,7 @@ python -m repo_sync
 
 ### 도움말 메뉴
 
-「도움말 → 사용법」(0.25.0 부터)을 누르면 [사용법 매뉴얼](https://hrs.hossam.kr/manual.html)이 기본 브라우저로 열립니다.
+「도움말 → 사용법」(0.25.0 부터)을 누르면 [사용법 매뉴얼](https://hossam.kr/apps/hossam-repo-sync/manual.html)이 기본 브라우저로 열립니다.
 
 - macOS: 화면 맨 위 메뉴 막대의 「도움말」
 - Windows: 프로그램 창 맨 위의 「도움말」
@@ -542,7 +542,7 @@ pyinstaller --noconfirm hossam-repo-sync.spec
 - 경로에 대괄호(`[`, `]`)가 들어 있는 폴더에서 빌드하면 실행할 때 `No module named '_pyi_rth_utils'` 오류가 납니다. 대괄호가 없는 경로로 복사해 빌드하세요.
 - GitHub Actions 의 `build` 워크플로가 두 OS 에서 테스트와 빌드를 돌립니다. Actions 화면에서 수동으로 실행할 수 있습니다.
 - 프로그램 아이콘(실행 파일·작업 표시줄·Dock·트레이 공통)은 `repo_sync/assets` 에 있습니다. 그림을 바꾸려면 `tools/make_icon.py` 를 고쳐 맥에서 `python tools/make_icon.py` 를 실행합니다.
-- 소개 페이지는 `docs/index.html` 과 `docs/assets` 에 있습니다. `main` 에 push 하면 GitHub Pages 가 <https://hrs.hossam.kr> 에 올립니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
+- 소개 페이지와 사용법은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-repo-sync/` 에 있습니다. 그 저장소의 `main` 에 push 하면 <https://hossam.kr/apps/hossam-repo-sync/> 에 올라갑니다. 이 저장소의 `docs` 에는 README 그림과 개발 문서만 둡니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
 - `v` 로 시작하는 태그를 push 하면 빌드 결과가 릴리스에 첨부됩니다. 프로그램의 「릴리스」 탭에서 릴리스를 만들어도 태그가 올라가므로 똑같이 첨부됩니다.
 - 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
 

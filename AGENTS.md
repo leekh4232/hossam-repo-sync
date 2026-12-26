@@ -4,10 +4,10 @@
 
 > 앱 수정사항에 대해서 README.md와 앱 소개 웹 페이지, 블로그의 HossamApps 페이지에 내용을 반영할 것.
 
-이 저장소에서 세 곳은 아래와 같음
+고칠 세 곳은 아래와 같음
 
 - README.md: 저장소 맨 위의 `README.md`
-- 앱 소개 웹 페이지: https://hrs.hossam.kr/ , 원본은 이 저장소 `main` 가지의 `docs/` 폴더(GitHub Pages)
+- 앱 소개 웹 페이지: https://hossam.kr/apps/hossam-repo-sync/ , 원본은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-repo-sync/` 폴더(2026-12-26에 이 저장소의 `docs/`에서 옮김)
 - 블로그의 HossamApps 페이지: https://blog.hossam.kr/apps/ , 원본은 `hossam-blog` 저장소 `blog` 가지의 `_data/apps.yml`에 있는 「Hossam Repo Sync」 카드와 카드 그림 `assets/img/apps/hossam-repo-sync.jpg`
 
 ## 시험과 점검
