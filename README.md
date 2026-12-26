@@ -39,7 +39,7 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Repo Sync.app"
 
 ### Scoop으로 설치
 
-윈도우에서 권장하는 방법임. [Scoop](https://scoop.sh/)이 없으면 PowerShell을 관리자 권한이 아닌 보통 창으로 열어 먼저 설치함. 첫 줄은 내 계정에서 설치 스크립트를 실행할 수 있게 하는 설정임
+윈도우에서 권장하는 방법임. [Scoop](https://scoop.sh/)이 없으면 PowerShell을 관리자 권한이 아닌 보통 창으로 열어 먼저 설치함. 첫 줄은 내 계정에서 설치 스크립트를 실행할 수 있게 하는 설정이며, 물으면 `Y`를 입력함
 
 ```powershell
 Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
@@ -60,6 +60,7 @@ scoop install hossam/hossam-repo-sync
 
 - 맥 업데이트: 앱 안의 자동 업데이트
 - 맥 삭제: `brew uninstall --cask hossam-repo-sync`
+- 윈도우에서 앱 끝내기: 창을 닫아도 트레이에 남으므로 트레이 아이콘을 오른쪽 클릭해 「종료」 선택. 켜져 있으면 Scoop의 업데이트와 삭제가 멈춤
 - 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update hossam-repo-sync` 실행. 앱 안의 자동 업데이트도 가능
 - 윈도우 삭제: `scoop uninstall hossam-repo-sync`
 
