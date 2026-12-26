@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hossam-repo-sync"
-version = "0.25.2"
+version = "0.25.3"
 description = "Windows·Mac 공용 git 저장소 관리 GUI (PySide6)"
 readme = "README.md"
 license = "AGPL-3.0-only"

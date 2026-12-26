@@ -26,7 +26,9 @@ Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관�
 
 - macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다. 처음 켤 때 앱 이름이 `Hossam Repo Sync.app` 으로 바뀝니다.
 - Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다. 처음 켤 때 파일 이름이 `Hossam Repo Sync.exe` 로 바뀝니다.
-- ARM용 Windows (Snapdragon PC, Apple Silicon 맥의 가상 컴퓨터): 0.25.3 부터 `hossam-repo-sync-windows-arm64.exe` 를 실행합니다. x64 파일도 실행되지만, 끝날 때 「Failed to remove temporary directory」 창이 뜨고 그 창을 닫을 때까지 명령줄이 끝나지 않을 수 있습니다.
+- ARM용 Windows (Snapdragon PC, Apple Silicon 맥의 가상 컴퓨터): 0.25.3 부터 `hossam-repo-sync-windows-arm64.exe` 를 실행합니다. x64 파일도 실행됩니다.
+  - 속도: Apple Silicon 맥의 Windows 11 가상 컴퓨터에서 `list --json` 을 번갈아 12번씩 돌렸을 때 끝나는 시간의 가운뎃값이 x64 4.7초, ARM64 2.3초였습니다.
+  - 「Failed to remove temporary directory」 경고 창: 같은 비교에서 양쪽 모두 뜨지 않아 효과를 확인하지 못했습니다. 다만 ARM64 파일은 알려진 원인(ARM용 Windows 가 x64 프로그램의 파일을 한동안 잠금)을 피하므로 줄어들 것으로 봅니다. 창이 뜨면 「확인」을 누르면 계속됩니다. 명령줄은 그 창을 닫아야 끝납니다.
 
 > [!WARNING]
 > **macOS 에서 처음 열 때 차단됩니다.** Apple 개발자 서명이 없는 프로그램이라, 브라우저로 내려받은 앱은 「손상되었기 때문에 열 수 없습니다」 또는 「확인되지 않은 개발자」 경고와 함께 열리지 않습니다. 아래 순서로 한 번만 풀어 주면 됩니다.
@@ -340,7 +342,7 @@ python -m repo_sync
   - macOS: zip 을 풀어 지금 앱을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
   - 바꾸다 실패하면 원래 파일로 되돌리고, 다시 열린 프로그램이 실패한 이유를 알려 줍니다.
   - 「지금 업데이트」로 끝날 때는 「프로그램을 종료할 때 실행」으로 켜 둔 정기작업을 하지 않습니다.
-- ARM용 Windows 에서는 0.25.3 부터 업데이트할 때 ARM64 파일을 받습니다. x64 파일로 쓰고 있었어도 컴퓨터를 보고 고릅니다. 0.25.2 이하에서 올릴 때는 x64 파일을 받으므로, ARM64 로 바꾸려면 릴리스에서 ARM64 파일을 한 번 직접 받거나 그다음 업데이트를 기다립니다.
+- ARM용 Windows: 0.25.3 부터는 x64 파일로 쓰고 있어도 컴퓨터를 보고 ARM64 파일을 받습니다. 그 파일이 없는 릴리스에서는 x64 파일을 받습니다. 0.25.2 이하의 업데이트는 x64 파일만 받으므로, 바로 ARM64 로 옮기려면 프로그램을 끝내고 릴리스에서 `hossam-repo-sync-windows-arm64.exe` 를 직접 받아 지금 파일과 바꿉니다.
 - 자동으로 바꾸지 않는 경우: 알림 창에 「릴리스 페이지 열기」 버튼만 나옵니다.
   - 소스로 실행 중일 때 (`python -m repo_sync`)
   - 프로그램이 있는 폴더에 쓸 권한이 없을 때
