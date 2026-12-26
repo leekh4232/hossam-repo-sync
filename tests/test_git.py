@@ -339,6 +339,42 @@ def test_delete_local_and_remote_branch(world):
     assert set(by_name()) == {"main", "origin/main"}
 
 
+def test_reasons_are_recognized_when_git_speaks_another_language(world, monkeypatch):
+    """번역이 든 git 에서도 병합하지 않은 브랜치와 원격에 없는 태그를 알아본다."""
+    real = G.run
+
+    def translated(args, *a, env=None, **kw):
+        r = real(args, *a, env=env, **kw)
+        if not r.ok and (env or {}).get("LANGUAGE") != "en":
+            r.err = "오류: 번역된 글"
+        return r
+    monkeypatch.setattr(G, "run", translated)
+    g(world.mine, "switch", "-q", "-c", "feature")
+    commit(world.mine, "f.txt", "f\n", "feature work")
+    g(world.mine, "switch", "-q", "main")
+    with pytest.raises(G.NotMergedError):
+        G.delete_branch(world.mine, next(b for b in G.branches(world.mine) if b.name == "feature"))
+    g(world.mine, "tag", "v1")
+    G.delete_tag(world.mine, "v1", remote=True)
+    assert G.tags(world.mine) == []
+
+
+def test_reset_push_that_landed_is_not_reported_as_failed(world, monkeypatch):
+    """이력 초기화의 push 가 실패로 끝나도 원격이 받았으면 성공이고, 확인할 수 없으면 그렇다고 알린다. push 는 하지 않는다."""
+    from repo_sync.core import reset
+    from repo_sync.core.proc import Result
+    monkeypatch.setattr(reset, "git_transfer", lambda *_a, **_k: Result(124, b"", "시간 초과"))
+    plan = reset.inspect(world.mine)
+    tip = g(world.mine, "rev-parse", "HEAD")
+    reset._push(world.mine, plan, tip)  # 원격에 이미 같은 커밋이 있다
+    commit(world.mine, "n.txt", "n\n")
+    with pytest.raises(G.GitError, match="^push 실패: 시간 초과$"):
+        reset._push(world.mine, plan, tip)
+    g(world.mine, "remote", "set-url", "origin", str(world.tmp / "없음.git"))
+    with pytest.raises(G.GitError, match="확인하지 못했습니다"):
+        reset._push(world.mine, plan, tip)
+
+
 def test_merge_branch_success_and_conflict(world):
     from repo_sync.core import sync as S
     g(world.mine, "switch", "-q", "-c", "feature")

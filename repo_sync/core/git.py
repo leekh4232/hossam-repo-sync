@@ -23,6 +23,9 @@ _GIT_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
 }
 
+# 결과 글로 까닭을 가리는 명령에 준다. 번역이 든 git 도 영어로 답하고, 글자 인코딩은 바뀌지 않는다
+_ENGLISH = {"LANGUAGE": "en"}
+
 # 훑을 때 들어가지 않는 폴더. 저장소가 있을 곳이 아니고 파일 수만 많다.
 _SCAN_SKIP = {"node_modules", "venv", "__pycache__", "site-packages"}
 
@@ -62,18 +65,19 @@ def _env(repo: Path | str, args: tuple[str, ...]) -> dict[str, str]:
 
 
 def git_run(repo: Path | str, *args: str, input: bytes | None = None,
-            timeout: float = LOCAL_TIMEOUT) -> Result:
+            timeout: float = LOCAL_TIMEOUT, env: dict[str, str] | None = None) -> Result:
     return run(["git", "-c", "core.quotepath=false", *args], cwd=str(repo),
-               input=input, timeout=timeout, env=_env(repo, args))
+               input=input, timeout=timeout, env={**_env(repo, args), **(env or {})})
 
 
-def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeout: float = TRANSFER_TIMEOUT) -> Result:
+def git_transfer(t: Transfer, repo: Path | str, command: str, *args: str, timeout: float = TRANSFER_TIMEOUT,
+                 env: dict[str, str] | None = None) -> Result:
     """원격 전송 명령을 돌리며 진행률을 t 에 알린다. 결과의 오류 글에는 진행률이 섞이지 않는다.
 
     git 은 stderr 가 터미널이 아니면 진행률을 내보내지 않으므로 --progress 를 준다. -q 는 받기 진행률까지 끄므로 쓰지 않는다.
     """
     r = run(["git", "-c", "core.quotepath=false", command, "--progress", *args], cwd=str(repo), timeout=timeout,
-            env={**_env(repo, (command, *args)), "GIT_PROGRESS_DELAY": "0"}, on_err=t.feed)
+            env={**_env(repo, (command, *args)), "GIT_PROGRESS_DELAY": "0", **(env or {})}, on_err=t.feed)
     r.err = clean(r.err)
     return r
 
@@ -684,7 +688,7 @@ def delete_branch(repo: Path | str, branch: Branch, force: bool = False) -> None
         return
     if branch.current:
         raise GitError("지금 쓰고 있는 브랜치는 지울 수 없습니다. 다른 브랜치로 전환한 뒤 지우세요.")
-    r = git_run(repo, "branch", "-D" if force else "-d", branch.name)
+    r = git_run(repo, "branch", "-D" if force else "-d", branch.name, env=_ENGLISH)
     if not r.ok:
         if "not fully merged" in r.message:
             raise NotMergedError(f"{branch.name} 에는 아직 병합되지 않은 커밋이 있습니다.")
@@ -719,7 +723,7 @@ def delete_tag(repo: Path | str, name: str, remote: bool = False) -> None:
     if not remote:
         return
     with transfer(Path(repo).name, "원격 태그 삭제") as t:
-        r = git_transfer(t, repo, "push", "origin", "--delete", f"refs/tags/{name}")
+        r = git_transfer(t, repo, "push", "origin", "--delete", f"refs/tags/{name}", env=_ENGLISH)
     if not r.ok and "remote ref does not exist" not in r.message:
         raise GitError(f"이 컴퓨터에서는 지웠지만 원격에서 지우지 못했습니다: {r.message}")
 

@@ -291,3 +291,21 @@ def test_all_reports_registered_repos_it_could_not_find(world, tmp_path, capsys)
     assert code == cli.EXIT_OK and f"건너뜀  폴더가 없거나 git 저장소가 아님: {gone}" in out
     code, out, _ = run_cli(capsys, "commit", "mine", "--json")
     assert json.loads(out)["not_found"] == []
+
+
+def test_mcp_answers_ping_while_a_tool_is_running(monkeypatch):
+    """오래 걸리는 도구가 도는 동안에도 ping 에 답하고, 입력이 닫혀도 하던 도구의 답까지 보낸다."""
+    import threading
+    pinged, sent = threading.Event(), []
+    monkeypatch.setattr(mcp, "call", lambda _name, _args: pinged.wait(10))
+
+    def send(text):
+        sent.append(json.loads(text))
+        if sent[-1]["id"] == 2:
+            pinged.set()
+        return True
+    monkeypatch.setattr(mcp, "_send", send)
+    lines = [{"id": 1, "method": "tools/call", "params": {"name": "clone"}}, {"id": 2, "method": "ping"}]
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(json.dumps(m) + "\n" for m in lines)))
+    mcp.serve()
+    assert [a["id"] for a in sent] == [2, 1] and sent[1]["result"]["content"][0]["text"] == "true"

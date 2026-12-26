@@ -177,7 +177,14 @@ def _push(repo: Path, plan: Plan, tip: str) -> None:
     with transfer(repo.name, "Push") as t:
         r = git_transfer(t, repo, "push", "--no-recurse-submodules", f"--force-with-lease={ref}:{tip}", "-u", remote,
                          f"refs/heads/{plan.branch}:{ref}")
-    if not r.ok:
+    if r.ok:
+        return
+    # 시간 초과나 끊긴 연결로 실패했어도 원격은 이미 받았을 수 있다. 그때 되돌리면 원격과 어긋난 채 「그대로」라고 알리게 된다
+    now = git_run(repo, "ls-remote", remote, ref, timeout=NET_TIMEOUT)
+    if not now.ok:
+        raise GitError(f"push 실패: {r.message}\n원격에 올라갔는지 확인하지 못했습니다. 원격의 이력이 이미 바뀌었을 수 있으니 "
+                       "연결된 뒤 GitHub 에서 확인하세요.")
+    if now.text.partition("\t")[0] != git(repo, "rev-parse", "HEAD").strip():
         raise GitError(f"push 실패: {r.message}")
 
 

@@ -18,6 +18,8 @@ import itertools
 import json
 import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from . import __version__
 from .tools import TOOLS, ToolError, call
@@ -62,7 +64,6 @@ def replaced() -> bool:
 
 def _preload() -> None:
     """요청을 처리하다 처음 불러오는 모듈을 미리 불러 둔다. 번들이 바뀐 뒤에도 옛 판으로 답할 수 있게 한다."""
-    import concurrent.futures.thread  # noqa: F401  core.sync.check_all 이 처음 부를 때 불러옴
     if sys.platform == "win32":
         import msvcrt  # noqa: F401  core.lock 이 처음 잠글 때 불러옴
     else:
@@ -122,8 +123,13 @@ def _answer(method: str, params: dict) -> dict | None:
     return None
 
 
+_NOT_JSON = object()  # JSON 으로 읽지 못한 줄
+
+
 def _reply(m) -> dict:
     """요청 하나의 답(result 나 error). 형식이 틀린 요청에도 오류로 답하고 서버는 계속 돈다."""
+    if m is _NOT_JSON:
+        return {"error": {"code": -32700, "message": "JSON 이 아님"}}
     if not isinstance(m, dict):
         return {"error": {"code": -32600, "message": "요청이 JSON 객체가 아님"}}
     params = m.get("params") or {}
@@ -150,21 +156,38 @@ def _send(text: str) -> bool:
 
 
 def serve() -> None:
+    """표준 입력이 닫힐 때까지 답한다.
+
+    도구는 작업 스레드 하나에서 받은 순서대로 한다. 클론처럼 오래 걸리는 도구가 도는 동안에도 ping 같은
+    나머지 요청에 바로 답해, AI 도구가 서버가 죽은 것으로 보고 연결을 끊지 않게 한다.
+    """
     _preload()
     pending = os.environ.pop(_PENDING, None)
-    for line in itertools.chain([pending] if pending else [], _lines()):
-        if not line.strip():
-            continue
-        if replaced():
-            _restart(line)
-        out: dict = {"jsonrpc": "2.0", "id": None}
-        try:
-            m = json.loads(line)
-        except ValueError:
-            out["error"] = {"code": -32700, "message": "JSON 이 아님"}
-        else:
+    closed = threading.Event()  # AI 도구가 연결을 닫았다
+    writing = threading.Lock()
+
+    def answer(m) -> None:
+        text = json.dumps({"jsonrpc": "2.0", "id": None} | _reply(m), ensure_ascii=False)
+        with writing:
+            if not _send(text):
+                closed.set()
+
+    with ThreadPoolExecutor(max_workers=1) as tools:
+        for line in itertools.chain([pending] if pending else [], _lines()):
+            if closed.is_set():
+                return
+            if not line.strip():
+                continue
+            if replaced():
+                tools.submit(int).result()  # 하던 도구를 마치고 답한 뒤에 바꾼다
+                _restart(line)
+            try:
+                m = json.loads(line)
+            except ValueError:
+                m = _NOT_JSON
             if isinstance(m, dict) and "id" not in m:
                 continue  # 답하지 않는 알림
-            out |= _reply(m)
-        if not _send(json.dumps(out, ensure_ascii=False)):
-            return
+            if isinstance(m, dict) and m.get("method") == "tools/call":
+                tools.submit(answer, m)
+            else:
+                answer(m)
