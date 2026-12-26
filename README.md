@@ -26,6 +26,7 @@ Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관�
 
 - macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다. 처음 켤 때 앱 이름이 `Hossam Repo Sync.app` 으로 바뀝니다.
 - Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다. 처음 켤 때 파일 이름이 `Hossam Repo Sync.exe` 로 바뀝니다.
+- ARM용 Windows (Snapdragon PC, Apple Silicon 맥의 가상 컴퓨터): 0.25.3 부터 `hossam-repo-sync-windows-arm64.exe` 를 실행합니다. x64 파일도 실행되지만, 끝날 때 「Failed to remove temporary directory」 창이 뜨고 그 창을 닫을 때까지 명령줄이 끝나지 않을 수 있습니다.
 
 > [!WARNING]
 > **macOS 에서 처음 열 때 차단됩니다.** Apple 개발자 서명이 없는 프로그램이라, 브라우저로 내려받은 앱은 「손상되었기 때문에 열 수 없습니다」 또는 「확인되지 않은 개발자」 경고와 함께 열리지 않습니다. 아래 순서로 한 번만 풀어 주면 됩니다.
@@ -58,11 +59,11 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Repo Sync.app"
 0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 0.9.3 부터는 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다. 0.8.0·0.9.2 에서 자동 업데이트로 넘어와도 따로 할 일은 없습니다.
 
 - macOS: `hossam-repo-sync.app` → `Hossam Repo Sync.app`
-- Windows: `hossam-repo-sync.exe`(또는 받은 그대로의 `hossam-repo-sync-windows-x64.exe`) → `Hossam Repo Sync.exe`
+- Windows: `hossam-repo-sync.exe`(또는 받은 그대로의 `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe`) → `Hossam Repo Sync.exe`
 - 이름을 바꾼 뒤 새 이름으로 다시 켜지고, 「컴퓨터를 켤 때 자동 시작」도 새 경로로 다시 등록합니다.
 - 설정과 등록한 저장소 목록, 작업 기록은 이름과 상관없는 폴더에 있어 그대로 이어집니다.
 - 이름을 바꿀 수 없으면(앱이 있는 폴더에 쓸 권한이 없음, 같은 이름의 앱이 이미 있음, macOS 가 격리 표시가 남은 앱을 임시 위치에서 실행한 경우 등) 옛 이름 그대로 실행합니다.
-- 저장소 이름과 릴리스 파일 이름(`hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`)은 그대로입니다. 이전 버전의 자동 업데이트가 이 이름으로 새 버전을 찾기 때문입니다.
+- 저장소 이름과 릴리스 파일 이름(`hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe`)은 그대로입니다. 이전 버전의 자동 업데이트가 이 이름으로 새 버전을 찾기 때문입니다.
 - Windows 에서 작업 표시줄에 고정했거나 바탕 화면에 만든 바로 가기, macOS Dock 에 고정한 앱은 옛 경로를 가리키므로 다시 만들어야 할 수 있습니다.
 - 알려진 점: Windows 에서 이름을 바꿀 때 쓴 작은 보조 스크립트 폴더(`%TEMP%\hossam-repo-sync-rename-…`)가 지워지지 않고 남습니다. 지워도 됩니다.
 
@@ -339,6 +340,7 @@ python -m repo_sync
   - macOS: zip 을 풀어 지금 앱을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
   - 바꾸다 실패하면 원래 파일로 되돌리고, 다시 열린 프로그램이 실패한 이유를 알려 줍니다.
   - 「지금 업데이트」로 끝날 때는 「프로그램을 종료할 때 실행」으로 켜 둔 정기작업을 하지 않습니다.
+- ARM용 Windows 에서는 0.25.3 부터 업데이트할 때 ARM64 파일을 받습니다. x64 파일로 쓰고 있었어도 컴퓨터를 보고 고릅니다. 0.25.2 이하에서 올릴 때는 x64 파일을 받으므로, ARM64 로 바꾸려면 릴리스에서 ARM64 파일을 한 번 직접 받거나 그다음 업데이트를 기다립니다.
 - 자동으로 바꾸지 않는 경우: 알림 창에 「릴리스 페이지 열기」 버튼만 나옵니다.
   - 소스로 실행 중일 때 (`python -m repo_sync`)
   - 프로그램이 있는 폴더에 쓸 권한이 없을 때
@@ -540,11 +542,11 @@ pyinstaller --noconfirm hossam-repo-sync.spec
 
 - macOS 에서는 `dist/hossam-repo-sync.app`, Windows 에서는 `dist/hossam-repo-sync.exe` 가 만들어집니다. 각 OS 의 실행 파일은 그 OS 에서만 만들 수 있습니다.
 - 경로에 대괄호(`[`, `]`)가 들어 있는 폴더에서 빌드하면 실행할 때 `No module named '_pyi_rth_utils'` 오류가 납니다. 대괄호가 없는 경로로 복사해 빌드하세요.
-- GitHub Actions 의 `build` 워크플로가 두 OS 에서 테스트와 빌드를 돌립니다. Actions 화면에서 수동으로 실행할 수 있습니다.
+- GitHub Actions 의 `build` 워크플로가 macOS, Windows(x64), ARM용 Windows 에서 테스트와 빌드를 돌립니다. Actions 화면에서 수동으로 실행할 수 있습니다.
 - 프로그램 아이콘(실행 파일·작업 표시줄·Dock·트레이 공통)은 `repo_sync/assets` 에 있습니다. 그림을 바꾸려면 `tools/make_icon.py` 를 고쳐 맥에서 `python tools/make_icon.py` 를 실행합니다.
 - 소개 페이지와 사용법은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-repo-sync/` 에 있습니다. 그 저장소의 `main` 에 push 하면 <https://hossam.kr/apps/hossam-repo-sync/> 에 올라갑니다. 이 저장소의 `docs` 에는 README 그림과 개발 문서만 둡니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
 - `v` 로 시작하는 태그를 push 하면 빌드 결과가 릴리스에 첨부됩니다. 프로그램의 「릴리스」 탭에서 릴리스를 만들어도 태그가 올라가므로 똑같이 첨부됩니다.
-- 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
+- 자동 업데이트는 릴리스의 태그(`vX.Y.Z`)를 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고, 첨부 파일 이름은 바꾸지 않습니다.
 
 ```sh
 git tag v0.4.0

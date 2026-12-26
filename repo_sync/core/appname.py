@@ -24,7 +24,7 @@ NEW_MAC = "Hossam Repo Sync.app"
 NEW_WIN = "Hossam Repo Sync.exe"
 _OLD_MAC = {"hossam-repo-sync.app"}
 # 릴리스에서 받은 그대로의 이름과, 사용자가 줄여 둔 이름
-_OLD_WIN = {"hossam-repo-sync.exe", "hossam-repo-sync-windows-x64.exe"}
+_OLD_WIN = {"hossam-repo-sync.exe", "hossam-repo-sync-windows-x64.exe", "hossam-repo-sync-windows-arm64.exe"}
 KEEP_FLAG = "--keep-name"  # 윈도우에서 이름을 바꾸지 못해 옛 이름으로 다시 열 때 붙인다
 _KEEP_KEY = "keep_app_name"  # 이름을 바꾸지 못한 실행 파일 경로(윈도우). 그 경로는 다시 시도하지 않는다
 

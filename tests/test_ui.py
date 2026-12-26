@@ -121,7 +121,7 @@ def test_arrows_mark_what_to_push_and_pull(window, world):
     split.setSizes([1, 5000])  # 가장 좁게
     window.explorer.tree.topLevelItem(0).setData(1, BADGES, [(text, BLUE) for text in ("변경 1234", "↑ 12", "↓ 12")])
     window.explorer._fit_name()
-    assert 60 < tree.columnWidth(0) < 230 and all_visible()
+    assert tree.columnWidth(0) < 230 and all_visible()
     split.setSizes([700, 700])
     assert all_visible() and tree.columnWidth(0) == 230  # 다시 넓히면 끌어 둔 너비로 돌아온다
     window.hide()

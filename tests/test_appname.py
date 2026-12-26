@@ -23,7 +23,7 @@ def test_plan_mac_renames_old_bundle(tmp_path):
 
 
 def test_plan_windows_renames_both_old_names(tmp_path):
-    for name in ("hossam-repo-sync.exe", "Hossam-Repo-Sync-Windows-x64.exe"):
+    for name in ("hossam-repo-sync.exe", "Hossam-Repo-Sync-Windows-x64.exe", "hossam-repo-sync-windows-arm64.exe"):
         exe = tmp_path / name
         exe.write_text("")
         assert A.plan(str(exe), True, "win32") == (exe, tmp_path / "Hossam Repo Sync.exe")
