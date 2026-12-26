@@ -316,12 +316,66 @@ def test_stash_save_list_pop_drop(world):
     write(world.mine, "b.txt", "b\n")
     G.stash_save(world.mine)
     found = G.stash_list(world.mine)
-    assert [s.ref for s in found] == ["stash@{0}", "stash@{1}"] and "작업 중" in found[1].message
-    assert "+wip" in G.stash_diff(world.mine, "stash@{1}")
-    G.stash_drop(world.mine, "stash@{0}")
-    G.stash_pop(world.mine, "stash@{0}")
+    assert len(found) == 2 and "작업 중" in found[1].message
+    assert "+wip" in G.stash_diff(world.mine, found[1].sha)
+    G.stash_drop(world.mine, found[0].sha)
+    G.stash_pop(world.mine, found[1].sha)
     assert (world.mine / "a.txt").read_text() == "wip\n" and (world.mine / "new.txt").exists()
     assert G.stash_list(world.mine) == []
+
+
+def test_stash_changed_elsewhere_does_not_hit_another_stash(world):
+    """목록을 읽은 뒤 다른 곳에서 보관이 늘거나 줄어 순번이 밀려도, 고른 보관만 지우고 꺼낸다."""
+    for text in ("first\n", "second\n"):
+        write(world.mine, "a.txt", text)
+        G.stash_save(world.mine, text.strip())
+    second, first = G.stash_list(world.mine)
+    write(world.mine, "a.txt", "outside\n")
+    g(world.mine, "stash", "push", "-q", "-m", "outside")
+    G.stash_drop(world.mine, second.sha)
+    assert [s.message.split(": ")[1] for s in G.stash_list(world.mine)] == ["outside", "first"]
+    for fn in (G.stash_drop, G.stash_pop):  # 이미 없어진 보관이면 다른 것을 건드리지 않고 멈춘다
+        with pytest.raises(G.GitError, match="고른 보관이 이미 없습니다"):
+            fn(world.mine, second.sha)
+    G.stash_pop(world.mine, first.sha)
+    assert (world.mine / "a.txt").read_text() == "first\n"
+    assert [s.message.split(": ")[1] for s in G.stash_list(world.mine)] == ["outside"]
+
+
+def test_reset_to_stops_when_head_moved_elsewhere(world):
+    """화면에 보인 뒤 다른 곳에서 커밋하거나 브랜치를 바꿨으면, 보이지 않은 커밋을 버리지 않고 멈춘다."""
+    first = g(world.mine, "rev-parse", "HEAD")
+    commit(world.mine, "a.txt", "two\n", "second")
+    seen = G.head_position(world.mine)
+    g(world.mine, "switch", "-q", "-c", "other")  # 같은 커밋이라도 브랜치가 다르면 다른 브랜치가 옮겨진다
+    with pytest.raises(G.GitError, match="다른 곳에서"):
+        G.reset_to(world.mine, first, seen)
+    g(world.mine, "switch", "-q", "main")
+    commit(world.mine, "a.txt", "three\n", "outside")
+    with pytest.raises(G.GitError, match="다른 곳에서"):
+        G.reset_to(world.mine, first, seen)
+    assert g(world.mine, "log", "-1", "--format=%s") == "outside"
+    G.reset_to(world.mine, first, G.head_position(world.mine))
+    assert g(world.mine, "rev-parse", "HEAD") == first
+
+
+def test_delete_branch_stops_when_it_moved_elsewhere(world):
+    """화면에 보인 뒤 새 커밋이 붙은 브랜치는 로컬이든 원격이든 지우지 않는다."""
+    g(world.mine, "switch", "-q", "-c", "feature")
+    g(world.mine, "push", "-q", "-u", "origin", "feature")
+    g(world.mine, "switch", "-q", "main")
+    seen = {b.name: b for b in G.branches(world.mine)}
+    g(world.other, "fetch", "-q")
+    g(world.other, "switch", "-q", "feature")
+    commit(world.other, "o.txt", "o\n", "outside")
+    g(world.other, "push", "-q")
+    with pytest.raises(G.GitError, match="다른 곳에서 바뀌어"):
+        G.delete_branch(world.mine, seen["origin/feature"])
+    assert g(world.remote, "log", "-1", "--format=%s", "feature") == "outside"
+    g(world.mine, "fetch", "-q", "origin", "feature:feature")
+    with pytest.raises(G.GitError, match="다른 곳에서 바뀌어"):
+        G.delete_branch(world.mine, seen["feature"], force=True)
+    assert g(world.mine, "log", "-1", "--format=%s", "feature") == "outside"
 
 
 def test_stash_pop_conflict_keeps_stash_and_blocks_auto_commit(world):
@@ -330,7 +384,7 @@ def test_stash_pop_conflict_keeps_stash_and_blocks_auto_commit(world):
     G.stash_save(world.mine)
     commit(world.mine, "a.txt", "other\n", "다른 수정")
     with pytest.raises(G.GitError, match="충돌"):
-        G.stash_pop(world.mine, "stash@{0}")
+        G.stash_pop(world.mine, G.stash_list(world.mine)[0].sha)
     st = G.get_status(world.mine)
     assert st.conflicted == ["a.txt"] and len(G.stash_list(world.mine)) == 1
     # 충돌 표시가 든 파일이 자동 커밋으로 올라가지 않는다

@@ -607,7 +607,7 @@ class StashDialog(QDialog):
         self.diff.clear()
         for s in G.stash_list(self.repo):
             item = QListWidgetItem(f"{s.date}  {s.message}")
-            item.setData(_DATA, s.ref)
+            item.setData(_DATA, s.sha)
             self.list.addItem(item)
         self.pop_btn.setEnabled(self.list.count() > 0)
         self.drop_btn.setEnabled(self.list.count() > 0)
@@ -616,19 +616,19 @@ class StashDialog(QDialog):
         else:
             self.diff.setPlainText("보관한 변경이 없습니다.")
 
-    def _ref(self) -> str | None:
+    def _sha(self) -> str | None:
         item = self.list.currentItem()
         return item.data(_DATA) if item else None
 
     def _show(self) -> None:
-        if self._ref():
-            self.diff.setPlainText(G.stash_diff(self.repo, self._ref()))
+        if self._sha():
+            self.diff.setPlainText(G.stash_diff(self.repo, self._sha()))
 
     def pop(self) -> None:
-        if self._ref() is None:
+        if self._sha() is None:
             return
         try:
-            G.stash_pop(self.repo, self._ref())
+            G.stash_pop(self.repo, self._sha())
         except G.GitError as e:
             warn(self, "꺼내기", str(e))
         self._fill()
@@ -639,10 +639,10 @@ class StashDialog(QDialog):
             self.drop()
 
     def drop(self) -> None:
-        if self._ref() is None:
+        if self._sha() is None:
             return
         try:
-            G.stash_drop(self.repo, self._ref())
+            G.stash_drop(self.repo, self._sha())
         except G.GitError as e:
             warn(self, "보관 삭제", str(e))
         self._fill()
@@ -694,6 +694,7 @@ class HistoryTab(QWidget):
         self.commits.clear()
         self.files.clear()
         self.diff.clear()
+        self._head = G.head_position(repo)
         self._append(G.log(repo, self.PAGE))
         if self.commits.topLevelItemCount():
             self.commits.setCurrentItem(self.commits.topLevelItem(0))
@@ -800,7 +801,7 @@ class HistoryTab(QWidget):
         sha = item.data(0, _DATA)
         try:
             if hard:
-                G.reset_to(self.repo, sha)
+                G.reset_to(self.repo, sha, self._head)
             elif not G.restore_to(self.repo, sha):
                 warn(self, "저장소 되돌리기", "이미 그 버전과 내용이 같아 되돌릴 것이 없습니다.")
         except G.GitError as e:

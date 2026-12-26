@@ -594,6 +594,15 @@ def test_discard_stash_and_amend_in_changes_tab(window, world, monkeypatch):
     write(world.mine, "a.txt", "wip\n")
     tab.stash("나중에")
     assert tab.unstaged.count() == 0 and tab.stash_list_btn.text() == "보관 목록 (1)"
+    # 목록을 연 뒤 다른 곳에서 보관이 늘어도 고른 보관만 지운다
+    write(world.mine, "a.txt", "junk\n")
+    tab.stash("버릴 것")
+    d = repo_panel.StashDialog(tab, world.mine)
+    write(world.mine, "a.txt", "outside\n")
+    g(world.mine, "stash", "push", "-q", "-m", "밖에서")
+    d.drop()
+    assert ["밖에서" in d.list.item(0).text(), "나중에" in d.list.item(1).text(), d.list.count()] == [True, True, 2]
+    d.drop()
     d = repo_panel.StashDialog(tab, world.mine)
     assert d.list.count() == 1 and "나중에" in d.list.item(0).text() and "+wip" in d.diff.toPlainText()
     d.pop()
