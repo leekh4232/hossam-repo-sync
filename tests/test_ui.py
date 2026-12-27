@@ -48,6 +48,7 @@ def window(app, world, monkeypatch):
     wait(lambda: len(w.explorer.statuses) == 1 and w.gh_state is not None)
     settle()  # 시작할 때의 원격 확인이 남아 있으면 삭제 같은 작업을 거절한다
     yield w
+    w._timer.stop()  # 닫은 창이 남아, 만든 지 10분 뒤에 다른 시험의 저장소를 fetch 하지 않게 한다
     QThreadPool.globalInstance().waitForDone()
     w.close()
 
@@ -485,6 +486,7 @@ def test_start_with_broken_settings_tells_where_it_was_kept(app, world, monkeypa
     w.show_settings_error(kept)
     assert "깨져" in shown[0] and str(kept) in shown[1]
     wait(lambda: w.gh_state is not None)
+    w._timer.stop()
     QThreadPool.globalInstance().waitForDone()
     w.close()
 
