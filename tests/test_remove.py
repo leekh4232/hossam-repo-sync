@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit, g, register, registered, write
+from conftest import add_lib, commit, g, register, registered, write
 
 from repo_sync import cli, tools
 from repo_sync.core import journal
@@ -78,7 +78,7 @@ def test_only_real_repo_folders_can_be_deleted(world):
 # ---------------------------------------------------------------- 이 컴퓨터에만 있는 것
 
 def test_inspect_clean_repo(world):
-    info = R.inspect(world.mine)
+    info = R.inspect(world.mine, [])
     assert info.slug is None and info.local_only() == []
 
 
@@ -93,7 +93,7 @@ def test_inspect_lists_what_only_this_computer_has(world):
     commit(world.mine, "m.txt", "m\n")
     write(world.mine, "new.txt", "n\n")
     g(world.mine, "worktree", "add", "-q", str(world.tmp / "wt"), "-b", "side", "origin/main")
-    info = R.inspect(world.mine)
+    info = R.inspect(world.mine, [])
     assert info.slug == SLUG  # 폴더 이름이 아니라 원격 주소에서 정한다
     assert info.local_only() == ["커밋하지 않은 변경 1개", "push 하지 않은 커밋 3개 (feature, main)",
                                  "임시 보관(stash) 1개", "연결된 worktree 1개 (저장소를 지우면 쓸 수 없게 됨)"]
@@ -102,16 +102,78 @@ def test_inspect_lists_what_only_this_computer_has(world):
 def test_inspect_counts_detached_commits_and_empty_repo(world):
     g(world.mine, "switch", "-q", "--detach")
     commit(world.mine, "d.txt", "d\n")
-    assert R.inspect(world.mine).local_only() == ["push 하지 않은 커밋 1개"]
+    assert R.inspect(world.mine, []).local_only() == ["push 하지 않은 커밋 1개"]
     empty = world.home / "empty"
     empty.mkdir()
     g(empty, "init", "-q")
-    assert R.inspect(empty).local_only() == []
+    assert R.inspect(empty, []).local_only() == []
 
 
 def test_inspect_says_so_when_unreadable(world):
     (world.mine / ".git" / "HEAD").write_text("깨짐", encoding="utf-8")
-    assert "읽지 못" in R.inspect(world.mine).local_only()[0]
+    assert "읽지 못" in R.inspect(world.mine, []).local_only()[0]
+
+
+def test_inspect_lists_ignored_files_and_folders(world):
+    """통째로 무시하는 폴더는 하나로 세고, 다시 만들 수 있는 폴더는 뒤에, 운영체제가 만드는 파일은 빼고 보인다."""
+    commit(world.mine, ".gitignore", ".env\nnode_modules/\nzdata/\n.DS_Store\n")
+    g(world.mine, "push", "-q")
+    write(world.mine, ".DS_Store", "x")
+    assert R.inspect(world.mine, []).local_only() == []
+    write(world.mine, ".env", "KEY=1\n")
+    for name in ("node_modules/a/1.js", "node_modules/b/2.js", "zdata/local.db"):
+        write(world.mine, name, "x\n")
+    assert R.inspect(world.mine, []).local_only() == ["Git 이 무시하는 파일·폴더 3개 (.env, zdata/, node_modules/)"]
+
+
+def test_inspect_lists_what_only_a_submodule_has(world):
+    add_lib(world)
+    lib = world.mine / "lib"
+    assert R.inspect(world.mine, []).local_only() == []
+    write(lib, "l.txt", "보관\n")
+    g(lib, "stash", "push", "-q")
+    assert R.inspect(world.mine, []).local_only() == ["서브모듈 lib: 임시 보관(stash) 1개"]
+    commit(lib, "only-here.txt", "1\n")
+    lines = R.inspect(world.mine, []).local_only()
+    assert lines[-1] == "서브모듈 lib: push 하지 않은 커밋 1개 (main), 임시 보관(stash) 1개"
+    # 작업 폴더에서 치워도 .git 안의 저장소에 남아 있는 것
+    g(world.mine, "submodule", "deinit", "-q", "-f", "lib")
+    assert R.inspect(world.mine, []).local_only() == [
+        "작업 폴더에 없는 서브모듈 lib: push 하지 않은 커밋 1개 (main), 임시 보관(stash) 1개"]
+
+
+def test_inspect_lists_repositories_inside(world):
+    """안에 든 저장소는 등록했으면 경로와 함께, 아니면 이름으로 보이고, 상위 저장소의 변경으로 또 세지 않는다."""
+    inner, loose = world.mine / "inner", world.mine / "loose"
+    for r in (inner, loose):
+        g(world.tmp, "clone", "-q", str(world.remote), str(r))
+    commit(inner, "i.txt", "i\n")
+    g(world.mine, "worktree", "add", "-q", "--detach", str(world.mine / "wt"))
+    write(world.mine / "wt", "w.txt", "w\n")
+    assert R.inspect(world.mine, [inner]).local_only() == [
+        "연결된 worktree 1개 (저장소를 지우면 쓸 수 없게 됨)",
+        f"함께 지워지는 등록 저장소 {inner}: push 하지 않은 커밋 1개 (main)",
+        "안에 든 worktree wt: 커밋하지 않은 변경 1개",
+        "안에 든 저장소 loose: 이 컴퓨터에만 있는 것 없음"]
+
+
+def test_inspect_lists_what_is_easy_to_miss(world):
+    """브랜치 없는 worktree 와 태그에만 있는 커밋, 변경을 숨긴 파일, 직접 넣은 훅."""
+    wt = world.tmp / "wt"
+    g(world.mine, "worktree", "add", "-q", "--detach", str(wt))
+    commit(wt, "w.txt", "w\n")
+    g(world.mine, "switch", "-q", "--detach")
+    commit(world.mine, "t.txt", "t\n")
+    g(world.mine, "tag", "keep")
+    g(world.mine, "switch", "-q", "main")
+    g(world.mine, "update-index", "--skip-worktree", "a.txt")
+    write(world.mine, "a.txt", "숨긴 변경\n")
+    write(world.mine, ".git/hooks/pre-commit", "#!/bin/sh\n")
+    write(world.mine, ".git/hooks/pre-push", "#!/bin/sh\ngit lfs pre-push\n")
+    assert R.inspect(world.mine, []).local_only() == [
+        "변경을 숨긴 파일 1개 (a.txt. 바뀌었는지는 확인하지 않음)", "push 하지 않은 커밋 1개",
+        "태그에만 있는 커밋 1개 (push 했는지는 알 수 없음)", "연결된 worktree 1개 (저장소를 지우면 쓸 수 없게 됨)",
+        "이 저장소에만 있는 Git 훅 1개 (pre-commit)"]
 
 
 # ---------------------------------------------------------------- 삭제
@@ -289,6 +351,22 @@ def test_delete_folder_tool_skips_what_the_window_would_not_delete(world, trash)
         tools.call("delete_folder", {"repos": [str(gone)], "confirm": True})
     assert "워크트리" in tools.call("delete_folder", {"repos": ["wt"]})["targets"][0]["blocked"]
     assert inner.exists() and worktree.exists() and len(registered()) == 4 and not list(trash.iterdir())
+
+
+def test_delete_folder_tool_takes_registered_repos_inside(world, trash):
+    """안에 든 등록 저장소를 미리 알리고, 그쪽이 작업 중이면 지우지 않으며, 지우면 그 등록도 푼다."""
+    inner = world.mine / "inner"
+    g(world.tmp, "clone", "-q", str(world.remote), str(inner))
+    commit(inner, "i.txt", "i\n")
+    register(world.mine, inner, world.other)
+    detail = tools.call("delete_folder", {"repos": ["mine"]})["targets"][0]["detail"]
+    assert detail[1:] == [f"함께 지워지는 등록 저장소 {inner.resolve()}: push 하지 않은 커밋 1개 (main)"]
+    with repo_lock(inner):
+        busy = tools.call("delete_folder", {"repos": ["mine"], "confirm": True})["results"][0]
+    assert busy["outcome"] == "skipped" and world.mine.exists() and len(registered()) == 3
+    done = tools.call("delete_folder", {"repos": ["mine"], "confirm": True})["results"][0]
+    assert done["outcome"] == "success" and str(inner) in done["detail"]
+    assert registered() == [world.other.resolve()] and (trash / "mine" / "inner" / "i.txt").exists()
 
 
 def test_delete_folder_command(world, trash, capsys):

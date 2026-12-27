@@ -2,7 +2,7 @@ import subprocess
 from datetime import datetime
 
 import pytest
-from conftest import commit, g, remote_change, write
+from conftest import add_lib, commit, g, remote_change, write
 
 from repo_sync.core import git as G
 from repo_sync.core import sync as S
@@ -285,7 +285,7 @@ def test_continue_after_conflict_does_not_commit_secret(world):
 
 
 def test_continue_after_submodule_conflict_checks_secrets_everywhere(world):
-    work = _add_lib(world)
+    work = add_lib(world)
     commit(work, "l.txt", "theirs\n", "theirs")
     g(work, "push", "-q")
     lib = world.mine / "lib"
@@ -424,24 +424,9 @@ def test_check_counts_submodule_work(world):
     assert S.check_repo(world.mine).state == "clean"
 
 
-def _add_lib(world):
-    """원격(bare) lib.git 을 mine 의 서브모듈 lib 로 넣고 올린다. lib 에 커밋하는 다른 컴퓨터 역할 폴더를 돌려준다."""
-    remote = world.tmp / "lib.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
-    work = world.tmp / "libwork"
-    g(world.tmp, "clone", "-q", str(remote), str(work))
-    commit(work, "l.txt", "1\n", "lib1")
-    g(work, "push", "-q", "-u", "origin", "main")
-    g(world.mine, "submodule", "add", "-q", str(remote), "lib")
-    g(world.mine, "commit", "-q", "-m", "add lib")
-    g(world.mine, "push", "-q")
-    world.lib_remote = remote
-    return work
-
-
 def test_pull_fills_empty_submodule_on_branch_at_latest(world):
     """다른 컴퓨터가 서브모듈이 든 커밋을 받으면 빈 폴더를 채우고, 가지(main)에 올려 원격 최신까지 받는다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     g(world.other, "pull", "-q")  # git 만으로 받으면 lib 은 빈 폴더
     assert not any((world.other / "lib").iterdir())
     commit(work, "l.txt", "2\n", "lib2")
@@ -457,7 +442,7 @@ def test_pull_fills_empty_submodule_on_branch_at_latest(world):
 
 def test_submodule_folder_with_bracket_name(world):
     """서브모듈 폴더 이름의 [ ] 도 글자 그대로 다룬다. 뒤처진 포인터를 커밋에서 뺄 때 다른 파일이 빠지지 않는다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     g(world.mine, "mv", "lib", "[ab]")
     commit(work, "l.txt", "2\n", "lib2")
     g(work, "push", "-q")
@@ -477,7 +462,7 @@ def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
 
     submodule.recurse 가 켜져 있어도 상위 저장소의 fetch 는 실패하지 않는다(hossam-blog 의 _slidev-themes 사례).
     """
-    _add_lib(world)
+    add_lib(world)
     g(world.other, "pull", "-q")
     g(world.other, "config", "submodule.recurse", "true")
     write(world.other / "lib", "theme/.DS_Store", "x\n")
@@ -495,7 +480,7 @@ def test_pull_does_not_touch_leftover_files_in_submodule_folder(world):
 
 def test_pull_clears_only_os_junk_from_submodule_folder(world):
     """받지 않은 서브모듈 폴더에 OS 부산물과 빈 폴더만 남았으면 지우고 받으며, 지운 사실을 결과 글에 남긴다."""
-    _add_lib(world)
+    add_lib(world)
     g(world.other, "pull", "-q")
     g(world.other, "config", "submodule.recurse", "true")
     write(world.other / "lib", ".DS_Store", "x\n")
@@ -511,7 +496,7 @@ def test_pull_clears_only_os_junk_from_submodule_folder(world):
 
 def test_pull_keeps_local_changes_in_submodule(world):
     """서브모듈의 커밋 안 된 변경이 받을 변경과 겹치면 덮어쓰지 않고 그 서브모듈만 건너뛰어 부분 성공으로 알린다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     g(world.other, "pull", "-q")
     assert S.pull_repo(world.other).outcome is Outcome.SUCCESS
     commit(work, "l.txt", "2\n", "lib2")
@@ -524,7 +509,7 @@ def test_pull_keeps_local_changes_in_submodule(world):
 
 def test_sync_pushes_submodule_before_parent(world):
     """서브모듈 안의 변경은 서브모듈 저장소에 커밋·push 한 뒤 상위 저장소의 포인터를 커밋·push 한다."""
-    _add_lib(world)
+    add_lib(world)
     write(world.mine / "lib", "l.txt", "mine\n")
     r = S.sync_repo(world.mine, MSG)
     assert r.outcome is Outcome.SUCCESS
@@ -537,7 +522,7 @@ def test_sync_pushes_submodule_before_parent(world):
 
 def test_submodule_push_failure_keeps_parent_unpushed(world):
     """서브모듈 push 가 실패하면 상위 저장소는 커밋·push 하지 않고 실패로 알린다."""
-    _add_lib(world)
+    add_lib(world)
     g(world.mine / "lib", "remote", "set-url", "--push", "origin", str(world.tmp / "nowhere.git"))
     write(world.mine / "lib", "l.txt", "mine\n")
     before = g(world.remote, "rev-parse", "main")
@@ -565,7 +550,7 @@ def _detached_commit(world, diverged=False):
 @pytest.mark.parametrize("action", ["commit_push", "push", "sync"])
 def test_detached_submodule_commit_is_pushed_not_dropped(world, action):
     """분리된 HEAD 에 만든 서브모듈 커밋은 가지를 그 커밋까지 앞으로 옮겨 함께 올린다."""
-    _add_lib(world)
+    add_lib(world)
     work = _detached_commit(world)
     assert S.run_action(world.mine, action, MSG).outcome is Outcome.SUCCESS
     lib = world.mine / "lib"
@@ -576,7 +561,7 @@ def test_detached_submodule_commit_is_pushed_not_dropped(world, action):
 @pytest.mark.parametrize("action", ["commit_push", "push", "commit", "sync", "pull"])
 def test_diverged_detached_submodule_commit_is_left_alone(world, action):
     """가지로 옮기면 어느 가지에도 남지 않을 커밋이 있으면 옮기지 않고 까닭을 알리며, 상위 저장소도 올리지 않는다."""
-    _add_lib(world)
+    add_lib(world)
     work = _detached_commit(world, diverged=True)
     lib = world.mine / "lib"
     write(lib, "l.txt", "dirty\n")
@@ -591,7 +576,7 @@ def test_diverged_detached_submodule_commit_is_left_alone(world, action):
 @pytest.mark.parametrize("committed", [False, True])
 def test_parent_is_not_pushed_while_submodule_commit_is_only_local(world, committed):
     """상위 저장소가 기록한 커밋과 갈라진 서브모듈 커밋은 올리지 못하므로, 그것을 가리키는 상위 저장소도 올리지 않는다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     commit(work, "l.txt", "2\n", "lib2")
     g(work, "push", "-q")
     lib = world.mine / "lib"
@@ -611,7 +596,7 @@ def test_parent_is_not_pushed_while_submodule_commit_is_only_local(world, commit
 
 def test_submodule_pinned_to_remote_tag_does_not_block_parent(world):
     """원격의 태그에만 있는 커밋에 고정한 서브모듈은 옮기지 않고, 상위 저장소도 그대로 올린다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     g(work, "checkout", "-q", "--detach")
     commit(work, "l.txt", "tagged\n", "tagged")
     g(work, "tag", "v1")
@@ -804,7 +789,7 @@ def test_run_action_skips_repo_locked_elsewhere(world):
 
 def test_commit_only_reaches_a_submodule_that_diverged(world):
     """기록된 커밋을 고쳐 쓴(amend) 서브모듈도 커밋만 할 때는 새 변경을 커밋한다."""
-    _add_lib(world)
+    add_lib(world)
     lib = world.mine / "lib"
     g(lib, "commit", "-q", "--amend", "-m", "lib1 고침")
     write(lib, "new.txt", "n\n")
@@ -817,7 +802,7 @@ def test_commit_only_reaches_a_submodule_that_diverged(world):
 
 def test_pointer_to_a_commit_not_fetched_yet_is_not_turned_back(world):
     """상위 저장소만 git 으로 받아 서브모듈에 아직 없는 커밋을 가리킬 때, 옛 커밋을 가리키게 되돌려 커밋하지 않는다."""
-    work = _add_lib(world)
+    work = add_lib(world)
     g(world.other, "-c", "submodule.recurse=true", "pull", "-q")
     g(world.other, "submodule", "update", "-q", "--init")
     commit(work, "l.txt", "2\n", "lib2")
@@ -834,7 +819,7 @@ def test_pointer_to_a_commit_not_fetched_yet_is_not_turned_back(world):
 
 def test_repo_key_is_tried_for_its_submodules(world, monkeypatch, tmp_path):
     """앱 전체 키로 받지 못하면 상위 저장소에 지정한 키로 받고, 그 키를 서브모듈에도 적는다."""
-    _add_lib(world)
+    add_lib(world)
     g(world.other, "pull", "-q")
     key = G.ssh_command(tmp_path / "id_repo")
     g(world.other, "config", "core.sshCommand", key)

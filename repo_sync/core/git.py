@@ -239,7 +239,7 @@ class RepoStatus:
         return len({c.path for c in self.staged + self.unstaged} | set(self.conflicted))
 
 
-_IN_PROGRESS_LABEL = {
+IN_PROGRESS_LABEL = {
     "merge": "병합 진행 중",
     "rebase": "리베이스 진행 중",
     "cherry-pick": "체리픽 진행 중",
@@ -333,7 +333,7 @@ def get_status(repo: Path | str) -> RepoStatus:
 def skip_reason(st: RepoStatus) -> str | None:
     """일괄 동기화에서 이 저장소를 건너뛸 이유. 없으면 None."""
     if st.in_progress:
-        return _IN_PROGRESS_LABEL[st.in_progress]
+        return IN_PROGRESS_LABEL[st.in_progress]
     if st.conflicted:  # 병합 중이 아닌 충돌(임시 보관을 꺼내다 난 충돌 등). 충돌 표시째 커밋되지 않게 한다
         return "충돌 파일 있음"
     if st.branch is None:
@@ -351,7 +351,7 @@ def status_text(st: RepoStatus) -> str:
     if st.conflicted:
         parts.append(f"충돌 {len(st.conflicted)}")
     elif st.in_progress:
-        parts.append(_IN_PROGRESS_LABEL[st.in_progress])
+        parts.append(IN_PROGRESS_LABEL[st.in_progress])
     if st.change_count and not st.conflicted:
         parts.append(f"변경 {st.change_count}")
     if st.ahead:
@@ -471,7 +471,7 @@ def _ensure_revertible(repo: Path | str) -> None:
     if st.error:
         raise GitError(st.error)
     if st.in_progress:
-        raise GitError(f"{_IN_PROGRESS_LABEL[st.in_progress]}이라 되돌릴 수 없습니다")
+        raise GitError(f"{IN_PROGRESS_LABEL[st.in_progress]}이라 되돌릴 수 없습니다")
     if st.dirty:
         raise GitError("커밋하지 않은 변경이 있어 되돌릴 수 없습니다. 먼저 커밋하거나 변경을 정리하세요.")
 
@@ -544,8 +544,9 @@ def working_diff(repo: Path | str, file: str, staged: bool, untracked: bool = Fa
     return git(repo, LITERAL, *args, "--", file)
 
 
-def has_head(repo: Path | str) -> bool:
-    return git_run(repo, "rev-parse", "--verify", "-q", "HEAD").ok
+def has_head(repo: Path | str, *options: str) -> bool:
+    """커밋이 있는지. options 는 git 명령 앞에 붙일 옵션(--git-dir 등)."""
+    return git_run(repo, *options, "rev-parse", "--verify", "-q", "HEAD").ok
 
 
 def _git_files(repo: Path | str, files: list[str], *args: str) -> None:

@@ -34,6 +34,11 @@ def same(a: Path, b: Path) -> bool:
         return False  # 하나라도 폴더가 없으면 글자로만 견준다
 
 
+def holds(outer: Path, inner: Path) -> bool:
+    """inner 가 outer 폴더 안에 있는지. 같은 폴더면 거짓."""
+    return any(same(outer, p) for p in real(inner).parents)
+
+
 def has_git(repo: Path) -> bool:
     """폴더에 .git 이 있는지. 권한이 없어 볼 수 없으면 있는 것으로 보아, 말없이 빠지지 않고 그 저장소의 실패로 알려지게 한다."""
     try:
@@ -147,6 +152,10 @@ class Config:
             if has_git(repo) and not any(same(repo, r) for r in out):
                 out.append(repo)
         return out
+
+    def inside(self, repo: Path) -> list[Path]:
+        """repo 폴더 안에 든 다른 등록 저장소. 폴더를 지우면 함께 없어진다."""
+        return [r for r in self.repos if holds(repo, r)]
 
     def missing(self) -> list[Path]:
         """폴더가 없어(지웠거나 옮겼거나 외장 디스크를 뺐거나) managed() 가 건너뛰는 저장소.

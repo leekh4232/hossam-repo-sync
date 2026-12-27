@@ -1009,7 +1009,7 @@ class MainWindow(QMainWindow):
     def delete_repos(self, repos: list[Path]) -> None:
         """저장소 폴더들을 휴지통으로 보낸다. 고른 것 전체를 보여 주고 한 번만 묻고, 고르면 GitHub 저장소도 지운다.
 
-        폴더가 이미 없는 저장소는 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 등록도 푼다.
+        폴더가 이미 없는 저장소는 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 안에 든 저장소까지 등록도 푼다.
         """
         for repo in [r for r in repos if not r.exists()]:
             self._forget(repo)
@@ -1017,18 +1017,21 @@ class MainWindow(QMainWindow):
         repos = [r for r in repos if r.exists()]
         if not repos:
             return
-        if self._refuse_busy("폴더 삭제", repos):
+        inside = {r: self.config.inside(r) for r in repos}
+        touched = list(dict.fromkeys([*repos, *(i for inner in inside.values() for i in inner)]))
+        if self._refuse_busy(remove.ACTION, touched):
             return
-        infos = {r: remove.inspect(r) for r in repos}
+        infos = {r: remove.inspect(r, inside[r]) for r in repos}
         answer = self._ask_delete(infos)
-        if answer is None or self._refuse_busy("폴더 삭제", repos):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
+        if answer is None or self._refuse_busy(remove.ACTION, touched):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
             return
 
         def finished(result: S.SyncResult) -> None:
-            journal.record("폴더 삭제", result)
+            journal.record(remove.ACTION, result)
             if not result.path.exists():
-                self._forget(result.path)
-        self._run_alone("폴더 삭제", repos, lambda r: remove.delete(r, infos[r].slug if answer else None), finished)
+                for repo in (result.path, *inside[result.path]):
+                    self._forget(repo)
+        self._run_alone(remove.ACTION, repos, lambda r: remove.delete(r, infos[r].slug if answer else None), finished)
 
     def reset_histories(self, repos: list[Path]) -> None:
         """저장소들의 커밋 이력을 초기화한다. 고른 것 전체를 보여 주고 한 번만 묻는다."""

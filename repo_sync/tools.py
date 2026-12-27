@@ -153,7 +153,7 @@ def reset_history(config: R.Config, names: list[str], confirm: bool = False) -> 
 
 
 def delete_folder(config: R.Config, names: list[str], confirm: bool = False) -> dict:
-    """저장소 하나의 폴더를 휴지통으로 옮기고 등록을 푼다. 창의 「아니요, 폴더만 삭제」와 같다(core.remove).
+    """저장소 하나의 폴더를 휴지통으로 옮기고, 그 저장소와 안에 든 저장소의 등록을 푼다. 창의 「아니요, 폴더만 삭제」와 같다(core.remove).
 
     confirm 이 참이 아니면 아무것도 바꾸지 않고 무엇이 사라지는지만 돌려준다.
     """
@@ -162,19 +162,24 @@ def delete_folder(config: R.Config, names: list[str], confirm: bool = False) -> 
     repo = _find_one(config.repos, names[0])
     if not repo.exists():
         raise ToolError(f"폴더가 없음: {repo}. 등록만 풀려면 unregister 를 씀")
+    inside = config.inside(repo)
     if not confirm:
         blocked = None if remove.can_delete(repo) else remove.NOT_DELETABLE
-        lost = [f"삭제할 수 없음: {blocked}"] if blocked else remove.inspect(repo).local_only()
+        lost = [f"삭제할 수 없음: {blocked}"] if blocked else remove.inspect(repo, inside).local_only()
         return {"action": "delete_folder", "executed": False, "warning": remove.WARNING,
                 "targets": [{"name": repo.name, "path": str(repo), "blocked": blocked,
-                             "detail": [f"폴더: {repo}", *(lost or ["이 컴퓨터에만 있는 변경·커밋·stash·worktree: 없음"])]}]}
-    result = remove.delete_folder(repo, [r for r in config.repos if r in repo.parents])
+                             "detail": [f"폴더: {repo}", *(lost or ["이 컴퓨터에만 있는 것: 없음"])]}]}
+    result = remove.delete_folder(repo, [*inside, *(r for r in config.repos if R.holds(r, repo))])
     if not repo.exists():
         try:
             with R.edit() as saved:
-                saved.unregister(repo)
+                for r in (repo, *inside):
+                    saved.unregister(r)
         except SettingsError as e:
             result = S.SyncResult(repo, S.Outcome.FAILED, f"{result.detail}. 등록은 풀지 못함: {e}")
+        else:
+            if inside:
+                result.detail += f" · 안에 든 저장소의 등록도 풂: {', '.join(map(str, inside))}"
     return {"action": "delete_folder", "executed": True, **_results([result])}
 
 
@@ -353,10 +358,10 @@ TOOLS = {t["name"]: t for t in (
           required=("repos",), destructiveHint=True),
     _tool("delete_folder", "등록한 저장소 하나의 폴더를 운영체제 휴지통으로 옮기고 등록을 풂(창의 「폴더 삭제」에서 폴더만 지울 때와 같음). "
           "원격(GitHub) 저장소는 지우지 않음. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓰고, 다른 저장소로 넓히거나 정리·오류 해결을 위해 스스로 쓰지 않음. "
-          "먼저 confirm 없이 불러 폴더 경로와 사라질 것(커밋하지 않은 변경, 모든 브랜치의 push 하지 않은 커밋, stash, 연결된 worktree)을 "
+          "먼저 confirm 없이 불러 폴더 경로와 사라질 것(커밋하지 않은 변경, push 하지 않은 커밋, stash, 연결된 worktree, .env 처럼 Git 이 무시하는 파일·폴더, 서브모듈과 안에 든 다른 저장소의 것)을 빠짐없이 "
           "사용자에게 보여 주고, 사용자가 확인한 뒤에만 confirm: true 로 다시 부름. "
-          "한 번에 저장소 하나만 받고 그룹·전체는 받지 않음. 이름이 겹치면 거절하므로 절대 경로로 다시 부름. "
-          "다른 곳(Hossam Repo Sync 창 등)에서 작업 중이거나 워크트리·서브모듈이면 건너뜀(skipped). "
+          "폴더 안에 다른 등록 저장소가 있으면 함께 지워지고 그 등록도 풀리므로, detail 에 나온 경로를 꼭 알림. 한 번에 저장소 하나만 받고 그룹·전체는 받지 않음. 이름이 겹치면 거절하므로 절대 경로로 다시 부름. "
+          "이 저장소나 안에 든 등록 저장소를 다른 곳(Hossam Repo Sync 창 등)에서 작업 중이거나 워크트리·서브모듈이면 건너뜀(skipped). "
           "휴지통으로 옮기지 못하면 영구 삭제하지 않고 폴더와 등록을 그대로 둔 채 failed 를 돌려줌. detail 을 사용자에게 그대로 전함",
           {"repos": {**_repos("폴더를 지울 저장소. 하나만 줌"), "minItems": 1, "maxItems": 1}, "confirm": _CONFIRM},
           required=("repos",), destructiveHint=True, openWorldHint=False),

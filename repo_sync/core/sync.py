@@ -34,7 +34,7 @@ _SECRET_FOUND = "비밀 파일로 보이는 새 파일이 있어 자동 커밋�
 _SECRET_ALLOWED = [".env.example", ".env.sample", ".env.template"]
 
 # 운영체제가 폴더에 저절로 만드는 파일. 받지 않은 서브모듈 폴더에 이것과 빈 폴더만 남았으면 지우고 받는다
-_OS_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}
+OS_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}
 _JUNK_STEP = "OS 부산물"  # 부산물을 지운 단계 글에 들어가는 말. pull 결과 글에 그 단계를 옮겨 적을 때 찾는다
 
 
@@ -252,7 +252,7 @@ def _init_submodule(top: Path, parent: Path, sub: submodule.Submodule, name: str
                     steps: list[str]) -> SyncResult | None:
     """받지 않은 서브모듈을 받는다. 폴더에 파일이 남아 있으면 git 이 받지 못한다.
 
-    남은 것이 OS 부산물(_OS_JUNK)과 빈 폴더뿐이면 그것만 지우고 받는다. 다른 파일이 하나라도 있으면 아무것도 지우지 않고 알린다.
+    남은 것이 OS 부산물(OS_JUNK)과 빈 폴더뿐이면 그것만 지우고 받는다. 다른 파일이 하나라도 있으면 아무것도 지우지 않고 알린다.
     """
     if sub.initialized:
         return None
@@ -284,7 +284,7 @@ def _clear_os_junk(folder: Path) -> int:
         return 0
     entries = list(folder.rglob("*"))
     files = [p for p in entries if p.is_symlink() or not p.is_dir()]  # 바로가기(심볼릭 링크)는 부산물이 아니다
-    if not entries or any(p.name not in _OS_JUNK for p in files):
+    if not entries or any(p.name not in OS_JUNK for p in files):
         return 0
     try:
         for f in files:

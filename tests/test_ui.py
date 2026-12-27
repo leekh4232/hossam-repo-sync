@@ -2,7 +2,7 @@
 import time
 
 import pytest
-from conftest import commit, g, register, remote_change, write
+from conftest import commit, g, register, registered, remote_change, write
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QThreadPool, Qt  # noqa: E402
@@ -1528,6 +1528,31 @@ def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypa
     assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
     go.set()
     wait(lambda: not window._auto_syncing)
+
+
+def test_delete_takes_registered_repo_inside(window, world, deletable, monkeypatch):
+    """안에 든 등록 저장소도 물음 창에 보이고, 작업 중이면 거절하며, 지우면 함께 목록에서 빠진다."""
+    import threading
+    inner = world.mine / "inner"
+    g(world.home, "clone", "-q", str(world.remote), str(inner))
+    register(inner)
+    window.refresh()
+    wait(lambda: len(window.explorer.statuses) == 2)
+    settle()
+    go = threading.Event()
+    monkeypatch.setattr(S, "run_action", lambda *_a, **_k: (go.wait(10), S.SyncResult(inner, Outcome.SUCCESS, "끝"))[1])
+    window.run_action([inner], "pull")
+    window.delete_repos([world.mine])
+    assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
+    go.set()
+    settle()
+    deletable.clear()
+    seen = []
+    _box(lambda box: (seen.append(box.informativeText()), _key(Qt.Key.Key_Return)(box)))
+    window.delete_repos([world.mine])
+    wait(lambda: not window.explorer.statuses)
+    assert f"함께 지워지는 등록 저장소 {inner}" in seen[0]
+    assert deletable == [("trash", world.mine)] and not registered()
 
 
 def test_nothing_starts_while_deleting(window, world, deletable, monkeypatch):

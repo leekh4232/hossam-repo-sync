@@ -82,3 +82,18 @@ def registered():
 def remote_change(w, name, text, msg="remote change"):
     commit(w.other, name, text, msg)
     g(w.other, "push", "-q")
+
+
+def add_lib(world):
+    """원격(bare) lib.git 을 mine 의 서브모듈 lib 로 넣고 올린다. lib 에 커밋하는 다른 컴퓨터 역할 폴더를 돌려준다."""
+    remote = world.tmp / "lib.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    work = world.tmp / "libwork"
+    g(world.tmp, "clone", "-q", str(remote), str(work))
+    commit(work, "l.txt", "1\n", "lib1")
+    g(work, "push", "-q", "-u", "origin", "main")
+    g(world.mine, "submodule", "add", "-q", str(remote), "lib")
+    g(world.mine, "commit", "-q", "-m", "add lib")
+    g(world.mine, "push", "-q")
+    world.lib_remote = remote
+    return work

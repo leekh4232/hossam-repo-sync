@@ -22,7 +22,7 @@ AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·p
 - `unregister` 는 `repos`(이름이나 경로)를 관리 대상과 그룹에서 뺍니다. 폴더와 파일, 원격 저장소는 지우지 않습니다. 하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않습니다.
 - `clone` 은 `url`, `parent`(이미 있는 부모 폴더의 절대 경로), `name`(선택)을 받아 받은 뒤 바로 등록합니다. 받을 폴더가 이미 있으면 덮어쓰지 않고 `outcome: failed` 를 돌려줍니다. 앱에서 지정한 SSH 키를 쓰고, 비밀번호는 묻지 않습니다.
 - `reset_history` 는 `repos` 와 `confirm` 만 받습니다. `confirm: true` 가 없으면 아무것도 바꾸지 않고 `executed: false` 와 폴더·원격 주소·지워질 이력을 돌려줍니다. 명령줄은 `reset-history <저장소> --yes` 입니다. 막힌 저장소는 `skipped`, 원격에만 있는 커밋이 있거나 push 가 거절되면 `failed` 이고 이력은 그대로입니다.
-- `delete_folder` 는 `repos`(하나만)와 `confirm` 만 받습니다. `confirm: true` 가 없으면 아무것도 바꾸지 않고 `executed: false` 와 폴더 경로·커밋하지 않은 변경·push 하지 않은 커밋(모든 브랜치)·stash·연결된 worktree 를 돌려줍니다. 명령줄은 `delete-folder <저장소> --yes` 입니다. 이름이 겹치면 거절하므로 절대 경로로 다시 부릅니다. 폴더가 이미 없으면 거절하므로 `unregister` 를 씁니다. 작업 중이거나 Git 워크트리·서브모듈이면 `skipped`, 휴지통으로 옮기지 못하면 `failed` 이고 폴더와 등록은 그대로입니다. 원격 저장소는 지우지 않습니다.
+- `delete_folder` 는 `repos`(하나만)와 `confirm` 만 받습니다. `confirm: true` 가 없으면 아무것도 바꾸지 않고 `executed: false` 와 폴더 경로·커밋하지 않은 변경·push 하지 않은 커밋(모든 브랜치)·stash·연결된 worktree 를 돌려줍니다. 0.26.2 부터는 Git 이 무시하는 파일·폴더(`.env` 등), 서브모듈과 안에 든 다른 저장소에만 있는 것도 `detail` 에 나옵니다. 안에 든 등록 저장소는 함께 지워지고 등록도 풀리며, 그쪽이 작업 중이면 `skipped` 입니다. 명령줄은 `delete-folder <저장소> --yes` 입니다. 이름이 겹치면 거절하므로 절대 경로로 다시 부릅니다. 폴더가 이미 없으면 거절하므로 `unregister` 를 씁니다. 작업 중이거나 Git 워크트리·서브모듈이면 `skipped`, 휴지통으로 옮기지 못하면 `failed` 이고 폴더와 등록은 그대로입니다. 원격 저장소는 지우지 않습니다.
 - 그 밖의 강제 push, 변경 버리기, 되돌리기, 충돌 취소, GitHub 저장소 삭제는 없습니다. 충돌이 나면 저장소를 병합 중으로 멈춰 두고 `conflict` 를 돌려주며, 충돌은 사람이 창에서 풉니다.
 - 여러 저장소를 주면 서로 상관없는 저장소는 8개까지 동시에 하고(0.16.1 부터), `results` 는 저장소 순서로 돌려줍니다. 같은 저장소의 워크트리, 같은 원격을 받아 둔 저장소, 서브모듈로 이어진 저장소는 차례로 합니다.
 - 창이나 다른 명령이 같은 저장소를 작업하고 있으면 그 저장소는 기다리지 않고 `skipped` 로 넘어갑니다.
@@ -83,7 +83,7 @@ codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
 - 결과가 conflict 이면 충돌을 직접 풀지 않고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알린다. failed 이면 detail 을 그대로 전한다. skipped 이면 까닭(detail)을 전한다.
 - unregister 는 관리 대상에서 빼기만 하고 폴더와 파일은 지우지 않는다.
 - reset_history(명령줄 reset-history)는 커밋 이력을 지우고 원격까지 덮어써 되돌릴 수 없다. 사용자가 이력 초기화를 분명히 시킨 저장소에만 쓴다. 먼저 confirm(--yes) 없이 불러 지워질 것을 사용자에게 보여 주고, 확인을 받은 뒤에만 confirm: true(--yes)로 실행한다.
-- delete_folder(명령줄 delete-folder)는 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 푼다. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓴다. 먼저 confirm(--yes) 없이 불러 사라질 것을 사용자에게 보여 주고, 확인을 받은 뒤에만 confirm: true(--yes)로 실행한다.
+- delete_folder(명령줄 delete-folder)는 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 푼다. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓴다. 먼저 confirm(--yes) 없이 불러 사라질 것(detail 의 모든 줄)을 사용자에게 빠짐없이 보여 주고, 확인을 받은 뒤에만 confirm: true(--yes)로 실행한다.
 - 그 밖의 강제 push, 변경 버리기, 되돌리기, GitHub 저장소 삭제는 AI 도구와 명령줄에 없다. 그런 요청은 사용자에게 창에서 직접 하도록 안내하고 git 으로 대신 하지 않는다.
 - 관리 대상 밖의 저장소이거나 브랜치 만들기·전환처럼 이 프로그램에 없는 일은 평소처럼 git 으로 한다.
 
