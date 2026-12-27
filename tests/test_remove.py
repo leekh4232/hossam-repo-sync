@@ -8,10 +8,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit, g, write
+from conftest import commit, g, register, registered, write
 
+from repo_sync import cli, tools
+from repo_sync.core import journal
 from repo_sync.core import github as GH
 from repo_sync.core import remove as R
+from repo_sync.core import repos
+from repo_sync.core.lock import repo_lock
 from repo_sync.core.proc import Result
 from repo_sync.core.sync import Outcome
 
@@ -203,6 +207,99 @@ def test_move_to_trash_failure_leaves_folder(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="휴지통"):
         R.move_to_trash(folder)
     assert folder.is_dir()
+
+
+# ---------------------------------------------------------------- AI 도구와 명령줄의 폴더 삭제
+
+def group_all():
+    """등록한 저장소를 모두 「묶음」 그룹에 넣는다."""
+    config = repos.load()
+    config.groups.append(repos.Group("묶음", [str(r) for r in config.repos]))
+    repos.save(config)
+
+
+def test_delete_folder_tool_only_tells_without_confirm(world, gh, trash):
+    register(world.mine, world.other)
+    commit(world.mine, "m.txt", "m\n")
+    write(world.mine, "new.txt", "n\n")
+    for args in ({}, {"confirm": False}):
+        data = tools.call("delete_folder", {"repos": ["mine"], **args})
+        assert data["executed"] is False and "원격(GitHub) 저장소는 지우지 않습니다" in data["warning"]
+        path = str(world.mine.resolve())
+        assert data["targets"] == [{"name": "mine", "path": path, "blocked": None, "detail": [
+            f"폴더: {path}", "커밋하지 않은 변경 1개", "push 하지 않은 커밋 1개 (main)"]}]
+    assert (world.mine / "new.txt").exists() and len(registered()) == 2 and not list(trash.iterdir())
+    clean = tools.call("delete_folder", {"repos": ["other"]})["targets"][0]["detail"]
+    assert clean[1].endswith("없음")
+
+
+def test_delete_folder_tool_trashes_one_and_unregisters(world, gh, trash):
+    register(world.mine, world.other)
+    group_all()
+    data = tools.call("delete_folder", {"repos": ["mine"], "confirm": True})
+    assert data["executed"] and data["results"][0]["outcome"] == "success" and "휴지통" in data["results"][0]["detail"]
+    assert not world.mine.exists() and [p.name for p in trash.iterdir()] == ["mine"]
+    assert (trash / "mine" / "a.txt").exists() and (world.other / "a.txt").exists()
+    assert registered() == [world.other.resolve()] and repos.load().group("묶음").repos == [str(world.other.resolve())]
+    assert gh.calls == [] and g(world.remote, "log", "-1", "--format=%s", "main") == "first"
+    assert journal.load()[0].action == "폴더 삭제"
+
+
+def test_delete_folder_tool_refuses_unclear_targets(world, trash):
+    twin = world.tmp / "elsewhere" / "mine"
+    g(world.tmp, "clone", "-q", str(world.remote), str(twin))
+    register(world.mine, twin)
+    group_all()
+    for args, said in (({"repos": [str(world.other)]}, "관리 대상에 없는"), ({"repos": ["묶음"]}, "관리 대상에 없는"),
+                       ({"repos": [str(world.home)]}, "관리 대상에 없는"), ({"repos": ["mine"]}, "여럿"),
+                       ({"repos": [str(world.mine), str(twin)]}, "하나만"), ({"repos": []}, "빠진 항목"),
+                       ({"all": True}, "받지 않는 항목"), ({"repos": [str(world.mine)], "groups": ["묶음"]}, "받지 않는 항목")):
+        with pytest.raises(tools.ToolError, match=said):
+            tools.call("delete_folder", {**args, "confirm": True})
+    assert world.mine.exists() and twin.exists() and world.other.exists() and len(registered()) == 2
+    tools.call("delete_folder", {"repos": [str(twin)], "confirm": True})  # 이름이 겹치면 경로로 고른다
+    assert not twin.exists() and registered() == [world.mine.resolve()]
+
+
+def test_delete_folder_tool_keeps_all_when_trash_fails(world, monkeypatch):
+    def fail(_path):
+        raise OSError("휴지통 없음")
+    monkeypatch.setattr(R, "move_to_trash", fail)
+    register(world.mine)
+    result = tools.call("delete_folder", {"repos": ["mine"], "confirm": True})["results"][0]
+    assert result["outcome"] == "failed" and "휴지통 없음" in result["detail"]
+    assert (world.mine / "a.txt").exists() and registered() == [world.mine.resolve()]
+
+
+def test_delete_folder_tool_skips_what_the_window_would_not_delete(world, trash):
+    """작업 중인 저장소(그 안에 든 저장소 포함), 워크트리, 폴더가 없는 저장소는 폴더와 등록을 그대로 둔다."""
+    inner, worktree, gone = world.mine / "inner", world.tmp / "wt", world.tmp / "gone"
+    g(world.tmp, "clone", "-q", str(world.remote), str(inner))
+    g(world.mine, "worktree", "add", "-q", "-b", "side", str(worktree))
+    register(world.mine, inner, worktree, gone)
+
+    def skipped(name):
+        result = tools.call("delete_folder", {"repos": [name], "confirm": True})["results"][0]
+        assert result["outcome"] == "skipped"
+        return result["detail"]
+    with repo_lock(world.mine):
+        assert "작업하는 중" in skipped("mine") and "작업하는 중" in skipped("inner")
+    assert "워크트리" in skipped("wt")
+    with pytest.raises(tools.ToolError, match="폴더가 없음"):
+        tools.call("delete_folder", {"repos": [str(gone)], "confirm": True})
+    assert "워크트리" in tools.call("delete_folder", {"repos": ["wt"]})["targets"][0]["blocked"]
+    assert inner.exists() and worktree.exists() and len(registered()) == 4 and not list(trash.iterdir())
+
+
+def test_delete_folder_command(world, trash, capsys):
+    register(world.mine, world.other)
+    assert cli.main(["delete-folder", "mine"]) == cli.EXIT_USAGE
+    out = capsys.readouterr().out
+    assert str(world.mine.resolve()) in out and "--yes" in out and world.mine.exists()
+    assert cli.main(["delete-folder", "mine", "other", "--yes"]) == cli.EXIT_USAGE
+    assert world.mine.exists() and world.other.exists()
+    assert cli.main(["delete-folder", "mine", "--yes"]) == cli.EXIT_OK
+    assert not world.mine.exists() and registered() == [world.other.resolve()]
 
 
 windows_ci = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),

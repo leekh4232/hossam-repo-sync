@@ -34,9 +34,11 @@ INSTRUCTIONS = (
     "사용자가 시킨 저장소·폴더·주소에만 씀. "
     "결과의 outcome 이 conflict 이면 충돌을 직접 풀지 말고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알림. "
     "unregister 는 관리 대상에서 빼기만 하고 폴더와 파일, 원격 저장소는 지우지 않음. "
+    "delete_folder 는 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 풂. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓰고, "
+    "confirm 없이 먼저 불러 사라질 것을 사용자에게 보여 준 뒤 확인을 받고 나서만 confirm 으로 부름. "
     "reset_history 는 커밋 이력을 지우고 원격까지 덮어써 되돌릴 수 없으므로, 사용자가 이력 초기화를 분명히 시킨 저장소에만 쓰고 "
     "confirm 없이 먼저 불러 지워질 것을 사용자에게 확인받음. "
-    "그 밖의 강제 push, 변경 버리기, 되돌리기, 폴더·저장소 삭제는 이 도구에 없음. 그런 요청은 사용자에게 창에서 하도록 안내함"
+    "그 밖의 강제 push, 변경 버리기, 되돌리기, GitHub 저장소 삭제는 이 도구에 없음. 그런 요청은 사용자에게 창에서 하도록 안내함"
 )
 
 
@@ -66,6 +68,7 @@ def replaced() -> bool:
 def _preload() -> None:
     """요청을 처리하다 처음 불러오는 모듈을 미리 불러 둔다. 번들이 바뀐 뒤에도 옛 판으로 답할 수 있게 한다."""
     if sys.platform == "win32":
+        import ctypes  # noqa: F401  core.remove 가 읽기 전용 속성을 풀 때 불러옴
         import msvcrt  # noqa: F401  core.lock 이 처음 잠글 때 불러옴
     else:
         import fcntl  # noqa: F401

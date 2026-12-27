@@ -199,6 +199,7 @@ python -m repo_sync
 - 폴더 삭제: 저장소를 오른쪽 클릭해 「폴더 삭제…」를 고르면 GitHub 저장소도 함께 지울지 묻습니다. 기본값은 컴퓨터의 폴더만 지우는 것이고, 「취소」나 Esc 는 아무것도 지우지 않습니다.
   - 폴더는 바로 지우지 않고 휴지통으로 옮깁니다. 휴지통으로 옮길 수 없으면 지우지 않고 이유를 알려 줍니다.
   - 커밋하지 않은 변경, push 하지 않은 커밋(모든 브랜치), 임시 보관(stash), 연결된 worktree 가 있으면 물음 창에 함께 보여 줍니다.
+  - 0.26.0 부터 명령줄(`delete-folder`)과 AI 도구(`delete_folder`)로도 폴더만 지우고 등록을 풀 수 있습니다. GitHub 저장소 삭제는 창에만 있습니다.
   - GitHub 저장소는 폴더 이름이 아니라 `origin` 주소로 정합니다. `origin` 이 GitHub 저장소가 아니면 폴더만 지울 수 있습니다.
   - GitHub 저장소 삭제는 되돌리기 어렵습니다. 지울 수 있는지 먼저 확인하고, 폴더를 휴지통으로 옮긴 뒤 마지막에 지웁니다. 권한이 모자라면 아무것도 지우지 않고 `gh auth refresh -h github.com -s delete_repo` 를 실행하라고 안내합니다.
   - GitHub 에서 저장소를 찾을 수 없으면(이미 지웠거나 볼 권한이 없음) 오류 없이 그 단계를 건너뜁니다.
@@ -543,14 +544,20 @@ hossam-repo-sync unregister soriamp             # 관리 대상에서만 뺌(파
 hossam-repo-sync clone git@github.com:me/repo.git ~/workspace --name repo   # 받고 바로 등록
 hossam-repo-sync reset-history soriamp          # 지워질 것만 보기
 hossam-repo-sync reset-history soriamp --yes    # 이력 초기화(되돌릴 수 없음)
+hossam-repo-sync delete-folder soriamp          # 사라질 것만 보기
+hossam-repo-sync delete-folder soriamp --yes    # 폴더를 휴지통으로 옮기고 등록 해제
 ```
 
-- 명령: `list`, `status`, `sync`, `pull`, `commit`, `push`, `commit-push`, `register`, `unregister`, `clone`, `reset-history`, `mcp`, `help`. 인자 없이 실행하면 지금처럼 창이 열립니다.
+- 명령: `list`, `status`, `sync`, `pull`, `commit`, `push`, `commit-push`, `register`, `unregister`, `clone`, `reset-history`, `delete-folder`, `mcp`, `help`. 인자 없이 실행하면 지금처럼 창이 열립니다.
 - 0.20.0 부터 `register`(폴더 등록), `unregister`(등록 해제), `clone`(원격 저장소를 받아 바로 등록) 명령이 있음. 창의 「저장소 추가」·등록 해제·「저장소 클론」과 같은 기능을 부름
   - `register`: git 저장소의 맨 위 폴더만 실경로로 등록함. 저장소가 아닌 폴더, 이미 등록한 폴더, 숨김 폴더(`.` 으로 시작) 안, Git 워크트리·서브모듈(`.git` 이 파일)은 까닭을 적고 건너뜀(종료 코드 1)
   - `unregister`: 관리 대상과 그룹에서만 뺌. 폴더와 파일, 원격 저장소는 지우지 않음. 하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않음(종료 코드 2)
   - `clone`: 부모 폴더는 이미 있어야 함. 받을 폴더가 이미 있으면 덮어쓰지 않고 실패함(종료 코드 1). 창에서 지정한 SSH 키를 씀
 - 0.23.0 부터 `reset-history`(이력 초기화) 명령이 있음. 저장소 이름을 꼭 주며 `--all`·`--group` 은 없음. `--yes` 를 빼면 아무것도 바꾸지 않고 지워질 것만 보여 줌(종료 코드 2). 초기화하지 못한 저장소가 있으면 종료 코드 1
+- 0.26.0 부터 `delete-folder`(폴더 삭제) 명령이 있음. 등록한 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 풂. 원격 저장소는 지우지 않음
+  - `--yes` 를 빼면 아무것도 바꾸지 않고 폴더 경로와 커밋하지 않은 변경·push 하지 않은 커밋(모든 브랜치)·stash·연결된 worktree 만 보여 줌(종료 코드 2)
+  - 저장소를 하나만 받으며 `--all`·`--group` 은 없음. 이름이 겹치면 경로로 줌
+  - 작업 중인 저장소와 Git 워크트리·서브모듈은 건너뜀(종료 코드 1). 폴더가 이미 없으면 `unregister` 를 쓰라고 알림(종료 코드 2). 휴지통으로 옮기지 못하면 영구 삭제하지 않고 폴더와 등록을 그대로 둠(종료 코드 1)
 - 바꾸는 명령(`sync`·`pull`·`commit`·`push`·`commit-push`)은 저장소 이름이나 `--all` 을 꼭 줘야 합니다. 저장소 이름은 폴더 이름이나 저장소 경로입니다. 이름이 같은 저장소가 여럿이면 경로로 줍니다. `--group` 으로 그룹 단위로도 고를 수 있습니다(0.18.0 부터).
 - 묻거나 기다리며 멈추지 않습니다. 커밋 메시지는 `-m` 으로 주고, 빼면 `auto commit <날짜 시각> (<컴퓨터 이름>)` 을 씁니다.
 - `--json` 은 기계가 읽는 결과를 냄. 대상은 앱에 등록한 저장소이며, 폴더 하나를 훑던 `--home` 은 0.19.0 부터 없어짐
@@ -560,7 +567,7 @@ hossam-repo-sync reset-history soriamp --yes    # 이력 초기화(되돌릴 수
 - `status` 는 추적 중인데 무시 규칙에 걸린 파일이 있으면 그 저장소 줄 아래에 「추적 중인데 무시 규칙에 걸린 파일 n개: 앞의 세 이름 외 m개」를 한 줄 더 적습니다(0.15.0 부터). `--json` 에는 `ignored_tracked`(20개까지)와 `ignored_tracked_count` 로 담깁니다. 이 파일들 때문에 할 일 판정과 종료 코드가 바뀌지는 않습니다.
 - 여러 저장소를 주면 일괄 작업처럼 서로 상관없는 저장소는 8개까지 동시에 합니다. 사람이 볼 때는 끝난 저장소부터 한 줄씩 나오고, `--json` 의 `results` 는 저장소 순서입니다.
 - 창이 같은 저장소를 작업하고 있으면 그 저장소는 기다리지 않고 「건너뜀」으로 넘어갑니다. 명령줄끼리도 마찬가지입니다.
-- 이력 초기화를 뺀 강제 push, 변경 버리기, 되돌리기, 충돌 취소, 저장소 삭제는 명령줄에 없습니다. 충돌은 창에서 풉니다.
+- 이력 초기화를 뺀 강제 push, 변경 버리기, 되돌리기, 충돌 취소, GitHub 저장소 삭제는 명령줄에 없습니다. 충돌은 창에서 풉니다.
 - 실행 파일 위치: macOS 는 `/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync`, Windows 는 프로그램 폴더의 `Hossam Repo Sync.exe` 입니다. 소스로 설치했다면 `hrs` 또는 `python -m repo_sync` 로 부릅니다.
 - Windows 의 실행 파일은 창용 프로그램이라, 명령 프롬프트·PowerShell 이 끝나기를 기다리지 않고 종료 코드도 받지 못합니다. 결과를 기다리려면 `| Out-String` 처럼 파이프로 받거나 `start /wait` 로 실행합니다.
 
@@ -571,6 +578,7 @@ AI(Claude Code, Codex)에게 저장소 일을 시키면 git 명령을 직접 치
 - 도구: `list`, `status`(읽기만 함), `sync`, `pull`, `commit`, `push`, `commit_push`(저장소를 바꿈), `register`, `unregister`, `clone`(관리 대상을 바꿈). 0.18.0 부터 `list` 가 그룹도 보여 주고, 나머지 도구는 `groups` 로 그룹 단위로 고를 수 있습니다. 도구 설명에 언제 쓰는지, 무엇을 바꾸는지, 되돌리기 어려운 것이 무엇인지 적혀 있습니다.
 - 0.20.0 부터 AI 가 저장소 폴더를 등록(`register`, 절대 경로 `paths`)하고 등록을 풀며(`unregister`, `repos`), 원격 저장소를 받아 바로 등록(`clone`, `url`·`parent` 필수, `name` 선택)할 수 있음. 규칙은 명령줄과 같고, `unregister` 는 파일을 지우지 않음
 - 0.23.0 부터 AI 가 이력을 초기화(`reset_history`, `repos` 필수)할 수 있음. `confirm: true` 없이는 실행하지 않고 지워질 것만 돌려줌. 사용자가 시킨 저장소에만 쓰도록 도구 설명에 적어 둠
+- 0.26.0 부터 AI 가 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 풀 수 있음(`delete_folder`, `repos` 에 하나만). `confirm: true` 없이는 사라질 것만 돌려줌. 규칙은 명령줄과 같고 GitHub 저장소는 지우지 않음
 - 앱이 켜져 있어도 명령줄·MCP 가 바꾼 관리 대상을 30초 안에(창을 앞으로 가져오거나 새로 고칠 때는 바로) 목록에 반영하며, 창이 저장할 때 덮어쓰지 않음(0.20.0 부터)
 - 위쪽의 「MCP 등록」 단추로 등록하거나 등록을 풉니다(0.13.0 부터). 이 컴퓨터의 Claude Code·Codex 와 Orca 가 따로 둔 Claude Code 프로필·Codex 계정 설정 폴더를 찾아 상태(등록됨, 경로가 다름, 등록 안 됨, 없음)를 보여 주고, 체크한 대상에 지금 실행 중인 앱의 경로로 등록합니다. 경로가 다르면 지우고 다시 등록합니다. 도구가 설치돼 있지 않거나 설정 폴더가 없는 대상은 고를 수 없습니다.
 - 등록은 각 도구의 등록 명령(`claude mcp add`, `codex mcp add`)으로 하므로 설정 파일의 다른 내용은 바뀌지 않습니다. 이미 열려 있는 AI 대화는 새로 시작해야 반영됩니다.

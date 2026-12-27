@@ -74,6 +74,11 @@ def register(*repos):
     R.save(config)
 
 
+def registered():
+    from repo_sync.core import repos as R
+    return R.load().repos
+
+
 def remote_change(w, name, text, msg="remote change"):
     commit(w.other, name, text, msg)
     g(w.other, "push", "-q")

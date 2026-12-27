@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from conftest import commit, g, register, remote_change, write
+from conftest import commit, g, register, registered, remote_change, write
 
 from repo_sync import cli, mcp, tools
 from repo_sync.core import journal
@@ -116,7 +116,7 @@ def test_mcp_lists_and_calls_tools(world, monkeypatch, capsys):
     assert [a["id"] for a in answers] == [1, 2, 3, 4]  # 알림에는 답하지 않는다
     names = {t["name"] for t in answers[1]["result"]["tools"]}
     assert names == {"list", "status", "sync", "pull", "commit", "push", "commit_push", "register", "unregister", "clone",
-                     "reset_history"}
+                     "reset_history", "delete_folder"}
     read_only = {t["name"] for t in answers[1]["result"]["tools"] if t["annotations"]["readOnlyHint"]}
     assert read_only == {"list", "status"}
     status = json.loads(answers[2]["result"]["content"][0]["text"])
@@ -130,7 +130,7 @@ def test_no_registered_repos_is_usage_error(capsys):
 
 
 def test_tools_never_offer_destructive_actions():
-    assert [n for n, t in tools.TOOLS.items() if t["annotations"]["destructiveHint"]] == ["reset_history"]
+    assert [n for n, t in tools.TOOLS.items() if t["annotations"]["destructiveHint"]] == ["reset_history", "delete_folder"]
     assert not {"force", "discard", "reset", "abort", "delete"} & {
         k for t in tools.TOOLS.values() for k in t["inputSchema"]["properties"]}
 
@@ -169,11 +169,6 @@ def test_mcp_explains_errors_after_the_app_was_replaced(monkeypatch):
 
 
 # ---------------------------------------------------------------- 등록·등록 해제·클론
-
-def registered():
-    from repo_sync.core import repos as R
-    return R.load().repos
-
 
 def test_register_tool_refuses_what_should_not_be_managed(world, tmp_path):
     """git 저장소만 실경로로 한 번 등록하고, 아닌 폴더·숨김 폴더·워크트리·중복은 까닭과 함께 건너뛴다."""
@@ -268,7 +263,8 @@ def test_mcp_refuses_booleans_given_as_text(world):
     write(world.mine, "n.txt", "n\n")
     head = g(world.mine, "rev-parse", "HEAD")
     for name, args in (("commit", {"all": "false"}), ("sync", {"all": 0}), ("status", {"fetch": "false"}),
-                       ("reset_history", {"repos": ["mine"], "confirm": "true"})):
+                       ("reset_history", {"repos": ["mine"], "confirm": "true"}),
+                       ("delete_folder", {"repos": ["mine"], "confirm": "true"})):
         with pytest.raises(tools.ToolError, match="true 나 false"):
             tools.call(name, args)
     assert g(world.mine, "rev-parse", "HEAD") == head
@@ -301,7 +297,7 @@ def test_tools_use_the_key_chosen_in_the_window(world, tmp_path):
         G.SSH_KEY = None
 
 
-@pytest.mark.parametrize("args", [("reset-history", "mine", "--y"), ("sync", "--al"), ("status", "--no")])
+@pytest.mark.parametrize("args", [("reset-history", "mine", "--y"), ("delete-folder", "mine", "--y"), ("sync", "--al"), ("status", "--no")])
 def test_cli_refuses_shortened_options(world, capsys, args):
     """판-1. 되돌릴 수 없는 --yes 등이 줄인 글자로 켜지지 않게, 옵션은 온전한 이름만 받는다."""
     register(world.mine)

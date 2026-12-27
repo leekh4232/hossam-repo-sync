@@ -10,8 +10,16 @@ from pathlib import Path
 from PySide6.QtCore import QFile
 
 from . import github as GH
+from . import journal
 from .git import GitError, get_status, git, has_head, stash_list
+from .lock import Busy, repo_lock
 from .sync import Outcome, SyncResult
+
+ACTION = "폴더 삭제"
+WARNING = ("폴더 안의 모든 파일(무시 규칙에 걸린 파일 포함)을 휴지통으로 옮기고 등록을 풉니다. "
+           "휴지통을 비우기 전에는 되살릴 수 있습니다.\n"
+           "원격(GitHub) 저장소는 지우지 않습니다.")
+NOT_DELETABLE = "Git 워크트리·서브모듈이거나 저장소가 아님(.git 이 폴더가 아님)"  # can_delete 가 거짓인 까닭
 
 
 def can_delete(path: Path) -> bool:
@@ -157,3 +165,20 @@ def delete(repo: Path, slug: str | None) -> SyncResult:
     if slug:
         done.append(f"GitHub 저장소 {slug} 는 GitHub 에 없어 건너뜀" if gone else f"GitHub 저장소 {slug} 삭제")
     return SyncResult(repo, Outcome.SUCCESS, " · ".join(done))
+
+
+def delete_folder(repo: Path, containers: list[Path]) -> SyncResult:
+    """창 밖(명령줄·AI 도구)에서 폴더만 휴지통으로 옮기고 작업 기록에 남긴다. 성공이 아니면 폴더는 그대로다.
+
+    창의 is_busy 처럼 이 저장소나 이 저장소가 들어 있는 저장소(containers)를 다른 곳에서 작업 중이면 건너뛴다.
+    잠금 파일이 .git 안에 열려 있으면 윈도우가 폴더를 옮기지 못하므로, 확인만 하고 푼 뒤에 옮긴다.
+    """
+    try:
+        for r in (repo, *containers):
+            with repo_lock(r):
+                pass
+        result = delete(repo, None) if can_delete(repo) else SyncResult(repo, Outcome.SKIPPED, NOT_DELETABLE)
+    except Busy as e:
+        result = SyncResult(repo, Outcome.SKIPPED, str(e))
+    journal.record(ACTION, result)
+    return result

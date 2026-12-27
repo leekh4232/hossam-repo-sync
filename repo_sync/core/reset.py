@@ -69,7 +69,7 @@ def _shown_url(url: str) -> str:
 
 def _blocker(repo: Path, st: RepoStatus) -> str | None:
     if not remove.can_delete(repo):
-        return "Git 워크트리·서브모듈이거나 저장소가 아님(.git 이 폴더가 아님)"
+        return remove.NOT_DELETABLE
     if st.error:
         return st.error
     if st.in_progress or st.conflicted or st.branch is None:

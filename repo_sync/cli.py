@@ -1,4 +1,4 @@
-"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 와 등록·등록 해제·클론·이력 초기화를 한다.
+"""명령줄 시작점. 창 없이 저장소 목록·상태를 보고 동기화·pull·커밋·push 와 등록·등록 해제·클론·이력 초기화·폴더 삭제를 한다.
 
 창과 같은 core 함수와 같은 작업 기록을 쓴다. 묻거나 기다리며 멈추지 않는다. 바꾸는 명령은 저장소 이름이나
 --all 을 꼭 받는다. 창이 같은 저장소를 작업하는 중이면 그 저장소는 기다리지 않고 건너뛴다.
@@ -7,7 +7,7 @@
   0  문제 없음 (status 는 모든 저장소가 최신이거나 동기화가 건너뛸 저장소뿐)
   1  실패하거나 부분 성공(서브모듈 일부를 받지 못함)한 저장소, 또는 상태·원격 확인에 실패한 저장소가 있음
      (register 는 등록하지 못한 폴더가 있음, clone 은 받지 못함), 또는 설정 파일을 읽거나 쓰지 못함
-  2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음, --yes 없이 부른 reset-history)
+  2  잘못 부름 (없는 명령·옵션·저장소·그룹, 등록한 저장소 없음, --yes 없이 부른 reset-history·delete-folder)
   3  충돌로 멈춘 저장소가 있음 (바꾸는 명령)
   4  올리거나 받을 것이 있는 저장소가 있음 (status)
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .core.git import ignored_tracked_text
 from .core.settings import SettingsError
-from .tools import TOOLS, ToolError, clone, list_repos, load_config, register, reset_history, run, status, unregister
+from .tools import CONFIRMED, TOOLS, ToolError, clone, list_repos, load_config, register, run, status, unregister
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFLICT, EXIT_PENDING = 0, 1, 2, 3, 4
 
@@ -70,6 +70,10 @@ def _parser() -> _Parser:
                         help="커밋 이력을 지우고 최초 커밋부터 다시 시작해 원격까지 덮어씀(되돌릴 수 없음)")
     rs.add_argument("repos", nargs="+", metavar="저장소", help="이력을 초기화할 저장소 이름(폴더 이름) 또는 경로")
     rs.add_argument("--yes", action="store_true", help="실제로 실행함. 빼면 지워질 것만 보여 줌")
+    df = sub.add_parser("delete-folder", parents=[common],
+                        help="저장소 하나의 폴더를 휴지통으로 옮기고 등록을 풂(원격 저장소는 그대로)")
+    df.add_argument("repos", nargs=1, metavar="저장소", help="폴더를 지울 저장소 이름(폴더 이름) 또는 경로")
+    df.add_argument("--yes", action="store_true", help="실제로 실행함. 빼면 사라질 것만 보여 줌")
     sub.add_parser("mcp", help="Claude Code·Codex 가 연결하는 MCP 서버(표준 입출력)")
     sub.add_parser("help", help="이 도움말")
     return p
@@ -138,8 +142,8 @@ def _run(argv: list[str]) -> int:
         _print(data, a.json, "\n".join(lines + _not_found_lines(data)) or "(저장소 없음)")
         states = {r["state"] for r in data["repos"]}
         return EXIT_FAILED if "unknown" in states else EXIT_PENDING if "pending" in states else EXIT_OK
-    if a.command == "reset-history":
-        data = reset_history(config, a.repos, a.yes)
+    if confirmed := CONFIRMED.get(a.command.replace("-", "_")):
+        data = confirmed(config, a.repos, a.yes)
         if not data["executed"]:
             lines = ["\n".join(t["detail"]) for t in data["targets"]]
             _print(data, a.json, "\n\n".join(lines + [data["warning"], "아무것도 바꾸지 않음. 실행하려면 --yes 를 붙임"]))

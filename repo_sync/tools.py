@@ -1,14 +1,15 @@
 """명령줄(cli)과 AI 도구(MCP)가 함께 쓰는 저장소 명령. 결과는 JSON 으로 바꿀 수 있는 dict 다.
 
-화면(GUI)과 같은 core 함수를 부른다. 저장소를 지우거나 강제로 덮어쓰는 동작(강제 push, 변경 버리기,
-되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다. 하나뿐인 예외인 이력 초기화
-(reset_history)는 confirm 없이는 무엇이 지워지는지만 알려 준다. 등록 해제(unregister)는 관리 대상에서 빼기만 하고
-파일은 지우지 않는다.
+화면(GUI)과 같은 core 함수를 부른다. GitHub 저장소를 지우거나 강제로 덮어쓰는 동작(강제 push, 변경 버리기,
+되돌리기, 충돌 취소)은 일부러 두지 않는다. 그런 일은 창에서 사람이 직접 한다. 예외인 이력 초기화(reset_history)와
+폴더 삭제(delete_folder, 휴지통으로만)는 confirm 없이는 무엇이 지워지는지만 알려 준다. 등록 해제(unregister)는
+관리 대상에서 빼기만 하고 파일은 지우지 않는다.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
+from .core import remove
 from .core import repos as R
 from .core import reset
 from .core import ssh
@@ -16,6 +17,7 @@ from .core import sync as S
 from .core.batch import run_many
 from .core.create import clone_repo, name_from_url
 from .core.git import GitError
+from .core.settings import SettingsError
 
 
 class ToolError(Exception):
@@ -150,6 +152,36 @@ def reset_history(config: R.Config, names: list[str], confirm: bool = False) -> 
     return {"action": "reset_history", "executed": True, **_results(run_many(repos, reset.reset_history))}
 
 
+def delete_folder(config: R.Config, names: list[str], confirm: bool = False) -> dict:
+    """저장소 하나의 폴더를 휴지통으로 옮기고 등록을 푼다. 창의 「아니요, 폴더만 삭제」와 같다(core.remove).
+
+    confirm 이 참이 아니면 아무것도 바꾸지 않고 무엇이 사라지는지만 돌려준다.
+    """
+    if len(names) != 1:
+        raise ToolError("폴더 삭제는 한 번에 저장소 하나만 함")
+    repo = _find_one(config.repos, names[0])
+    if not repo.exists():
+        raise ToolError(f"폴더가 없음: {repo}. 등록만 풀려면 unregister 를 씀")
+    if not confirm:
+        blocked = None if remove.can_delete(repo) else remove.NOT_DELETABLE
+        lost = [f"삭제할 수 없음: {blocked}"] if blocked else remove.inspect(repo).local_only()
+        return {"action": "delete_folder", "executed": False, "warning": remove.WARNING,
+                "targets": [{"name": repo.name, "path": str(repo), "blocked": blocked,
+                             "detail": [f"폴더: {repo}", *(lost or ["이 컴퓨터에만 있는 변경·커밋·stash·worktree: 없음"])]}]}
+    result = remove.delete_folder(repo, [r for r in config.repos if r in repo.parents])
+    if not repo.exists():
+        try:
+            with R.edit() as saved:
+                saved.unregister(repo)
+        except SettingsError as e:
+            result = S.SyncResult(repo, S.Outcome.FAILED, f"{result.detail}. 등록은 풀지 못함: {e}")
+    return {"action": "delete_folder", "executed": True, **_results([result])}
+
+
+# confirm 없이는 무엇이 지워지는지만 알려 주는 도구
+CONFIRMED = {"reset_history": reset_history, "delete_folder": delete_folder}
+
+
 # ---------------------------------------------------------------- 관리 대상 바꾸기
 
 def _absolute(path: str, what: str) -> Path:
@@ -237,6 +269,8 @@ _ALL = {"type": "boolean", "description": "true 면 등록한 모든 저장소. 
 _MESSAGE = {"type": "string", "description": "커밋 메시지. 빼면 auto commit <날짜 시각> (<컴퓨터 이름>). "
             "환경설정에서 「Claude Code로 커밋 메시지 쓰기」를 켰고 claude 가 설치되어 있으면 Claude Code 가 씀"}
 
+_CONFIRM = {"type": "boolean", "description": "true 여야 실행함. 빼거나 false 면 아무것도 바꾸지 않고 지워질 것만 알려 줌"}
+
 
 def _tool(name: str, description: str, props: dict, read_only: bool = False, required: tuple = (), **hints) -> dict:
     schema = {"type": "object", "properties": props, "additionalProperties": False}
@@ -295,7 +329,7 @@ TOOLS = {t["name"]: t for t in (
                      "description": "등록할 저장소 폴더의 절대 경로. 예: /Users/me/workspace/hossam-blog"}},
           required=("paths",), idempotentHint=True, openWorldHint=False),
     _tool("unregister", "저장소를 관리 대상에서 빼고(등록 해제) 그룹 소속도 지움. 폴더와 파일, 원격 저장소는 지우지 않음. "
-          "사용자가 저장소를 목록·관리 대상에서 빼거나 삭제하라고 할 때 씀. 파일까지 지우는 일은 이 도구에 없으므로 그런 요청은 사용자에게 창에서 하도록 안내함. "
+          "사용자가 저장소를 목록·관리 대상에서 빼라고 할 때 씀. 폴더까지 지우라고 분명히 시켰으면 delete_folder 를 씀. "
           "하나라도 못 찾거나 이름이 겹치면 아무것도 풀지 않음. 폴더가 없어진 저장소도 경로로 풀 수 있음",
           {"repos": _repos("등록을 풀 저장소")}, required=("repos",), idempotentHint=True, openWorldHint=False),
     _tool("clone", "원격 저장소를 parent 폴더 안으로 받고(git clone) 바로 관리 대상에 등록함(창의 「저장소 클론」과 같음). "
@@ -315,8 +349,17 @@ TOOLS = {t["name"]: t for t in (
           "비밀 파일로 보이는 새 파일, 동기화할 것이 남은 서브모듈이 있으면 건너뜀(skipped). 원격에만 있는 커밋이 있거나 push 가 거절되면 "
           "이력을 그대로 두고 failed 를 돌려줌. detail 을 사용자에게 그대로 전함",
           {"repos": {**_repos("이력을 초기화할 저장소"), "minItems": 1},
-           "confirm": {"type": "boolean", "description": "true 여야 실행함. 빼거나 false 면 아무것도 바꾸지 않고 지워질 것만 알려 줌"}},
+           "confirm": _CONFIRM},
           required=("repos",), destructiveHint=True),
+    _tool("delete_folder", "등록한 저장소 하나의 폴더를 운영체제 휴지통으로 옮기고 등록을 풂(창의 「폴더 삭제」에서 폴더만 지울 때와 같음). "
+          "원격(GitHub) 저장소는 지우지 않음. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓰고, 다른 저장소로 넓히거나 정리·오류 해결을 위해 스스로 쓰지 않음. "
+          "먼저 confirm 없이 불러 폴더 경로와 사라질 것(커밋하지 않은 변경, 모든 브랜치의 push 하지 않은 커밋, stash, 연결된 worktree)을 "
+          "사용자에게 보여 주고, 사용자가 확인한 뒤에만 confirm: true 로 다시 부름. "
+          "한 번에 저장소 하나만 받고 그룹·전체는 받지 않음. 이름이 겹치면 거절하므로 절대 경로로 다시 부름. "
+          "다른 곳(Hossam Repo Sync 창 등)에서 작업 중이거나 워크트리·서브모듈이면 건너뜀(skipped). "
+          "휴지통으로 옮기지 못하면 영구 삭제하지 않고 폴더와 등록을 그대로 둔 채 failed 를 돌려줌. detail 을 사용자에게 그대로 전함",
+          {"repos": {**_repos("폴더를 지울 저장소. 하나만 줌"), "minItems": 1, "maxItems": 1}, "confirm": _CONFIRM},
+          required=("repos",), destructiveHint=True, openWorldHint=False),
 )}
 
 # 등록한 저장소가 없어도 쓰는 도구(관리 대상 자체를 바꿈)
@@ -352,6 +395,6 @@ def call(name: str, args: dict) -> dict:
         return list_repos(config)
     if name == "status":
         return status(config, names, args.get("fetch", True), groups)
-    if name == "reset_history":
-        return reset_history(config, names, args.get("confirm") is True)
+    if name in CONFIRMED:
+        return CONFIRMED[name](config, names, args.get("confirm") is True)
     return run(config, name, names, args.get("all", False), args.get("message"), groups=groups)
