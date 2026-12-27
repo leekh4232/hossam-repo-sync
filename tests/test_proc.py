@@ -1,5 +1,6 @@
 """외부 명령: 시간 초과로 끊을 때와, 명령이 뒤에 남긴 프로그램이 출력을 쥐고 있을 때."""
 import sys
+import threading
 import time
 
 import pytest
@@ -28,6 +29,24 @@ def test_time_limit_holds_even_when_a_child_keeps_the_output(monkeypatch, on_err
     began = time.monotonic()
     r = run([sys.executable, "-c", LEAVES_CHILD + "import time; time.sleep(20)"], timeout=2, on_err=on_err)
     assert r.code == 124 and time.monotonic() - began < 10
+
+
+def test_readers_that_end_right_after_the_check(monkeypatch):
+    """읽기 스레드가 살아 있는 것을 본 바로 뒤에 모두 끝나도, 명령이 끝나기를 기다려 결과를 돌려준다."""
+    checked = []
+
+    class EndsAfterFirstCheck(threading.Thread):
+        def is_alive(self):
+            if not checked:
+                checked.append(self)
+                return True
+            self.join()  # 다음에 볼 때는 이미 끝나 있다
+            return False
+    monkeypatch.setattr(proc.threading, "Thread", EndsAfterFirstCheck)
+    # 출력을 먼저 닫고 조금 더 돌아, 읽기가 끝난 뒤에도 명령은 살아 있다
+    r = run([sys.executable, "-c", "import os, time; os.write(1, b'done'); os.close(1); os.close(2); time.sleep(1); os._exit(0)"],
+            timeout=30)
+    assert checked and (r.code, r.text) == (0, "done")
 
 
 def test_input_and_output_larger_than_the_pipes():

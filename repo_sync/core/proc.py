@@ -90,8 +90,9 @@ def run(args: list[str], cwd: str | None = None, input: bytes | None = None,
         threading.Thread(target=_feed, args=(p.stdin, input), daemon=True).start()
     end = None if timeout is None else time.monotonic() + timeout
     # 출력이 닫히면 끝난 것이다. 명령이 뒤에 남긴 프로그램(훅이 띄운 것 등)이 출력을 쥐고 있을 수 있어 명령이 끝났는지도 본다
-    while p.poll() is None and any(t.is_alive() for t in readers) and (end is None or time.monotonic() < end):
-        next(t for t in readers if t.is_alive()).join(0.1)
+    while (p.poll() is None and (alive := [t for t in readers if t.is_alive()])
+           and (end is None or time.monotonic() < end)):
+        alive[0].join(0.1)
     try:
         p.wait(None if end is None else max(end - time.monotonic(), 0))
     except subprocess.TimeoutExpired:
