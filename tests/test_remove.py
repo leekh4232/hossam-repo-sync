@@ -15,7 +15,7 @@ from repo_sync.core import journal
 from repo_sync.core import github as GH
 from repo_sync.core import remove as R
 from repo_sync.core import repos
-from repo_sync.core.lock import repo_lock
+from repo_sync.core.lock import Busy, repo_lock
 from repo_sync.core.proc import Result
 from repo_sync.core.sync import Outcome
 
@@ -179,7 +179,7 @@ def test_inspect_lists_what_is_easy_to_miss(world):
 # ---------------------------------------------------------------- 삭제
 
 def test_delete_folder_only_never_touches_github(world, gh, trash):
-    result = R.delete(world.mine, None)
+    result = R.delete(world.mine, None, [])
     assert result.outcome is Outcome.SUCCESS and "휴지통" in result.detail
     assert not world.mine.exists() and (trash / "mine" / "a.txt").exists()
     assert gh.calls == []
@@ -189,7 +189,7 @@ def test_delete_both_trashes_folder_first(world, gh, trash, monkeypatch):
     real = GH.delete_repo
     monkeypatch.setattr(GH, "delete_repo", lambda slug: (pytest.fail("폴더보다 먼저 지움") if world.mine.exists()
                                                          else real(slug)))
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.SUCCESS and SLUG in result.detail
     assert gh.deleted == [["repo", "delete", f"github.com/{SLUG}", "--yes"]]
 
@@ -201,7 +201,7 @@ def test_delete_both_trashes_folder_first(world, gh, trash, monkeypatch):
 ])
 def test_nothing_is_deleted_when_github_would_refuse(world, gh, trash, change, said):
     vars(gh).update(change)
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.FAILED
     assert "아무것도 지우지 않았습니다" in result.detail and said in result.detail
     assert world.mine.exists() and gh.deleted == []
@@ -210,37 +210,37 @@ def test_nothing_is_deleted_when_github_would_refuse(world, gh, trash, change, s
 def test_github_repo_not_found_is_skipped_quietly(world, gh, trash):
     """GitHub 에 저장소가 없으면 오류 없이 폴더만 휴지통으로 옮긴다."""
     gh.missing = True
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.SUCCESS and "GitHub 에 없어 건너뜀" in result.detail
     assert not world.mine.exists() and gh.deleted == []
 
 
 def test_github_repo_gone_during_delete_is_success(world, gh, trash):
     gh.delete_error = Result(1, b"", "HTTP 404: Not Found (https://api.github.com/repos/me/real-name)")
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.SUCCESS and "건너뜀" in result.detail and not world.mine.exists()
 
 
 def test_folder_already_gone_still_deletes_github(world, gh, monkeypatch):
     monkeypatch.setattr(R, "move_to_trash", lambda _p: pytest.fail("없는 폴더를 옮기려 함"))
     gone = world.tmp / "gone"
-    result = R.delete(gone, SLUG)
+    result = R.delete(gone, SLUG, [])
     assert result.outcome is Outcome.SUCCESS and "이미 없음" in result.detail
     assert gh.deleted == [["repo", "delete", f"github.com/{SLUG}", "--yes"]]
     gh.missing = True
-    assert R.delete(gone, SLUG).outcome is Outcome.SUCCESS and R.delete(gone, None).outcome is Outcome.SUCCESS
+    assert R.delete(gone, SLUG, []).outcome is Outcome.SUCCESS and R.delete(gone, None, []).outcome is Outcome.SUCCESS
 
 
 def test_fine_grained_token_has_no_scope_header(world, gh, trash):
     gh.scopes = None
-    assert R.delete(world.mine, SLUG).outcome is Outcome.SUCCESS
+    assert R.delete(world.mine, SLUG, []).outcome is Outcome.SUCCESS
 
 
 def test_trash_failure_keeps_folder_and_github(world, gh, monkeypatch):
     def fail(_path):
         raise OSError("휴지통 없음")
     monkeypatch.setattr(R, "move_to_trash", fail)
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.FAILED and "휴지통 없음" in result.detail
     assert (world.mine / "a.txt").exists() and gh.deleted == []
 
@@ -251,9 +251,41 @@ def test_trash_failure_keeps_folder_and_github(world, gh, monkeypatch):
 ])
 def test_half_done_tells_what_is_left(world, gh, trash, error, said):
     gh.delete_error = error
-    result = R.delete(world.mine, SLUG)
+    result = R.delete(world.mine, SLUG, [])
     assert result.outcome is Outcome.FAILED and not world.mine.exists()
     assert "휴지통" in result.detail and SLUG in result.detail and said in result.detail
+
+
+def test_nothing_is_deleted_while_repo_or_related_is_working(world, gh, trash):
+    for busy in (world.mine, world.other):
+        with repo_lock(busy):
+            result = R.delete(world.mine, SLUG, [world.other])
+        assert result.outcome is Outcome.SKIPPED and "아무것도 지우지 않았습니다" in result.detail
+        assert "작업하는 중" in result.detail and str(busy) in result.detail
+    assert world.mine.exists() and gh.calls == [] and not list(trash.iterdir())
+
+
+def test_no_new_work_starts_while_the_folder_is_moving(world, trash, monkeypatch):
+    """휴지통으로 옮기는 동안 다른 프로세스의 명령줄은 그 저장소와 안에 든 등록 저장소를 건너뛴다."""
+    inner, broken = world.mine / "inner", world.mine / "broken"
+    g(world.tmp, "clone", "-q", str(world.remote), str(inner))
+    broken.mkdir()  # 저장소가 아니게 된 등록 폴더에서는 상위 저장소의 .git 이 나온다. 스스로 막히지 않아야 한다
+    register(world.mine, inner)
+    write(world.mine, "a.txt", "edit\n")
+    seen, move = [], R.move_to_trash
+
+    def moving(path):
+        r = subprocess.run([sys.executable, "-m", "repo_sync", "commit", "mine", "inner", "--json"],
+                           capture_output=True, timeout=60)
+        seen.extend((x["outcome"], x["detail"]) for x in json.loads(r.stdout)["results"])
+        move(path)
+    monkeypatch.setattr(R, "move_to_trash", moving)
+    assert R.delete(world.mine, None, [inner, broken, world.other]).outcome is Outcome.SUCCESS
+    assert [o for o, _d in seen] == ["skipped"] * 2 and all("작업하는 중" in d for _o, d in seen)
+    assert not world.mine.exists()
+    with repo_lock(world.other):  # 끝나면 잠금을 모두 푼다
+        with pytest.raises(Busy), repo_lock(world.other):
+            pass
 
 
 def test_move_to_trash_failure_leaves_folder(tmp_path, monkeypatch):

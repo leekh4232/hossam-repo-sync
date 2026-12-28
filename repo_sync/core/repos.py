@@ -157,6 +157,10 @@ class Config:
         """repo 폴더 안에 든 다른 등록 저장소. 폴더를 지우면 함께 없어진다."""
         return [r for r in self.repos if holds(repo, r)]
 
+    def related(self, repo: Path) -> list[Path]:
+        """repo 안에 들었거나 repo 가 들어 있는 다른 등록 저장소. 이 중 하나라도 작업 중이면 repo 폴더를 지우지 않는다."""
+        return [r for r in self.repos if holds(repo, r) or holds(r, repo)]
+
     def missing(self) -> list[Path]:
         """폴더가 없어(지웠거나 옮겼거나 외장 디스크를 뺐거나) managed() 가 건너뛰는 저장소.
 

@@ -1548,19 +1548,20 @@ class QuitSyncDialog(QDialog):
         pass
 
 
-class QuitWaitDialog(QDialog):
-    """종료하기 전에 확인이나 하던 작업이 끝나기를 기다린다. 기다리지 않고 끝내면 accept, 종료를 그만두면 reject 다."""
+class WaitDialog(QDialog):
+    """확인이나 하던 작업이 끝나기를 기다린다. 그만두면 reject, leave 단추(기다리지 않고 종료 등)를 누르면 accept 다."""
 
-    def __init__(self, parent, text: str, leave: str):
+    def __init__(self, parent, text: str, leave: str = ""):
         super().__init__(parent)
         self.setWindowTitle("Hossam Repo Sync")
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setMinimumWidth(520)
-        self.leave_btn = button(leave, self.accept)
-        self.cancel_btn = button("취소", self.reject)
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(self.leave_btn)
+        if leave:
+            self.leave_btn = button(leave, self.accept)
+            row.addWidget(self.leave_btn)
+        self.cancel_btn = button("취소", self.reject)
         row.addWidget(self.cancel_btn)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)

@@ -27,11 +27,12 @@ from ..core import ssh as SSH
 from ..core import sync as S
 from ..core import update as U
 from ..core.batch import PARALLEL, run_many
+from ..core.lock import delete_lock
 from ..core.sync import Outcome
 from .common import (app_icon, button, is_busy, is_changing, label, plain, run_async, session_ending, show_in_dock,
                      warn)
 from .dialogs import (CloneDialog, ConflictDialog, CreateDialog, JournalDialog, ManageDialog, McpDialog,
-                      QuitSyncDialog, QuitWaitDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog)
+                      QuitSyncDialog, SettingsDialog, SshDialog, SyncDialog, UpdateDialog, WaitDialog)
 from .explorer import Explorer
 from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
@@ -119,6 +120,7 @@ class MainWindow(QMainWindow):
         self.explorer.unregisterRequested.connect(self.unregister_repos)
         self.explorer.foldersAdded.connect(self.register_folders)
         self._deleting = False  # 폴더 삭제나 이력 초기화를 하는 중
+        self._delete_check: WaitDialog | None = None  # 폴더를 지우기 전에 사라질 것을 확인하는 중
 
         self._sync_task = Task("정기작업")
         self._sync_stop = threading.Event()
@@ -160,7 +162,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._asking_quit = False
         self._quit_box: QuitSyncDialog | None = None
-        self._wait_box: QuitWaitDialog | None = None  # 종료하기 전에 확인이나 하던 작업이 끝나기를 기다리는 중
+        self._wait_box: WaitDialog | None = None  # 종료하기 전에 확인이나 하던 작업이 끝나기를 기다리는 중
         self._hidden_at = datetime.now()  # 트레이로 숨은 시각(창 없이 시작했으면 시작한 시각)
         QApplication.instance().setQuitOnLastWindowClosed(False)  # 끝내는 것은 quit() 이 맡는다
         self._apply_tray()
@@ -429,9 +431,9 @@ class MainWindow(QMainWindow):
             return
         self._finish_quit()
 
-    def _wait(self, text: str, leave_text: str, leave, cancel) -> QuitWaitDialog:
+    def _wait(self, text: str, leave_text: str, leave, cancel) -> WaitDialog:
         """종료하기 전에 기다리는 창을 띄운다. 기다리지 않겠다고 하면 leave, 종료를 그만두면 cancel 을 부른다."""
-        self._wait_box = QuitWaitDialog(self._dialog_parent(), text, leave_text)
+        self._wait_box = WaitDialog(self._dialog_parent(), text, leave_text)
         self._wait_box.accepted.connect(leave)
         self._wait_box.rejected.connect(cancel)
         self._wait_box.show()
@@ -441,7 +443,7 @@ class MainWindow(QMainWindow):
         """새 창을 붙일 곳. 다른 대화 상자가 떠 있으면 그 위에 뜨게 한다."""
         return QApplication.activeModalWidget() or (self if self.isVisible() else None)
 
-    def _quit_checked(self, box: QuitWaitDialog, needed: bool) -> None:
+    def _quit_checked(self, box: WaitDialog, needed: bool) -> None:
         if not box.isVisible():
             return  # 확인하는 사이에 그대로 종료했거나 종료를 그만두었다
         box.hide()
@@ -1010,7 +1012,10 @@ class MainWindow(QMainWindow):
         """저장소 폴더들을 휴지통으로 보낸다. 고른 것 전체를 보여 주고 한 번만 묻고, 고르면 GitHub 저장소도 지운다.
 
         폴더가 이미 없는 저장소는 묻지 않고 목록에서만 뺀다. 폴더가 없어지면 안에 든 저장소까지 등록도 푼다.
+        묻기 전의 확인은 파일이 많으면 오래 걸리므로 백그라운드에서 하고, 그동안 취소할 수 있는 창을 띄운다.
         """
+        if self._deleting or self._delete_check is not None:
+            return
         for repo in [r for r in repos if not r.exists()]:
             self._forget(repo)
             self.statusBar().showMessage(f"{repo.name}: 폴더가 이미 없어 목록에서 뺐습니다")
@@ -1021,17 +1026,54 @@ class MainWindow(QMainWindow):
         touched = list(dict.fromkeys([*repos, *(i for inner in inside.values() for i in inner)]))
         if self._refuse_busy(remove.ACTION, touched):
             return
-        infos = {r: remove.inspect(r, inside[r]) for r in repos}
-        answer = self._ask_delete(infos)
-        if answer is None or self._refuse_busy(remove.ACTION, touched):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
-            return
+        related: dict[Path, list[Path]] = {}
+        name = self._repos_label(repos)
+        cancelled = threading.Event()
+        task = Task(f"{remove.ACTION} 전 확인")
+        task.update(detail=name)
+        box = self._delete_check = WaitDialog(self, f"「{name}」 폴더를 지우면 사라질 것을 확인하는 중…\n"
+                                                    "아직 아무것도 지우지 않았습니다.")
+
+        def cancel() -> None:
+            cancelled.set()
+            self.statusBar().showMessage(f"{name}: {remove.ACTION}를 취소했습니다")
+
+        def closed(_code: int) -> None:
+            task.end()
+            self._delete_check = None
+        box.rejected.connect(cancel)
+        box.finished.connect(closed)
+
+        def check() -> dict[Path, remove.Info]:
+            related.update((r, self.config.related(r)) for r in repos)
+            with delete_lock(list(dict.fromkeys(x for r in repos for x in (r, *related[r])))):
+                pass
+            return {r: remove.inspect(r, inside[r]) for r in repos if not cancelled.is_set()}
+
+        def checked(infos: dict[Path, remove.Info]) -> None:
+            if cancelled.is_set():
+                return
+            box.accept()
+            # 확인하는 사이에 트레이에서 종료를 눌렀으면 묻지 않는다
+            answer = None if self._quitting or self._asking_quit else self._ask_delete(infos)
+            if answer is None or self._refuse_busy(remove.ACTION, touched):  # 묻는 사이에 트레이에서 정기작업을 시작했을 수 있다
+                return
+            self._run_alone(remove.ACTION, repos,
+                            lambda r: remove.delete(r, infos[r].slug if answer else None, related[r]), finished)
+
+        def failed(message: str) -> None:
+            if cancelled.is_set():
+                return
+            box.accept()
+            warn(self, f"{name}: {remove.ACTION}", f"확인을 마치지 못해 아무것도 지우지 않았습니다.\n{message}")
 
         def finished(result: S.SyncResult) -> None:
             journal.record(remove.ACTION, result)
             if not result.path.exists():
                 for repo in (result.path, *inside[result.path]):
                     self._forget(repo)
-        self._run_alone(remove.ACTION, repos, lambda r: remove.delete(r, infos[r].slug if answer else None), finished)
+        box.show()
+        run_async(check, checked, failed)
 
     def reset_histories(self, repos: list[Path]) -> None:
         """저장소들의 커밋 이력을 초기화한다. 고른 것 전체를 보여 주고 한 번만 묻는다."""

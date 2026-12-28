@@ -934,18 +934,7 @@ def test_close_hides_to_tray_and_quit_runs_sync_first(window, world, monkeypatch
 
 def _answer(text):
     """곧 뜰 물음 창에서 그 글이 적힌 버튼을 누른다. text 가 None 이면 Esc 로 닫는다."""
-    from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QMessageBox
-
-    def click():
-        box = QApplication.activeModalWidget()
-        assert isinstance(box, QMessageBox)
-        if text is None:
-            box.reject()
-        else:
-            next(b for b in box.buttons() if b.text() == text).click()
-
-    QTimer.singleShot(50, click)
+    _box(lambda box: box.reject() if text is None else next(b for b in box.buttons() if b.text() == text).click())
 
 
 def test_quit_without_sync_skips_it(window, world, monkeypatch):
@@ -1407,9 +1396,18 @@ def deletable(window, world, monkeypatch, tmp_path):
 
 
 def _box(act):
-    """곧 뜰 물음 창을 act 에 넘긴다."""
+    """곧 뜰 물음 창을 act 에 넘긴다. 폴더 삭제는 확인하는 창이 먼저 뜨므로 물음 창이 될 때까지 기다린다."""
     from PySide6.QtCore import QTimer
-    QTimer.singleShot(50, lambda: act(QApplication.activeModalWidget()))
+    from PySide6.QtWidgets import QMessageBox
+    end = time.time() + 20
+
+    def look():
+        box = QApplication.activeModalWidget()
+        if isinstance(box, QMessageBox):
+            act(box)
+        elif time.time() < end:
+            QTimer.singleShot(50, look)
+    QTimer.singleShot(50, look)
 
 
 def _key(key):
@@ -1472,7 +1470,7 @@ def test_delete_enter_means_folder_only(window, world, deletable):
 def test_delete_cancel_keeps_everything(window, world, deletable, act):
     _box(act)
     window.delete_repos([world.mine])
-    QThreadPool.globalInstance().waitForDone()
+    settle()
     assert deletable == [] and world.mine.exists()
 
 
@@ -1525,9 +1523,64 @@ def test_delete_refused_while_repo_is_working(window, world, deletable, monkeypa
     deletable.clear()
     _box(lambda box: (window.run_scheduled_sync(), _key(Qt.Key.Key_Return)(box)))
     window.delete_repos([world.mine])
+    wait(lambda: deletable)
     assert [c[0] for c in deletable] == ["warn"] and world.mine.exists()
     go.set()
     wait(lambda: not window._auto_syncing)
+
+
+@pytest.mark.parametrize("name", ["mine", "mine/inner"])
+def test_delete_refused_while_command_line_is_working(window, world, deletable, name):
+    """명령줄과 AI 연결이 쓰는 잠금이 걸려 있으면 묻지 않고 알리며, 물음 창을 띄운 사이에 걸려도 지우지 않는다."""
+    from repo_sync.core.lock import repo_lock
+    inner, busy = world.mine / "inner", world.home / name
+    g(world.home, "clone", "-q", str(world.remote), str(inner))
+    window.config.add_repo(inner)
+    with repo_lock(busy):
+        window.delete_repos([world.mine])
+        wait(lambda: deletable)
+        settle()
+    lock = repo_lock(busy)
+    _box(lambda box: (lock.__enter__(), _key(Qt.Key.Key_Return)(box)))
+    window.delete_repos([world.mine])
+    wait(lambda: len(deletable) == 2)
+    lock.__exit__(None, None, None)
+    for kind, text in deletable:
+        assert kind == "warn" and "작업하는 중" in text and str(busy) in text and "지우지 않았습니다" in text
+    assert world.mine.exists() and len(window.explorer.statuses) >= 1 and window.centralWidget().isEnabled()
+
+
+def test_delete_check_can_be_cancelled_and_runs_once(window, world, deletable, monkeypatch):
+    """확인이 오래 걸려도 창이 멈추지 않는다. 취소하면 늦게 끝난 확인은 아무 일도 하지 않고, 다시 지울 수 있다."""
+    from repo_sync.core import remove as R
+    from test_panel import slow  # test_panel 이 이 파일을 불러오므로 여기서 부른다
+    go, calls = slow(monkeypatch, R, "inspect")
+    window.delete_repos([world.mine])
+    box = window._delete_check
+    wait(lambda: calls)
+    window.delete_repos([world.mine])
+    assert box.isVisible() and window._delete_check is box and not window._idle()
+    box.cancel_btn.click()
+    assert not box.isVisible() and window._delete_check is None
+    go.set()
+    settle()
+    assert len(calls) == 1 and deletable == [] and world.mine.exists()
+    _answer("아니요, 폴더만 삭제")
+    window.delete_repos([world.mine])
+    wait(lambda: not window.explorer.statuses)
+    assert deletable == [("trash", world.mine)]
+
+
+def test_delete_stops_when_the_check_fails(window, world, deletable, monkeypatch):
+    from repo_sync.core import remove as R
+
+    def fail(*_a):
+        raise OSError("읽지 못함")
+    monkeypatch.setattr(R, "inspect", fail)
+    window.delete_repos([world.mine])
+    wait(lambda: deletable)
+    assert [c[0] for c in deletable] == ["warn"] and "읽지 못함" in deletable[0][1]
+    assert world.mine.exists() and window._delete_check is None and window._idle()
 
 
 def test_delete_takes_registered_repo_inside(window, world, deletable, monkeypatch):
@@ -1564,6 +1617,7 @@ def test_nothing_starts_while_deleting(window, world, deletable, monkeypatch):
     monkeypatch.setattr(R, "move_to_trash", lambda p: (go.wait(10), trash(p)))
     _answer("아니요, 폴더만 삭제")
     window.delete_repos([world.mine])
+    wait(lambda: window._deleting)
     assert not window.centralWidget().isEnabled() and not window._idle()
     window.run_scheduled_sync()
     window.quit()

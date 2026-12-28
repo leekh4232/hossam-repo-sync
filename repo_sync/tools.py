@@ -169,7 +169,7 @@ def delete_folder(config: R.Config, names: list[str], confirm: bool = False) -> 
         return {"action": "delete_folder", "executed": False, "warning": remove.WARNING,
                 "targets": [{"name": repo.name, "path": str(repo), "blocked": blocked,
                              "detail": [f"폴더: {repo}", *(lost or ["이 컴퓨터에만 있는 것: 없음"])]}]}
-    result = remove.delete_folder(repo, [*inside, *(r for r in config.repos if R.holds(r, repo))])
+    result = remove.delete_folder(repo, config.related(repo))
     if not repo.exists():
         try:
             with R.edit() as saved:

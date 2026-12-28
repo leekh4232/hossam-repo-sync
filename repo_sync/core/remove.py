@@ -14,7 +14,7 @@ from . import github as GH
 from . import journal
 from .batch import PARALLEL
 from .git import IN_PROGRESS_LABEL, GitError, git, git_dir, git_run, has_head, in_progress, parse_status
-from .lock import Busy, repo_lock
+from .lock import Busy, delete_lock
 from .repos import holds
 from .sync import OS_JUNK, Outcome, SyncResult
 
@@ -274,8 +274,20 @@ def move_to_trash(path: Path) -> None:
                       "폴더가 휴지통보다 크거나, 안쪽 경로가 너무 길 수 있습니다.")
 
 
-def delete(repo: Path, slug: str | None) -> SyncResult:
+def delete(repo: Path, slug: str | None, related: list[Path]) -> SyncResult:
     """폴더를 휴지통으로 옮기고, slug 를 주면 그 GitHub 저장소도 지운다.
+
+    이 저장소나 related(Config.related)를 다른 곳에서 작업 중이면 건너뛰고, 지우는 동안에는 새 작업을 시작하지 못하게 한다.
+    """
+    try:
+        with delete_lock([repo, *related]):
+            return _delete(repo, slug)
+    except Busy as e:
+        return SyncResult(repo, Outcome.SKIPPED, f"아무것도 지우지 않았습니다. {e}")
+
+
+def _delete(repo: Path, slug: str | None) -> SyncResult:
+    """잠근 뒤에 하는 삭제.
 
     되살릴 수 있는 폴더를 먼저 옮긴다. 그래야 중간에 실패해도 되돌릴 수 없는 것을 잃지 않는다.
     GitHub 가 거절할 것이 뻔하면 폴더만 사라지지 않도록, 지울 수 있는지부터 확인한다.
@@ -312,17 +324,7 @@ def delete(repo: Path, slug: str | None) -> SyncResult:
 
 
 def delete_folder(repo: Path, related: list[Path]) -> SyncResult:
-    """창 밖(명령줄·AI 도구)에서 폴더만 휴지통으로 옮기고 작업 기록에 남긴다. 성공이 아니면 폴더는 그대로다.
-
-    이 저장소나 related(이 저장소가 들어 있거나 이 저장소 안에 든 등록 저장소)를 다른 곳에서 작업 중이면 건너뛴다.
-    잠금 파일이 .git 안에 열려 있으면 윈도우가 폴더를 옮기지 못하므로, 확인만 하고 푼 뒤에 옮긴다.
-    """
-    try:
-        for r in (repo, *related):
-            with repo_lock(r):
-                pass
-        result = delete(repo, None) if can_delete(repo) else SyncResult(repo, Outcome.SKIPPED, NOT_DELETABLE)
-    except Busy as e:
-        result = SyncResult(repo, Outcome.SKIPPED, str(e))
+    """창 밖(명령줄·AI 도구)에서 폴더만 휴지통으로 옮기고 작업 기록에 남긴다. 성공이 아니면 폴더는 그대로다."""
+    result = delete(repo, None, related) if can_delete(repo) else SyncResult(repo, Outcome.SKIPPED, NOT_DELETABLE)
     journal.record(ACTION, result)
     return result
