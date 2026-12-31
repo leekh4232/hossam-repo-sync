@@ -1,6 +1,7 @@
 """화면 꾸밈: 시스템의 밝은·어두운 모드를 따르는 색과 스타일시트."""
 from __future__ import annotations
 
+import sys
 from contextlib import suppress
 
 from PySide6.QtCore import QPointF, Qt
@@ -24,8 +25,8 @@ QStatusBar {{ color: {muted}; background: {bg}; }}
 QStatusBar::item {{ border: none; }}
 
 #card {{ background: {surface}; border: 1px solid {border}; border-radius: 14px; }}
-QLabel#brand {{ font-size: 18px; font-weight: 800; }}
-QLabel#title {{ font-size: 20px; font-weight: 700; }}
+QLabel#brand {{ {title_font} font-size: 18px; font-weight: 800; }}
+QLabel#title {{ {title_font} font-size: 20px; font-weight: 700; }}
 QLabel#muted {{ color: {muted}; }}
 QLabel#section {{ color: {muted}; font-size: 12px; font-weight: 700; }}
 QLabel#chip {{ background: {raised}; border: 1px solid {border}; border-radius: 11px;
@@ -155,6 +156,8 @@ def _restyle(app) -> None:
     c["check"] = _icon("check", "#ffffff", [(7, 16), (13, 21), (23, 9)])
     # 선택창의 펼침 화살표. 모드마다 색이 달라 색 이름을 붙여 따로 저장한다
     c["arrow"] = _icon(f"arrow-{c['muted'][1:]}", c["muted"], [(7, 11), (15, 19), (23, 11)])
+    # 맥의 기본 글꼴은 굵게 해도 한글만 가늘게 나온다. 한글과 영문을 한 글꼴로 써서 굵기를 맞춘다
+    c["title_font"] = 'font-family: "Apple SD Gothic Neo";' if sys.platform == "darwin" else ""
     pal = QPalette()
     roles = QPalette.ColorRole
     for role, key in ((roles.Window, "bg"), (roles.Base, "field"), (roles.AlternateBase, "raised"),
