@@ -1,4 +1,4 @@
-"""명령줄(hossam-repo-sync status …)과 AI 도구(MCP). 창과 같은 core 를 부르는지, 종료 코드와 JSON 이 맞는지 본다."""
+"""명령줄(mallang-repo-sync status …)과 AI 도구(MCP). 창과 같은 core 를 부르는지, 종료 코드와 JSON 이 맞는지 본다."""
 import io
 import json
 

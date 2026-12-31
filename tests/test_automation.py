@@ -117,7 +117,7 @@ def test_autostart_refresh_updates_old_path(tmp_path, monkeypatch):
     autostart.refresh()
     assert not autostart.is_enabled()  # 등록하지 않은 컴퓨터에는 새로 등록하지 않는다
     autostart.set_enabled(True)
-    new = "/Applications/hossam-repo-sync.app/Contents/MacOS/hossam-repo-sync"
+    new = "/Applications/mallang-repo-sync.app/Contents/MacOS/mallang-repo-sync"
     monkeypatch.setattr(sys, "executable", new)
     autostart.refresh()
     assert new in autostart._file().read_text(encoding="utf-8")

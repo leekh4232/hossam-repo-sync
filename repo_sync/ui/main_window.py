@@ -38,7 +38,7 @@ from .feedback import FeedbackDialog
 from .repo_panel import RepoPanel, add_ignores, ask_discard
 from .transfer_bar import Task, TransferBar
 
-MANUAL_URL = "https://hossam.kr/apps/hossam-repo-sync/manual.html"
+MANUAL_URL = "https://hossam.kr/apps/mallang-repo-sync/manual.html"
 
 
 class MainWindow(QMainWindow):
@@ -56,7 +56,7 @@ class MainWindow(QMainWindow):
         self.version = __version__
         self._update_checking = False
         self._scan_id = 0
-        self.setWindowTitle(f"Hossam Repo Sync {__version__}")
+        self.setWindowTitle(f"말랑말랑 Repo Sync {__version__}")
         self.resize(1360, 840)
         self.menuBar().addMenu("도움말").addAction("사용법", lambda: QDesktopServices.openUrl(QUrl(MANUAL_URL)))
 
@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
         self.home_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(label("Hossam Repo Sync", "brand"))
+        head.addWidget(label("말랑말랑 Repo Sync", "brand"))
         head.addSpacing(6)
         head.addWidget(self.home_label, 1)
         for text, tip, slot, kind in (
@@ -72,7 +72,7 @@ class MainWindow(QMainWindow):
             ("환경설정", "자동 시작·트레이, 자동 새로 고침, 정기작업, 충돌 자동 처리, 업데이트 설정",
              self.open_settings, ""),
             ("SSH 키", "SSH 키(인증서)를 만들거나 사용할 키를 지정", self.open_ssh, ""),
-            ("MCP 등록", "이 컴퓨터의 AI 도구(Claude Code·Codex)가 이 앱을 MCP 서버(hrs)로 쓰게 등록하거나 등록을 풂",
+            ("MCP 등록", "이 컴퓨터의 AI 도구(Claude Code·Codex)가 이 앱을 MCP 서버(mallang-repo-sync)로 쓰게 등록하거나 등록을 풂",
              self.open_mcp, ""),
             ("관리 대상", "등록한 저장소와 그룹을 정함. 등록을 풀어도 파일은 지우지 않음",
              self.open_manage, ""),
@@ -362,7 +362,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             menu.addAction("종료", self.quit)
             self.tray = QSystemTrayIcon(app_icon(), self)
-            self.tray.setToolTip("Hossam Repo Sync")
+            self.tray.setToolTip("말랑말랑 Repo Sync")
             self.tray.setContextMenu(menu)
             self.tray.activated.connect(self._tray_activated)
             self.tray.show()
@@ -677,7 +677,7 @@ class MainWindow(QMainWindow):
             return
         text = error or f"정기작업에서 손볼 저장소가 있습니다.\n{summary}"
         if self.tray is not None and not self.isVisible():
-            self.tray.showMessage("Hossam Repo Sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
+            self.tray.showMessage("말랑말랑 Repo Sync 정기작업", text, QSystemTrayIcon.MessageIcon.Warning)
             return
         QApplication.alert(self)
         box = QMessageBox(QMessageBox.Icon.Warning, "정기작업", text, parent=self)

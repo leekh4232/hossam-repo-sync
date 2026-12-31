@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hossam-repo-sync"
-version = "0.26.3"
+name = "mallang-repo-sync"
+version = "0.26.4"
 description = "Windows·Mac 공용 git 저장소 관리 GUI (PySide6)"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -15,10 +15,7 @@ dependencies = ["PySide6-Essentials>=6.6", "Pygments>=2.15", "truststore>=0.9"]
 dev = ["pytest>=8", "pyinstaller>=6.6"]
 
 [project.gui-scripts]
-hossam-repo-sync = "repo_sync.app:main"
-
-[project.scripts]
-hrs = "repo_sync.cli:main"  # 창 없이 쓰는 명령줄과 MCP 서버(hrs mcp)
+mallang-repo-sync = "repo_sync.app:main"  # 명령을 주면 창 없이 명령줄과 MCP 서버로 동작한다
 
 [tool.setuptools.packages.find]
 include = ["repo_sync*"]

@@ -43,7 +43,7 @@ def _parser() -> _Parser:
     group = _Parser(add_help=False)
     group.add_argument("--group", action="append", default=[], metavar="그룹",
                        help="이 그룹에 든 저장소. 여러 번 줄 수 있고, 여러 그룹에 든 저장소도 한 번만 함")
-    p = _Parser(prog="hossam-repo-sync", description="Hossam Repo Sync 명령줄. 인자 없이 실행하면 창을 엶",
+    p = _Parser(prog="mallang-repo-sync", description="말랑말랑 Repo Sync 명령줄. 인자 없이 실행하면 창을 엶",
                 epilog="종료 코드: 0 문제 없음, 1 실패, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)")
     sub = p.add_subparsers(dest="command", metavar="명령")
     sub.add_parser("list", parents=[common], help="등록한 저장소의 이름·경로와 그룹")

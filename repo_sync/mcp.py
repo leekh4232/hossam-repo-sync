@@ -26,13 +26,13 @@ from .core.settings import SettingsError
 from .tools import TOOLS, ToolError, call
 
 INSTRUCTIONS = (
-    "이 컴퓨터에서 Hossam Repo Sync 가 관리하는 git 저장소(등록한 저장소)의 상태를 보고 "
+    "이 컴퓨터에서 말랑말랑 Repo Sync 가 관리하는 git 저장소(등록한 저장소)의 상태를 보고 "
     "동기화(pull → 커밋 → push), pull, 커밋, push 를 함. 저장소를 묶은 그룹 단위로도 고를 수 있음. "
     "저장소 폴더를 관리 대상에 등록(register)·등록 해제(unregister)하고, 원격 저장소를 받아 바로 등록(clone)할 수도 있음. "
     "사용자가 이런 저장소 일을 시키면 git 명령을 직접 치지 않고 이 도구를 씀. "
     "먼저 status 로 할 일을 보고, 바꾸는 도구(sync, pull, commit, push, commit_push, register, unregister, clone)는 "
     "사용자가 시킨 저장소·폴더·주소에만 씀. "
-    "결과의 outcome 이 conflict 이면 충돌을 직접 풀지 말고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알림. "
+    "결과의 outcome 이 conflict 이면 충돌을 직접 풀지 말고 사용자에게 말랑말랑 Repo Sync 창의 충돌 처리에서 풀도록 알림. "
     "unregister 는 관리 대상에서 빼기만 하고 폴더와 파일, 원격 저장소는 지우지 않음. "
     "delete_folder 는 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 풂. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓰고, "
     "confirm 없이 먼저 불러 사라질 것(detail 의 모든 줄. 안에 든 다른 저장소와 Git 이 무시하는 파일도 나옴)을 사용자에게 보여 준 뒤 확인을 받고 나서만 confirm 으로 부름. "
@@ -42,9 +42,10 @@ INSTRUCTIONS = (
 )
 
 
-_PENDING = "HOSSAM_REPO_SYNC_MCP_PENDING"  # 다시 실행한 새 판이 이어서 처리할 요청 한 줄
-REPLACED = ("Hossam Repo Sync 앱이 이 MCP 서버가 뜬 뒤에 업데이트되어 이 요청을 처리하지 못했습니다. "
-            "AI 대화를 새로 시작하거나(Claude Code 는 /mcp 에서 hrs 다시 연결) 명령줄 hossam-repo-sync <명령> --json 을 쓰세요.")
+# 다시 실행한 새 판이 이어서 처리할 요청 한 줄. 0.26.3 까지의 서버도 이 이름으로 넘기므로 바꾸지 않는다
+_PENDING = "HOSSAM_REPO_SYNC_MCP_PENDING"
+REPLACED = ("말랑말랑 Repo Sync 앱이 이 MCP 서버가 뜬 뒤에 업데이트되어 이 요청을 처리하지 못했습니다. "
+            "AI 대화를 새로 시작하거나(Claude Code 는 /mcp 에서 mallang-repo-sync 다시 연결) 명령줄 mallang-repo-sync <명령> --json 을 쓰세요.")
 
 
 def _fingerprint() -> tuple | None:
@@ -108,7 +109,7 @@ def _use(name: str, args: dict) -> str:
 def _answer(method: str, params: dict) -> dict | None:
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                "serverInfo": {"name": "hossam-repo-sync", "version": __version__},
+                "serverInfo": {"name": "mallang-repo-sync", "version": __version__},
                 "instructions": INSTRUCTIONS}
     if method == "ping":
         return {}

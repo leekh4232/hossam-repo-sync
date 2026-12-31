@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 SERVICE = "io.github.leekh4232.repo-sync.feedback"
 ACCOUNT = "github"
-LABEL = "Hossam Repo Sync"  # 키체인 접근을 묻는 창과 키체인 앱에 보이는 이름
+LABEL = "말랑말랑 Repo Sync"  # 키체인 접근을 묻는 창과 키체인 앱에 보이는 이름
 
 
 class CredentialError(Exception):

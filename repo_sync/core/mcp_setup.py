@@ -1,4 +1,4 @@
-"""AI 도구(Claude Code·Codex)에 이 앱의 MCP 서버(hrs)를 등록하거나 등록을 푼다.
+"""AI 도구(Claude Code·Codex)에 이 앱의 MCP 서버를 등록하거나 등록을 푼다.
 
 등록 상태는 각 도구의 설정 파일을 읽어서 보고, 바꾸는 일은 각 도구의 등록 명령(claude mcp add·remove,
 codex mcp add·remove)에 맡긴다. 설정 파일을 직접 고치지 않으므로 그 파일의 다른 내용은 건드리지 않는다.
@@ -15,9 +15,11 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import appname
 from .proc import Result, build_env, run
 
-NAME = "hrs"
+NAME = "mallang-repo-sync"
+_OLD_NAME = "hrs"  # 0.26.3 까지의 등록 이름
 REGISTERED, DIFFERENT, MISSING, UNREADABLE, ABSENT = "등록됨", "경로가 다름", "등록 안 됨", "읽지 못함", "없음"
 
 
@@ -28,11 +30,11 @@ class Tool:
     env_var: str  # 설정 폴더를 바꾸는 환경 변수
     default_dir: Path  # 환경 변수를 주지 않을 때 쓰는 설정 폴더
     orca_folder: str  # Orca 설정 폴더 안에서 이 도구의 설정 폴더들을 두는 곳
-    add: tuple[str, ...]  # 등록 명령. 뒤에 -- <실행 파일> mcp 가 붙는다
-    remove: tuple[str, ...]
+    add: tuple[str, ...]  # 등록 명령. 뒤에 <이름> -- <실행 파일> mcp 가 붙는다
+    remove: tuple[str, ...]  # 뒤에 <이름> 이 붙는다
 
-    def read(self, folder: Path) -> dict | None:
-        """설정 폴더에 등록된 hrs 항목. 없으면 None, 설정 파일을 읽지 못하면 ValueError·OSError."""
+    def read(self, folder: Path, name: str = NAME) -> dict | None:
+        """설정 폴더에 name 으로 등록된 항목. 없으면 None, 설정 파일을 읽지 못하면 ValueError·OSError."""
         if self.key == "claude":
             # 사용자 범위 등록은 설정 폴더(기본은 홈 폴더)의 .claude.json 맨 위 mcpServers 에 있다
             path = (Path.home() if folder == self.default_dir else folder) / ".claude.json"
@@ -47,15 +49,15 @@ class Tool:
         servers = (data.get(key) or {}) if isinstance(data, dict) else None
         if not isinstance(servers, dict):
             raise ValueError("뜻밖의 모양")
-        entry = servers.get(NAME)
+        entry = servers.get(name)
         return entry if isinstance(entry, dict) else None
 
 
 _TOOLS = (
     Tool("claude", "Claude Code", "CLAUDE_CONFIG_DIR", Path.home() / ".claude", "claude-profiles",
-         ("mcp", "add", "--scope", "user", NAME), ("mcp", "remove", "--scope", "user", NAME)),
+         ("mcp", "add", "--scope", "user"), ("mcp", "remove", "--scope", "user")),
     Tool("codex", "Codex", "CODEX_HOME", Path.home() / ".codex", "codex-accounts",
-         ("mcp", "add", NAME), ("mcp", "remove", NAME)),
+         ("mcp", "add"), ("mcp", "remove")),
 )
 
 
@@ -82,7 +84,7 @@ def app_command() -> str | None:
     """등록할 실행 파일(지금 실행 중인 이 앱). 소스로 실행 중이거나 맥의 임시 위치에서 돌면 None."""
     if not getattr(sys, "frozen", False):
         return None
-    exe = sys.executable
+    exe = appname.program()
     return None if "AppTranslocation" in Path(exe).parts else exe
 
 
@@ -161,7 +163,7 @@ def _check(target: Target, args: list[str]) -> None:
 
 
 def register(target: Target, command: str) -> None:
-    """hrs 를 지금 실행 파일로 등록한다. 다른 경로로 등록돼 있으면 풀고 다시 등록한다. 실패하면 RuntimeError.
+    """MCP 서버를 지금 실행 파일로 등록한다. 다른 경로로 등록돼 있으면 풀고 다시 등록한다. 실패하면 RuntimeError.
 
     푼 뒤 등록에 실패하면 전에 되던 등록이 없어지지 않게 되돌린다.
     """
@@ -173,22 +175,62 @@ def register(target: Target, command: str) -> None:
             before = target.tool.read(target.folder)
         except (OSError, ValueError):
             pass  # 되돌릴 것을 모를 뿐, 등록은 그대로 해 본다
-        _check(target, list(target.tool.remove))
+        _check(target, [*target.tool.remove, NAME])
     try:
-        _check(target, [*target.tool.add, "--", command, "mcp"])
+        _check(target, [*target.tool.add, NAME, "--", command, "mcp"])
     except RuntimeError as e:
         if not before or not before.get("command"):
             raise
         try:
-            _check(target, [*target.tool.add, "--", str(before["command"]), *_args(before)])
+            _check(target, [*target.tool.add, NAME, "--", str(before["command"]), *_args(before)])
         except RuntimeError:
             raise RuntimeError(f"{e}\n이전 등록({before['command']})도 되돌리지 못해 지금은 등록이 없습니다.") from e
         raise RuntimeError(f"{e}\n이전 등록({before['command']})으로 되돌려 두었습니다.") from e
 
 
 def unregister(target: Target) -> None:
-    """hrs 등록을 푼다. 등록돼 있지 않으면 아무것도 하지 않는다. 실패하면 RuntimeError."""
+    """MCP 서버의 등록을 푼다. 등록돼 있지 않으면 아무것도 하지 않는다. 실패하면 RuntimeError."""
     if target.program is None or not target.usable:
         raise RuntimeError(target.detail or "등록을 풀 수 없는 대상")
     if target.state in (DIFFERENT, REGISTERED, UNREADABLE):
-        _check(target, list(target.tool.remove))
+        _check(target, [*target.tool.remove, NAME])
+
+
+def adopt_old() -> None:
+    """옛 이름(hrs)의 등록을 지금 이름으로 바꾼다. 새 등록이 되는 것을 본 뒤에 옛것을 지우고, 안 된 것은 다음에 켤 때 다시 한다.
+
+    설정만 바꾸므로 열려 있는 AI 대화의 서버는 계속 돈다.
+    """
+    command = app_command()
+    if command is None or _by_old_app(command):
+        return  # 앱이 아직 옛 자리에 있으면(Homebrew) 경로가 또 바뀌므로 그 뒤에 한다
+    left = [t for t in find_targets(command) if t.state in (MISSING, REGISTERED) and _old_entry(t)]
+    if not left or not _answers(command):
+        return
+    for target in left:
+        try:
+            if target.state == MISSING:
+                register(target, command)
+            if _state(target.tool, target.folder, command)[0] == REGISTERED:
+                _check(target, [*target.tool.remove, _OLD_NAME])
+        except RuntimeError:
+            pass
+
+
+def _by_old_app(command: str) -> bool:
+    return "hossam-repo-sync" in command.lower().replace(" ", "-")
+
+
+def _old_entry(target: Target) -> bool:
+    """이 앱이 옛 이름으로 한 등록이 있는지. 사용자가 고친 것이나 다른 프로그램의 것이면 거짓."""
+    try:
+        entry = target.tool.read(target.folder, _OLD_NAME) or {}
+    except (OSError, ValueError):
+        return False
+    return _by_old_app(str(entry.get("command"))) and _args(entry) == ["mcp"] and not entry.get("env")
+
+
+def _answers(command: str) -> bool:
+    """등록할 명령이 MCP 서버로 답하는지."""
+    hello = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+    return f'"{NAME}"' in run([command, "mcp"], input=hello.encode(), timeout=60).text

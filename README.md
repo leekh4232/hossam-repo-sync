@@ -1,10 +1,10 @@
-# Hossam Repo Sync
+# 말랑말랑 Repo Sync
 
-Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관리하고, 한 번에 pull·커밋·push 하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
+말랑말랑 Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관리하고, 한 번에 pull·커밋·push 하는 데스크톱 프로그램입니다. Windows 와 macOS 에서 같은 화면으로 동작합니다.
 
-- 소개 페이지: <https://hossam.kr/apps/hossam-repo-sync/>
-- 사용법 매뉴얼: <https://hossam.kr/apps/hossam-repo-sync/manual.html>
-- 내려받기: [최신 릴리스](https://github.com/leekh4232/hossam-repo-sync/releases/latest)
+- 소개 페이지: <https://hossam.kr/apps/mallang-repo-sync/>
+- 사용법 매뉴얼: <https://hossam.kr/apps/mallang-repo-sync/manual.html>
+- 내려받기: [최신 릴리스](https://github.com/leekh4232/mallang-repo-sync/releases/latest)
 
 ![주 화면](docs/screenshots/01-main-changes.png)
 
@@ -31,8 +31,8 @@ Hossam Repo Sync 는 하나씩 등록한 git 저장소를 한 화면에서 관�
 이어서 앱을 설치함. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 이 방법으로 받은 앱에만 써야 함
 
 ```sh
-brew install --cask leekh4232/tap/hossam-repo-sync
-xattr -dr com.apple.quarantine "/Applications/Hossam Repo Sync.app"
+brew install --cask leekh4232/tap/mallang-repo-sync
+xattr -dr com.apple.quarantine /Applications/mallang-repo-sync.app
 ```
 
 직접 받은 앱이 「응용 프로그램」 폴더에 있으면 설치가 멈춤. 앱을 끝내고 휴지통으로 옮긴 뒤 다시 설치함. 설정은 남음
@@ -51,7 +51,7 @@ Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
 ```powershell
 scoop install git
 scoop bucket add hossam https://github.com/leekh4232/scoop-bucket
-scoop install hossam/hossam-repo-sync
+scoop install hossam/mallang-repo-sync
 ```
 
 직접 받은 앱을 쓰고 있었다면 앱을 끝내고 Scoop으로 설치한 뒤 이전 파일을 지움. 설정은 그대로 이어짐. 자동 시작과 AI(MCP) 등록은 새 앱에서 다시 함
@@ -59,31 +59,31 @@ scoop install hossam/hossam-repo-sync
 ### 업데이트와 삭제
 
 - 맥 업데이트: 앱 안의 자동 업데이트
-- 맥 삭제: `brew uninstall --cask hossam-repo-sync`
+- 맥 삭제: `brew uninstall --cask mallang-repo-sync`
 - 윈도우에서 앱 끝내기: 창을 닫아도 트레이에 남으므로 트레이 아이콘을 오른쪽 클릭해 「종료」 선택. 켜져 있으면 Scoop의 업데이트와 삭제가 멈춤
-- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update hossam-repo-sync` 실행. 앱 안의 자동 업데이트도 가능
-- 윈도우 삭제: `scoop uninstall hossam-repo-sync`
+- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update mallang-repo-sync` 실행. 앱 안의 자동 업데이트도 가능
+- 윈도우 삭제: `scoop uninstall mallang-repo-sync`
 
 지우기 전에 자동 시작과 AI(MCP) 등록을 끄고 앱을 끝냄. 설정은 지워지지 않음
 
 ### 직접 내려받기
 
-[릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 내려받습니다.
+[릴리스](https://github.com/leekh4232/mallang-repo-sync/releases)에서 내려받습니다.
 
-- macOS (Apple Silicon): `hossam-repo-sync-macos-arm64.zip` 을 풀어 `hossam-repo-sync.app` 을 실행합니다. 처음 켤 때 앱 이름이 `Hossam Repo Sync.app` 으로 바뀝니다.
-- Windows: `hossam-repo-sync-windows-x64.exe` 를 실행합니다. 처음 켤 때 파일 이름이 `Hossam Repo Sync.exe` 로 바뀝니다.
-- ARM용 Windows (Snapdragon PC, Apple Silicon 맥의 가상 컴퓨터): 0.25.3 부터 `hossam-repo-sync-windows-arm64.exe` 를 실행합니다. x64 파일도 실행됩니다.
+- macOS (Apple Silicon): `mallang-repo-sync-macos-arm64.zip` 을 풀어 `mallang-repo-sync.app` 을 실행합니다.
+- Windows: `mallang-repo-sync-windows-x64.exe` 를 실행합니다. 처음 켤 때 파일 이름이 `mallang-repo-sync.exe` 로 바뀝니다.
+- ARM용 Windows (Snapdragon PC, Apple Silicon 맥의 가상 컴퓨터): `mallang-repo-sync-windows-arm64.exe` 를 실행합니다. x64 파일도 실행됩니다.
   - 속도: Apple Silicon 맥의 Windows 11 가상 컴퓨터에서 `list --json` 을 번갈아 12번씩 돌렸을 때 끝나는 시간의 가운뎃값이 x64 4.7초, ARM64 2.3초였습니다.
   - 「Failed to remove temporary directory」 경고 창: 같은 비교에서 양쪽 모두 뜨지 않아 효과를 확인하지 못했습니다. 다만 ARM64 파일은 알려진 원인(ARM용 Windows 가 x64 프로그램의 파일을 한동안 잠금)을 피하므로 줄어들 것으로 봅니다. 창이 뜨면 「확인」을 누르면 계속됩니다. 명령줄은 그 창을 닫아야 끝납니다.
 
 > [!WARNING]
 > **macOS 에서 처음 열 때 차단됩니다.** Apple 개발자 서명이 없는 프로그램이라, 브라우저로 내려받은 앱은 「손상되었기 때문에 열 수 없습니다」 또는 「확인되지 않은 개발자」 경고와 함께 열리지 않습니다. 아래 순서로 한 번만 풀어 주면 됩니다.
 >
-> 1. 압축을 풀어 `hossam-repo-sync.app` 을 「응용 프로그램」 폴더로 옮깁니다.
+> 1. 압축을 풀어 `mallang-repo-sync.app` 을 「응용 프로그램」 폴더로 옮깁니다.
 > 2. 터미널에서 아래 명령을 실행합니다.
 >
 >    ```bash
->    xattr -dr com.apple.quarantine /Applications/hossam-repo-sync.app
+>    xattr -dr com.apple.quarantine /Applications/mallang-repo-sync.app
 >    ```
 >
 > 3. 앱을 다시 엽니다.
@@ -93,36 +93,13 @@ scoop install hossam/hossam-repo-sync
 > [!NOTE]
 > **Windows 에서는** 처음 실행할 때 「Windows 의 PC 보호」 창이 뜹니다. 「추가 정보」를 누른 뒤 「실행」을 누릅니다.
 
-### 프로그램 이름
-
-0.9.2 부터 화면에 보이는 이름이 `Hossam Repo Sync` 입니다. 0.9.3 부터는 설치된 앱·실행 파일 이름도 프로그램이 처음 켜질 때 스스로 바꿉니다. 0.8.0·0.9.2 에서 자동 업데이트로 넘어와도 따로 할 일은 없습니다.
-
-- macOS: `hossam-repo-sync.app` → `Hossam Repo Sync.app`
-- Windows: `hossam-repo-sync.exe`(또는 받은 그대로의 `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe`) → `Hossam Repo Sync.exe`
-- 이름을 바꾼 뒤 새 이름으로 다시 켜지고, 「컴퓨터를 켤 때 자동 시작」도 새 경로로 다시 등록합니다.
-- 설정과 등록한 저장소 목록, 작업 기록은 이름과 상관없는 폴더에 있어 그대로 이어집니다.
-- 이름을 바꿀 수 없으면(앱이 있는 폴더에 쓸 권한이 없음, 같은 이름의 앱이 이미 있음, macOS 가 격리 표시가 남은 앱을 임시 위치에서 실행한 경우 등) 옛 이름 그대로 실행합니다.
-- 저장소 이름과 릴리스 파일 이름(`hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe`)은 그대로입니다. 이전 버전의 자동 업데이트가 이 이름으로 새 버전을 찾기 때문입니다.
-- Windows 에서 작업 표시줄에 고정했거나 바탕 화면에 만든 바로 가기, macOS Dock 에 고정한 앱은 옛 경로를 가리키므로 다시 만들어야 할 수 있습니다.
-- 알려진 점: Windows 에서 이름을 바꿀 때 쓴 작은 보조 스크립트 폴더(`%TEMP%\hossam-repo-sync-rename-…`)가 지워지지 않고 남습니다. 지워도 됩니다.
-
-### repo-sync 에서 옮겨 오기
-
-0.4.0 부터 프로그램 이름이 `repo-sync` 에서 `hossam-repo-sync` 로 바뀌었습니다. 0.3.3 이하를 쓰고 있었다면 새 버전을 한 번 직접 받아야 합니다. 옛 버전은 이름이 바뀐 파일을 알아보지 못해, 업데이트 알림에 「릴리스 페이지 열기」 버튼만 나옵니다.
-
-1. 쓰던 `repo-sync` 를 끝냅니다. 트레이 아이콘 메뉴의 「종료」를 누릅니다.
-2. 위의 방법으로 `hossam-repo-sync` 를 설치하고 엽니다.
-3. 옛 파일(`repo-sync.app` 또는 `repo-sync-windows-x64.exe`)을 지웁니다.
-
-홈 폴더·정기작업·SSH 키 설정과 작업 기록은 그대로 이어집니다. 자동 시작을 켜 두었다면 새 프로그램을 처음 열 때 등록된 경로도 새것으로 바뀝니다. 그다음 버전부터는 다시 자동으로 업데이트됩니다.
-
 ### 소스로 실행하기
 
 Python 3.11 이상이 필요합니다.
 
 ```sh
-git clone https://github.com/leekh4232/hossam-repo-sync.git
-cd hossam-repo-sync
+git clone https://github.com/leekh4232/mallang-repo-sync.git
+cd mallang-repo-sync
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
@@ -391,7 +368,7 @@ python -m repo_sync
 
 ![업데이트 알림](docs/screenshots/19-update.png)
 
-- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/hossam-repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다. 릴리스에 붙은 목록 파일(`latest.json`) 하나만 읽습니다. 0.25.5 까지는 시간당 60번으로 제한된 GitHub API 를 읽어, 같은 공유기의 다른 앱이 그 횟수를 다 쓰면 확인이 실패했습니다.
+- 확인하는 때: 프로그램을 시작할 때 GitHub 의 [릴리스](https://github.com/leekh4232/mallang-repo-sync/releases)에서 가장 새 버전을 읽어 지금 버전과 비교합니다. 로그인 없이 읽으며, 토큰을 쓰지 않습니다. 릴리스에 붙은 목록 파일(`latest.json`) 하나만 읽습니다. 0.25.5 까지는 시간당 60번으로 제한된 GitHub API 를 읽어, 같은 공유기의 다른 앱이 그 횟수를 다 쓰면 확인이 실패했습니다.
   - 「환경설정」의 「시작할 때 업데이트 확인」으로 끌 수 있습니다. 기본값은 켬입니다.
   - 직접 확인하려면 창 오른쪽 아래의 「업데이트 확인」, 트레이 아이콘 메뉴의 「업데이트 확인」, 「환경설정」의 「지금 확인」 중 하나를 누릅니다. 확인하지 못하면 까닭과 함께 「릴리스 페이지 열기」 단추가 나옵니다.
   - 시작할 때의 확인은 새 버전이 없거나 인터넷이 안 되면 아무것도 띄우지 않습니다. 직접 확인했을 때만 결과를 알려 줍니다.
@@ -404,7 +381,7 @@ python -m repo_sync
   - macOS: zip 을 풀어 지금 앱을 바꾸고, 격리(quarantine) 표시를 지운 뒤 다시 엽니다.
   - 바꾸다 실패하면 원래 파일로 되돌리고, 다시 열린 프로그램이 실패한 이유를 알려 줍니다.
   - 「지금 업데이트」로 끝날 때는 「프로그램을 종료할 때 실행」으로 켜 둔 정기작업을 하지 않습니다.
-- ARM용 Windows: 0.25.3 부터는 x64 파일로 쓰고 있어도 컴퓨터를 보고 ARM64 파일을 받습니다. 그 파일이 없는 릴리스에서는 x64 파일을 받습니다. 0.25.2 이하의 업데이트는 x64 파일만 받으므로, 바로 ARM64 로 옮기려면 프로그램을 끝내고 릴리스에서 `hossam-repo-sync-windows-arm64.exe` 를 직접 받아 지금 파일과 바꿉니다.
+- ARM용 Windows: 0.25.3 부터는 x64 파일로 쓰고 있어도 컴퓨터를 보고 ARM64 파일을 받습니다. 그 파일이 없는 릴리스에서는 x64 파일을 받습니다. 0.25.2 이하의 업데이트는 x64 파일만 받으므로, 바로 ARM64 로 옮기려면 프로그램을 끝내고 릴리스에서 `mallang-repo-sync-windows-arm64.exe` 를 직접 받아 지금 파일과 바꿉니다.
 - 자동으로 바꾸지 않는 경우: 알림 창에 「릴리스 페이지 열기」 버튼만 나옵니다.
   - 소스로 실행 중일 때 (`python -m repo_sync`)
   - 프로그램이 있는 폴더에 쓸 권한이 없을 때
@@ -414,7 +391,7 @@ python -m repo_sync
 
 ### 도움말 메뉴
 
-「도움말 → 사용법」(0.25.0 부터)을 누르면 [사용법 매뉴얼](https://hossam.kr/apps/hossam-repo-sync/manual.html)이 기본 브라우저로 열립니다.
+「도움말 → 사용법」(0.25.0 부터)을 누르면 [사용법 매뉴얼](https://hossam.kr/apps/mallang-repo-sync/manual.html)이 기본 브라우저로 열립니다.
 
 - macOS: 화면 맨 위 메뉴 막대의 「도움말」
 - Windows: 프로그램 창 맨 위의 「도움말」
@@ -541,20 +518,20 @@ python -m repo_sync
 0.10.0 부터 창 없이 명령줄로도 씁니다. 창과 같은 기능을 부르고, 결과는 창에서 한 작업과 같은 「작업 기록」에 남습니다.
 
 ```sh
-hossam-repo-sync list                      # 관리 대상의 저장소와 그룹
-hossam-repo-sync status                    # 원격까지 확인해 올릴 것·받을 것 보기
-hossam-repo-sync status hossam-blog --no-fetch
-hossam-repo-sync sync hossam-blog -m "글 추가"  # pull → 커밋 → push
-hossam-repo-sync pull --all
-hossam-repo-sync push hossam-blog soriamp --json
-hossam-repo-sync sync --group 블로그 --group 앱   # 그룹 단위, 겹치는 저장소는 한 번만
-hossam-repo-sync register ~/workspace/soriamp   # 폴더를 저장소로 등록
-hossam-repo-sync unregister soriamp             # 관리 대상에서만 뺌(파일은 그대로)
-hossam-repo-sync clone git@github.com:me/repo.git ~/workspace --name repo   # 받고 바로 등록
-hossam-repo-sync reset-history soriamp          # 지워질 것만 보기
-hossam-repo-sync reset-history soriamp --yes    # 이력 초기화(되돌릴 수 없음)
-hossam-repo-sync delete-folder soriamp          # 사라질 것만 보기
-hossam-repo-sync delete-folder soriamp --yes    # 폴더를 휴지통으로 옮기고 등록 해제
+mallang-repo-sync list                      # 관리 대상의 저장소와 그룹
+mallang-repo-sync status                    # 원격까지 확인해 올릴 것·받을 것 보기
+mallang-repo-sync status hossam-blog --no-fetch
+mallang-repo-sync sync hossam-blog -m "글 추가"  # pull → 커밋 → push
+mallang-repo-sync pull --all
+mallang-repo-sync push hossam-blog soriamp --json
+mallang-repo-sync sync --group 블로그 --group 앱   # 그룹 단위, 겹치는 저장소는 한 번만
+mallang-repo-sync register ~/workspace/soriamp   # 폴더를 저장소로 등록
+mallang-repo-sync unregister soriamp             # 관리 대상에서만 뺌(파일은 그대로)
+mallang-repo-sync clone git@github.com:me/repo.git ~/workspace --name repo   # 받고 바로 등록
+mallang-repo-sync reset-history soriamp          # 지워질 것만 보기
+mallang-repo-sync reset-history soriamp --yes    # 이력 초기화(되돌릴 수 없음)
+mallang-repo-sync delete-folder soriamp          # 사라질 것만 보기
+mallang-repo-sync delete-folder soriamp --yes    # 폴더를 휴지통으로 옮기고 등록 해제
 ```
 
 - 명령: `list`, `status`, `sync`, `pull`, `commit`, `push`, `commit-push`, `register`, `unregister`, `clone`, `reset-history`, `delete-folder`, `mcp`, `help`. 인자 없이 실행하면 지금처럼 창이 열립니다.
@@ -577,12 +554,12 @@ hossam-repo-sync delete-folder soriamp --yes    # 폴더를 휴지통으로 옮�
 - 여러 저장소를 주면 일괄 작업처럼 서로 상관없는 저장소는 8개까지 동시에 합니다. 사람이 볼 때는 끝난 저장소부터 한 줄씩 나오고, `--json` 의 `results` 는 저장소 순서입니다.
 - 창이 같은 저장소를 작업하고 있으면 그 저장소는 기다리지 않고 「건너뜀」으로 넘어갑니다. 명령줄끼리도 마찬가지입니다.
 - 이력 초기화를 뺀 강제 push, 변경 버리기, 되돌리기, 충돌 취소, GitHub 저장소 삭제는 명령줄에 없습니다. 충돌은 창에서 풉니다.
-- 실행 파일 위치: macOS 는 `/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync`, Windows 는 프로그램 폴더의 `Hossam Repo Sync.exe` 입니다. 소스로 설치했다면 `hrs` 또는 `python -m repo_sync` 로 부릅니다.
+- 실행 파일 위치: macOS 는 `/Applications/mallang-repo-sync.app/Contents/MacOS/mallang-repo-sync`, Windows 는 프로그램 폴더의 `mallang-repo-sync.exe` 입니다. 소스로 설치했다면 `mallang-repo-sync` 또는 `python -m repo_sync` 로 부릅니다.
 - Windows 의 실행 파일은 창용 프로그램이라, 명령 프롬프트·PowerShell 이 끝나기를 기다리지 않고 종료 코드도 받지 못합니다. 결과를 기다리려면 `| Out-String` 처럼 파이프로 받거나 `start /wait` 로 실행합니다.
 
 ### AI 연결
 
-AI(Claude Code, Codex)에게 저장소 일을 시키면 git 명령을 직접 치는 대신 이 프로그램을 쓰게 할 수 있습니다. `hossam-repo-sync mcp` 가 MCP 서버(AI 가 다른 프로그램의 기능을 불러 쓰는 연결 규격)로 동작합니다.
+AI(Claude Code, Codex)에게 저장소 일을 시키면 git 명령을 직접 치는 대신 이 프로그램을 쓰게 할 수 있습니다. `mallang-repo-sync mcp` 가 MCP 서버(AI 가 다른 프로그램의 기능을 불러 쓰는 연결 규격)로 동작합니다.
 
 - 도구: `list`, `status`(읽기만 함), `sync`, `pull`, `commit`, `push`, `commit_push`(저장소를 바꿈), `register`, `unregister`, `clone`(관리 대상을 바꿈). 0.18.0 부터 `list` 가 그룹도 보여 주고, 나머지 도구는 `groups` 로 그룹 단위로 고를 수 있습니다. 도구 설명에 언제 쓰는지, 무엇을 바꾸는지, 되돌리기 어려운 것이 무엇인지 적혀 있습니다.
 - 0.20.0 부터 AI 가 저장소 폴더를 등록(`register`, 절대 경로 `paths`)하고 등록을 풀며(`unregister`, `repos`), 원격 저장소를 받아 바로 등록(`clone`, `url`·`parent` 필수, `name` 선택)할 수 있음. 규칙은 명령줄과 같고, `unregister` 는 파일을 지우지 않음
@@ -592,7 +569,7 @@ AI(Claude Code, Codex)에게 저장소 일을 시키면 git 명령을 직접 치
 - 위쪽의 「MCP 등록」 단추로 등록하거나 등록을 풉니다(0.13.0 부터). 이 컴퓨터의 Claude Code·Codex 와 Orca 가 따로 둔 Claude Code 프로필·Codex 계정 설정 폴더를 찾아 상태(등록됨, 경로가 다름, 등록 안 됨, 없음)를 보여 주고, 체크한 대상에 지금 실행 중인 앱의 경로로 등록합니다. 경로가 다르면 지우고 다시 등록합니다. 도구가 설치돼 있지 않거나 설정 폴더가 없는 대상은 고를 수 없습니다.
 - 등록은 각 도구의 등록 명령(`claude mcp add`, `codex mcp add`)으로 하므로 설정 파일의 다른 내용은 바뀌지 않습니다. 이미 열려 있는 AI 대화는 새로 시작해야 반영됩니다.
 - 앱을 업데이트해도 이미 떠 있던 MCP 서버가 깨지지 않습니다(0.13.0 부터). macOS 는 다음 요청을 받을 때 새 판으로 스스로 다시 실행하고, Windows 는 옛 판으로 계속 답합니다. 그래도 처리하지 못하면 앱이 업데이트되었으니 대화를 새로 시작하라는 글을 돌려줍니다.
-- 알려진 점: 0.12.0 이하에서 띄운 MCP 서버는 이 기능이 없어, 0.13.0 으로 업데이트한 뒤 `ZipImportError` 같은 오류를 낼 수 있습니다. AI 대화를 새로 시작하거나 Claude Code 의 `/mcp` 에서 hrs 를 다시 연결하면 풀립니다.
+- 알려진 점: 0.12.0 이하에서 띄운 MCP 서버는 이 기능이 없어, 0.13.0 으로 업데이트한 뒤 `ZipImportError` 같은 오류를 낼 수 있습니다. AI 대화를 새로 시작하거나 Claude Code 의 `/mcp` 에서 mallang-repo-sync 를 다시 연결하면 풀립니다.
 - 알려진 점: Windows 에서 이 앱이 연 Claude·터미널·VS Code 안의 MCP 서버(또는 명령줄)는 0.19.1 이하에서 앱의 임시 폴더(`_MEI…`)를 함께 써, 앱을 업데이트하면 `No such file or directory: '…\_MEI…\base_library.zip'` 오류를 냈습니다. 0.19.2 부터는 앱이 여는 프로그램이 따로 임시 폴더를 씁니다. 0.19.1 이하에서 0.19.2 로 처음 업데이트한 뒤에는 앱에서 열어 둔 Claude·터미널·VS Code 를 한 번 닫았다가 다시 여세요.
 - 알려진 점: Windows 에서 0.23.0 이하의 MCP 서버는 AI 도구가 연결을 먼저 닫으면 `[Errno 22] Invalid argument` 오류 창을 띄울 수 있었음. 0.23.1 부터는 오류 창 없이 조용히 끝남
 - 등록 명령과 AI 지침에 붙여 넣을 글은 [AI.md](AI.md) 에 있습니다.
@@ -610,17 +587,17 @@ python -m pytest
 ## 빌드와 배포
 
 ```sh
-pyinstaller --noconfirm hossam-repo-sync.spec
+pyinstaller --noconfirm mallang-repo-sync.spec
 ```
 
-- macOS 에서는 `dist/hossam-repo-sync.app`, Windows 에서는 `dist/hossam-repo-sync.exe` 가 만들어집니다. 각 OS 의 실행 파일은 그 OS 에서만 만들 수 있습니다.
+- macOS 에서는 `dist/mallang-repo-sync.app`, Windows 에서는 `dist/mallang-repo-sync.exe` 가 만들어집니다. 각 OS 의 실행 파일은 그 OS 에서만 만들 수 있습니다.
 - 경로에 대괄호(`[`, `]`)가 들어 있는 폴더에서 빌드하면 실행할 때 `No module named '_pyi_rth_utils'` 오류가 납니다. 대괄호가 없는 경로로 복사해 빌드하세요.
 - GitHub Actions 의 `build` 워크플로가 macOS, Windows(x64), ARM용 Windows 에서 테스트와 빌드를 돌립니다. Actions 화면에서 수동으로 실행할 수 있습니다.
 - 프로그램 아이콘(실행 파일·작업 표시줄·Dock·트레이 공통)은 `repo_sync/assets` 에 있습니다. 그림을 바꾸려면 `tools/make_icon.py` 를 고쳐 맥에서 `python tools/make_icon.py` 를 실행합니다.
-- 소개 페이지와 사용법은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/hossam-repo-sync/` 에 있습니다. 그 저장소의 `main` 에 push 하면 <https://hossam.kr/apps/hossam-repo-sync/> 에 올라갑니다. 이 저장소의 `docs` 에는 README 그림과 개발 문서만 둡니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
+- 소개 페이지와 사용법은 [hossam-main](https://github.com/leekh4232/hossam-main) 저장소의 `apps/mallang-repo-sync/` 에 있습니다. 그 저장소의 `main` 에 push 하면 <https://hossam.kr/apps/mallang-repo-sync/> 에 올라갑니다. 이 저장소의 `docs` 에는 README 그림과 개발 문서만 둡니다. 페이지의 내려받기 버튼은 가장 새 릴리스의 첨부 파일로 연결됩니다.
 - `v` 로 시작하는 태그를 push 하면 빌드 결과가 릴리스에 첨부됩니다. 프로그램의 「릴리스」 탭에서 릴리스를 만들어도 태그가 올라가므로 똑같이 첨부됩니다.
 - 빌드는 파일마다 이름·크기·SHA-256 과 릴리스 본문을 적은 `latest.json` 을 함께 첨부합니다(`tools/make_latest.py`). 릴리스 본문은 `RELEASE_NOTES.md` 이며, 나중에 본문을 고치면 `latest.json` 도 다시 만들어 올립니다.
-- 자동 업데이트는 `latest.json` 의 버전을 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `hossam-repo-sync-macos-arm64.zip`, `hossam-repo-sync-windows-x64.exe`, `hossam-repo-sync-windows-arm64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고 `RELEASE_NOTES.md` 를 새로 쓰며, 첨부 파일 이름은 바꾸지 않습니다.
+- 자동 업데이트는 `latest.json` 의 버전을 `repo_sync/__init__.py` 의 `__version__` 과 비교하고, 첨부 파일을 `mallang-repo-sync-macos-arm64.zip`, `mallang-repo-sync-windows-x64.exe`, `mallang-repo-sync-windows-arm64.exe` 라는 이름으로 찾습니다. 릴리스를 낼 때는 `__version__` 과 `pyproject.toml` 의 버전을 태그와 같게 올리고 `RELEASE_NOTES.md` 를 새로 쓰며, 첨부 파일 이름은 바꾸지 않습니다.
 
 ```sh
 git tag v0.4.0

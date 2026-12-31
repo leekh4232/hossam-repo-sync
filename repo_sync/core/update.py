@@ -23,20 +23,20 @@ from pathlib import Path
 
 import truststore
 
-from . import settings
+from . import appname, settings
 
-REPO = "leekh4232/hossam-repo-sync"
+REPO = "leekh4232/mallang-repo-sync"
 # 빌드가 릴리스마다 붙이는 목록 파일(tools/make_latest.py). 로그인 없는 api.github.com 은 인터넷 주소마다
 # 한 시간에 60번뿐이라 같은 공유기의 다른 앱이 다 쓰면 403 이 오므로 부르지 않는다
 LATEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 PAGE_URL = f"https://github.com/{REPO}/releases/latest"
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # .github/workflows/build.yml 이 릴리스에 붙이는 파일 이름과 같아야 한다
-ASSET_NAMES = {"darwin": "hossam-repo-sync-macos-arm64.zip", "win32": "hossam-repo-sync-windows-x64.exe"}
-ARM_WINDOWS_ASSET = "hossam-repo-sync-windows-arm64.exe"
+ASSET_NAMES = {"darwin": "mallang-repo-sync-macos-arm64.zip", "win32": "mallang-repo-sync-windows-x64.exe"}
+ARM_WINDOWS_ASSET = "mallang-repo-sync-windows-arm64.exe"
 _MACHINE_ARM64 = 0xAA64  # IMAGE_FILE_MACHINE_ARM64
-_APP_NAME = "hossam-repo-sync.app"  # zip 안의 앱 이름
-_MAC_BINARY = "Contents/MacOS/hossam-repo-sync"
+_APP_NAME = appname.NEW_MAC  # zip 안의 앱 이름
+_MAC_BINARY = "Contents/MacOS/mallang-repo-sync"
 
 
 class UpdateError(Exception):
@@ -107,7 +107,7 @@ def _urlopen(req, timeout: float):
 
 
 def _http_get(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "hossam-repo-sync"})
+    req = urllib.request.Request(url, headers={"User-Agent": "mallang-repo-sync"})
     with _urlopen(req, timeout=15) as r:
         return r.read()
 
@@ -188,7 +188,7 @@ def verify(path: Path, asset: Asset) -> None:
             with zipfile.ZipFile(path) as z:
                 ok = f"{_APP_NAME}/{_MAC_BINARY}" in z.namelist()
         if not ok:
-            raise UpdateError("받은 파일이 Hossam Repo Sync 앱을 담은 zip 이 아닙니다.")
+            raise UpdateError("받은 파일이 말랑말랑 Repo Sync 앱을 담은 zip 이 아닙니다.")
     elif asset.name.endswith(".exe"):
         with path.open("rb") as f:
             if f.read(2) != b"MZ":
@@ -202,7 +202,7 @@ def download(asset: Asset, folder: Path, progress=None, cancelled=None, opener=_
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / asset.name
-    req = urllib.request.Request(asset.url, headers={"User-Agent": "hossam-repo-sync"})
+    req = urllib.request.Request(asset.url, headers={"User-Agent": "mallang-repo-sync"})
     try:
         with opener(req, timeout=30) as r, path.open("wb") as f:
             done = 0
@@ -241,14 +241,8 @@ def install_target(executable: str | None = None, frozen: bool | None = None,
     platform = platform or sys.platform
     if not frozen:
         return None
-    exe = Path(executable or sys.executable)
-    if platform == "win32":
-        target = exe
-    elif platform == "darwin":
-        target = next((p for p in exe.parents if p.suffix == ".app"), None)
-        if target is None or "AppTranslocation" in target.parts:
-            return None
-    else:
+    target = appname.bundle(executable or appname.program(), platform)
+    if target is None or "AppTranslocation" in target.parts:
         return None
     return target if os.access(target.parent, os.W_OK) else None
 
@@ -349,7 +343,7 @@ try {{
             Start-Sleep -Milliseconds 500
         }}
     }}
-    if (-not $moved) {{ throw '프로그램이 끝나지 않아 실행 파일을 바꾸지 못했습니다. AI 도구(Claude Code·Codex)가 띄운 Hossam Repo Sync MCP 서버가 떠 있으면 그 대화를 닫고 다시 업데이트하세요.' }}
+    if (-not $moved) {{ throw '프로그램이 끝나지 않아 실행 파일을 바꾸지 못했습니다. AI 도구(Claude Code·Codex)가 띄운 말랑말랑 Repo Sync MCP 서버가 떠 있으면 그 대화를 닫고 다시 업데이트하세요.' }}
     try {{
         Move-Item -LiteralPath $new -Destination $exe -ErrorAction Stop
     }} catch {{
@@ -392,4 +386,4 @@ def start_install(target: Path, downloaded: Path, pid: int | None = None, platfo
 
 def work_dir() -> Path:
     """받은 파일과 보조 스크립트를 둘 임시 폴더."""
-    return Path(tempfile.mkdtemp(prefix="hossam-repo-sync-update-"))
+    return Path(tempfile.mkdtemp(prefix="mallang-repo-sync-update-"))

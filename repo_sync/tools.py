@@ -289,7 +289,7 @@ def _tool(name: str, description: str, props: dict, read_only: bool = False, req
 
 
 _AFTER = ("서로 상관없는 저장소는 동시에 하고(같은 저장소의 워크트리·같은 원격·서브모듈로 얽힌 저장소는 차례로), "
-          "결과는 저장소 순서로 돌려줌. 등록했으나 폴더가 없거나 git 저장소가 아니어서 하지 않은 저장소는 not_found 에 경로로 적음. 다른 곳(Hossam Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
+          "결과는 저장소 순서로 돌려줌. 등록했으나 폴더가 없거나 git 저장소가 아니어서 하지 않은 저장소는 not_found 에 경로로 적음. 다른 곳(말랑말랑 Repo Sync 창 등)에서 작업 중인 저장소는 기다리지 않고 건너뜀(skipped). "
           "충돌이 나면 그 저장소는 병합 중으로 멈춰 두고 conflict 를 돌려줌. 충돌은 이 도구로 풀지 않고 사용자에게 창에서 풀도록 알림. "
           "상위 저장소는 받았으나 서브모듈 일부를 받지 못하면(서브모듈의 커밋 안 된 변경과 겹침, 받지 않은 서브모듈 폴더에 남은 파일 등) "
           "그 서브모듈은 손대지 않고 partial 을 돌려주며 동기화는 커밋·push 하지 않음. 받지 않은 서브모듈 폴더에 OS 부산물(.DS_Store, Thumbs.db, desktop.ini)과 "
@@ -304,7 +304,7 @@ TOOLS = {t["name"]: t for t in (
           "unknown(상태나 원격 확인 실패). 서브모듈의 할 일(받지 않음, 받을·올릴 커밋, 커밋 안 된 변경, 포인터 바뀜)도 pending 으로 보고 "
           "submodules 에 서브모듈마다 한 줄로 적음. "
           f"ignored_tracked 에는 이미 추적 중이라 무시 규칙(.gitignore 등)이 듣지 않는 파일을 {_IGNORED_LIMIT}개까지, ignored_tracked_count 에 "
-          "그 수를 적음. 이런 파일은 바뀔 때마다 커밋되므로, 있으면 사용자에게 알리고 Hossam Repo Sync 창의 「추적 그만하기」로 "
+          "그 수를 적음. 이런 파일은 바뀔 때마다 커밋되므로, 있으면 사용자에게 알리고 말랑말랑 Repo Sync 창의 「추적 그만하기」로 "
           "정리하도록 안내함. "
           "파일과 커밋은 바꾸지 않음. fetch 가 true 면 원격 추적 정보(origin/*)만 새로 받음(서브모듈 포함)",
           {"repos": _repos("볼 저장소. repos·groups 를 모두 빼면 전부"), "groups": _GROUPS,
@@ -361,7 +361,7 @@ TOOLS = {t["name"]: t for t in (
           "먼저 confirm 없이 불러 폴더 경로와 사라질 것(커밋하지 않은 변경, push 하지 않은 커밋, stash, 연결된 worktree, .env 처럼 Git 이 무시하는 파일·폴더, 서브모듈과 안에 든 다른 저장소의 것)을 빠짐없이 "
           "사용자에게 보여 주고, 사용자가 확인한 뒤에만 confirm: true 로 다시 부름. "
           "폴더 안에 다른 등록 저장소가 있으면 함께 지워지고 그 등록도 풀리므로, detail 에 나온 경로를 꼭 알림. 한 번에 저장소 하나만 받고 그룹·전체는 받지 않음. 이름이 겹치면 거절하므로 절대 경로로 다시 부름. "
-          "이 저장소나 안에 든 등록 저장소를 다른 곳(Hossam Repo Sync 창 등)에서 작업 중이거나 워크트리·서브모듈이면 건너뜀(skipped). "
+          "이 저장소나 안에 든 등록 저장소를 다른 곳(말랑말랑 Repo Sync 창 등)에서 작업 중이거나 워크트리·서브모듈이면 건너뜀(skipped). "
           "휴지통으로 옮기지 못하면 영구 삭제하지 않고 폴더와 등록을 그대로 둔 채 failed 를 돌려줌. detail 을 사용자에게 그대로 전함",
           {"repos": {**_repos("폴더를 지울 저장소. 하나만 줌"), "minItems": 1, "maxItems": 1}, "confirm": _CONFIRM},
           required=("repos",), destructiveHint=True, openWorldHint=False),

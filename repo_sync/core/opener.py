@@ -176,7 +176,7 @@ def show_properties(path: Path) -> None:
         if done.returncode:
             if "-1743" in done.stderr:  # 자동화 허용을 거절함
                 raise RuntimeError("Finder 를 다룰 권한이 없습니다. 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 "
-                                   "Hossam Repo Sync 의 Finder 를 켠 뒤 다시 해 보세요.")
+                                   "말랑말랑 Repo Sync 의 Finder 를 켠 뒤 다시 해 보세요.")
             raise RuntimeError(done.stderr.strip() or f"osascript 가 {done.returncode} 로 끝났습니다.")
     elif sys.platform == "win32":
         import ctypes

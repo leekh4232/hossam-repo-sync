@@ -22,7 +22,7 @@ from . import credential, settings
 # 모든 Hossam 앱이 함께 쓰는 GitHub App 의 Client ID(공개해도 되는 값)
 CLIENT_ID = "Iv23li9tblDqvQfLGF2q"
 
-REPO = "leekh4232/hossam-repo-sync"
+REPO = "leekh4232/mallang-repo-sync"
 ISSUES_PAGE = f"https://github.com/{REPO}/issues"
 REVOKE_PAGE = "https://github.com/settings/apps/authorizations"
 _ISSUES_URL = f"https://api.github.com/repos/{REPO}/issues"
@@ -132,7 +132,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _http_post(url: str, data: bytes, headers: dict[str, str]) -> tuple[int, dict, bytes]:
     """(상태 코드, 응답 헤더, 본문). 응답을 받지 못하면 OSError 나 HTTPException."""
     req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"User-Agent": "hossam-repo-sync", **headers})
+                                 headers={"User-Agent": "mallang-repo-sync", **headers})
     try:
         with urllib.request.build_opener(_Https, _NoRedirect).open(req, timeout=_TIMEOUT) as r:
             return r.status, dict(r.headers), r.read()

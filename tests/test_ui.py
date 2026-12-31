@@ -74,7 +74,7 @@ def test_help_menu_opens_manual(window, monkeypatch):
     (manual,) = top.menu().actions()
     assert (top.text(), manual.text()) == ("도움말", "사용법")
     manual.trigger()
-    assert opened == ["https://hossam.kr/apps/hossam-repo-sync/manual.html"]
+    assert opened == ["https://hossam.kr/apps/mallang-repo-sync/manual.html"]
 
 
 def bars():
@@ -1133,8 +1133,8 @@ def test_clone_dialog_clones_checked_repos(window, world, monkeypatch, tmp_path)
 
 def _release(version="9.9.9"):
     from repo_sync.core import update as U
-    base = f"https://github.com/leekh4232/hossam-repo-sync/releases/download/v{version}/"
-    return U.Release(version, "## 바뀐 점\n- 자동 업데이트", "https://github.com/leekh4232/hossam-repo-sync/releases/latest",
+    base = f"https://github.com/leekh4232/mallang-repo-sync/releases/download/v{version}/"
+    return U.Release(version, "## 바뀐 점\n- 자동 업데이트", "https://github.com/leekh4232/mallang-repo-sync/releases/latest",
                      tuple(U.Asset(n, base + n, 10, "a" * 64) for n in U.ASSET_NAMES.values()))
 
 
@@ -1149,7 +1149,7 @@ def test_update_dialog_from_source_only_links_to_release_page(window):
 def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypatch):
     from repo_sync.core import update as U
     started = []
-    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "hossam-repo-sync.app")
+    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "mallang-repo-sync.app")
     monkeypatch.setattr(U, "pick_asset", lambda release: release.assets[0])
     monkeypatch.setattr(U, "work_dir", lambda: tmp_path)
 
@@ -1166,13 +1166,13 @@ def test_update_dialog_downloads_then_starts_install(window, tmp_path, monkeypat
     assert d.installable and d.go.text() == "지금 업데이트"
     d.go.click()
     wait(lambda: d.restart)
-    assert started == [(tmp_path / "hossam-repo-sync.app", U.ASSET_NAMES["darwin"])] and shown == [(), (50, 100)]
+    assert started == [(tmp_path / "mallang-repo-sync.app", U.ASSET_NAMES["darwin"])] and shown == [(), (50, 100)]
 
 
 def test_update_dialog_download_failure_keeps_dialog_usable(window, tmp_path, monkeypatch):
     from repo_sync.core import update as U
     shown = []
-    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "hossam-repo-sync.app")
+    monkeypatch.setattr(U, "install_target", lambda: tmp_path / "mallang-repo-sync.app")
     monkeypatch.setattr(U, "pick_asset", lambda release: release.assets[0])
     monkeypatch.setattr(U, "work_dir", lambda: tmp_path)
 
@@ -1859,7 +1859,7 @@ def test_delete_github_missing_is_quiet(window, world, deletable, monkeypatch):
 
 
 def test_app_name_is_shown(window):
-    assert window.windowTitle().startswith("Hossam Repo Sync ")
+    assert window.windowTitle().startswith("말랑말랑 Repo Sync ")
 
 
 def test_window_picks_up_repos_registered_outside(window, world):

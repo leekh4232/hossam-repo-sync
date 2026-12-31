@@ -1,6 +1,7 @@
 name: build
 
 # 태그(v*)를 push 하면 맥, 윈도우(x64·ARM64) 빌드를 만들어 릴리스에 붙인다.
+# 같은 빌드를 두 이름으로 붙인다. hossam-repo-sync-* 는 0.26.3 까지의 자동 업데이트가 찾으므로 빼거나 바꾸지 않는다.
 # 태그 없이 빌드만 확인하려면 Actions 화면에서 수동 실행(workflow_dispatch)한다.
 on:
   push:
@@ -14,11 +15,11 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            asset: hossam-repo-sync-macos-arm64.zip
+            asset: repo-sync-macos-arm64.zip
           - os: windows-latest
-            asset: hossam-repo-sync-windows-x64.exe
+            asset: repo-sync-windows-x64.exe
           - os: windows-11-arm
-            asset: hossam-repo-sync-windows-arm64.exe
+            asset: repo-sync-windows-arm64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,17 +33,22 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - name: 빌드
-        run: pyinstaller --noconfirm hossam-repo-sync.spec
+        run: pyinstaller --noconfirm mallang-repo-sync.spec
       - name: 맥 앱 압축
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/hossam-repo-sync.app ${{ matrix.asset }}
+        run: |
+          ditto -c -k --keepParent dist/mallang-repo-sync.app mallang-${{ matrix.asset }}
+          mv dist/mallang-repo-sync.app dist/hossam-repo-sync.app
+          ditto -c -k --keepParent dist/hossam-repo-sync.app hossam-${{ matrix.asset }}
       - name: 윈도우 실행 파일 이름 정리
         if: runner.os == 'Windows'
-        run: Copy-Item dist/hossam-repo-sync.exe ${{ matrix.asset }}
+        run: |
+          Copy-Item dist/mallang-repo-sync.exe mallang-${{ matrix.asset }}
+          Copy-Item dist/mallang-repo-sync.exe hossam-${{ matrix.asset }}
       - uses: actions/upload-artifact@v4
         with:
-          name: hossam-repo-sync-${{ matrix.os }}
-          path: ${{ matrix.asset }}
+          name: mallang-repo-sync-${{ matrix.os }}
+          path: "*-${{ matrix.asset }}"
           if-no-files-found: error
 
   release:

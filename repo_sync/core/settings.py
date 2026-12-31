@@ -12,7 +12,7 @@ import os
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -38,12 +38,56 @@ def config_dir() -> Path:
     override = os.environ.get("REPO_SYNC_CONFIG_DIR")
     if override:
         return Path(override)
-    # 프로그램 이름이 hossam-repo-sync 로 바뀌었지만, 쓰던 설정과 기록이 이어지게 폴더 이름은 그대로 둔다
+    new, old = _dirs()
+    # 옮기지 못했거나 아직 창을 켜지 않았으면 옛 폴더를 그대로 쓴다
+    return old if old.is_dir() and not (new / "settings.json").exists() else new
+
+
+def _dirs() -> tuple[Path, Path]:
+    """(설정 폴더, 0.26.3 까지의 설정 폴더)"""
     if sys.platform == "win32":
-        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "repo-sync"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "repo-sync"
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "repo-sync"
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "mallang-repo-sync", base / "repo-sync"
+
+
+def upgraded() -> bool:
+    """0.26.3 이하를 쓰던 컴퓨터인지."""
+    return os.path.lexists(_dirs()[1])
+
+
+def adopt_old_dir() -> None:
+    """옛 설정 폴더를 새 이름으로 옮기고 옛 자리에 링크를 남긴다. 옮기지 못하면 옛 폴더를 그대로 쓰고 다음에 다시 한다.
+
+    링크가 있어야 아직 떠 있는 옛 판의 MCP 서버나 다시 켠 옛 앱도 같은 자료를 써서 갈라지지 않는다.
+    창이 실행 자리(single)를 잡은 뒤에만 부른다. 그 자리는 옛 판과 함께 쓰므로 옛 창이 켜져 있지 않다.
+    """
+    new, old = _dirs()
+    if os.environ.get("REPO_SYNC_CONFIG_DIR") or not old.is_dir():
+        return
+    with suppress(OSError):
+        new.rmdir()  # 비어 있을 때만 지워진다
+    if os.path.lexists(new):
+        return
+    with suppress(OSError, SettingsError):
+        # 윈도우는 안에 열린 파일이 있으면 폴더를 옮기지 못하므로 잠그지 않는다. 다른 곳에서 고치는 중이면 옮기기가 실패한다
+        with nullcontext() if sys.platform == "win32" else _locked():
+            _patiently(lambda: os.rename(old, new))
+            try:
+                _link_dir(new, old)
+            except OSError:
+                os.rename(new, old)
+
+
+def _link_dir(target: Path, at: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(at))  # 심볼릭 링크와 달리 관리자 권한이 없어도 된다
+    else:
+        os.symlink(target.name, at)
 
 
 def _file() -> Path:

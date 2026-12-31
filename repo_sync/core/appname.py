@@ -1,53 +1,98 @@
-"""설치된 앱 파일 이름을 옛 이름(hossam-repo-sync)에서 새 이름(Hossam Repo Sync)으로 옮긴다.
+"""설치된 앱 파일을 지금 이름(mallang-repo-sync)으로 옮기고, 옛 경로로도 열리게 한다.
 
-릴리스 첨부 파일 이름과 zip 안의 앱 이름은 옛 이름 그대로 둔다. 이전 버전의 자동 업데이트가 그 이름으로
-찾고 확인하기 때문이다. 그래서 새 버전은 처음 켜질 때 자기 파일 이름을 바꾸고 새 경로로 다시 시작한다.
+0.26.3 까지의 자동 업데이트는 새 버전을 옛 이름의 자리에 놓는다. 그래서 새 버전은 처음 켜질 때 자기 파일 이름을
+바꾸고 새 경로로 다시 시작한다.
 
 - 맥: 실행 중인 앱 폴더도 이름을 바꿀 수 있으므로 바로 바꾸고, 같은 프로세스를 새 경로로 다시 실행(execve)한다.
 - 윈도우: 실행 중인 exe 는 잠겨 있으므로 보조 스크립트가 프로그램이 끝나기를 기다렸다가 바꾸고 새 이름으로 연다.
   바꾸지 못하면 옛 이름으로 다시 열면서 KEEP_FLAG 를 붙이고, 그 경로는 다시 시도하지 않는다.
 
+옛 자리에는 새 앱을 가리키는 링크를 남긴다. AI 지침과 MCP 등록, 떠 있는 MCP 서버가 그 경로를 쓴다.
 바꿀 수 없으면(쓸 권한 없음, 새 이름이 이미 있음, 맥의 격리 실행 위치 등) 아무것도 하지 않고 그대로 실행한다.
-설정·작업 기록은 이름과 상관없는 폴더에 있으므로 그대로 이어진다.
 """
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from . import settings
 
-NEW_MAC = "Hossam Repo Sync.app"
-NEW_WIN = "Hossam Repo Sync.exe"
-_OLD_MAC = {"hossam-repo-sync.app"}
-# 릴리스에서 받은 그대로의 이름과, 사용자가 줄여 둔 이름
-_OLD_WIN = {"hossam-repo-sync.exe", "hossam-repo-sync-windows-x64.exe", "hossam-repo-sync-windows-arm64.exe"}
+NEW_MAC = "mallang-repo-sync.app"
+NEW_WIN = "mallang-repo-sync.exe"
+OLD_MAC = "Hossam Repo Sync.app"
+OLD_WIN = "Hossam Repo Sync.exe"
+_OLD_MAC = {OLD_MAC, "hossam-repo-sync.app"}
+# 앞 버전이 쓰던 이름과, 릴리스에서 받은 그대로의 이름
+_OLD_WIN = {OLD_WIN.lower(), "hossam-repo-sync.exe", "hossam-repo-sync-windows-x64.exe", "hossam-repo-sync-windows-arm64.exe",
+            "mallang-repo-sync-windows-x64.exe", "mallang-repo-sync-windows-arm64.exe"}
 KEEP_FLAG = "--keep-name"  # 윈도우에서 이름을 바꾸지 못해 옛 이름으로 다시 열 때 붙인다
 _KEEP_KEY = "keep_app_name"  # 이름을 바꾸지 못한 실행 파일 경로(윈도우). 그 경로는 다시 시도하지 않는다
 
 
-def plan(executable: str, frozen: bool, platform: str) -> tuple[Path, Path] | None:
-    """(지금 앱 경로, 새 앱 경로). 바꾸지 않을 때는 None."""
-    if not frozen:
-        return None
+def program() -> str:
+    """지금 실행 파일. 맥에서 옛 경로의 링크로 켰으면 실제 자리를 준다."""
+    return os.path.realpath(sys.executable) if sys.platform == "darwin" else sys.executable
+
+
+def bundle(executable: str, platform: str) -> Path | None:
+    """실행 파일이 든 앱(맥은 .app 폴더, 윈도우는 exe). 앱으로 묶이지 않았으면 None."""
     exe = Path(executable)
     if platform == "darwin":
-        app = next((p for p in exe.parents if p.suffix == ".app"), None)
-        if app is None or app.name not in _OLD_MAC or "AppTranslocation" in app.parts:
+        return next((p for p in exe.parents if p.suffix == ".app"), None)
+    return exe if platform == "win32" else None
+
+
+def _by_brew() -> bool:
+    """Homebrew 로 설치했는지. Homebrew 는 설치한 앱의 이름을 적어 두므로 이름은 brew upgrade 가 바꾼다."""
+    return any(Path(base, "Caskroom", name).exists() for base in ("/opt/homebrew", "/usr/local")
+               for name in ("hossam-repo-sync", "mallang-repo-sync"))
+
+
+def plan(executable: str, frozen: bool, platform: str) -> tuple[Path, Path] | None:
+    """(지금 앱 경로, 새 앱 경로). 바꾸지 않을 때는 None."""
+    app = bundle(executable, platform) if frozen else None
+    if app is None:
+        return None
+    if platform == "darwin":
+        if app.name not in _OLD_MAC or "AppTranslocation" in app.parts or _by_brew():
             return None
         new = app.with_name(NEW_MAC)
-    elif platform == "win32":
-        if exe.name.lower() not in _OLD_WIN:
-            return None
-        app, new = exe, exe.with_name(NEW_WIN)
     else:
-        return None
+        if app.name.lower() not in _OLD_WIN:
+            return None
+        new = app.with_name(NEW_WIN)
     if new.exists() or not os.access(app.parent, os.W_OK):
         return None
     return app, new
+
+
+def keep_old_path() -> None:
+    """앞 버전을 쓰던 컴퓨터에서, 옛 이름의 자리로 불러도 지금 앱이 열리게 한다."""
+    if not getattr(sys, "frozen", False) or not settings.upgraded():
+        return
+    app = bundle(program(), sys.platform)
+    if app is not None and app.name in (NEW_MAC, NEW_WIN):
+        _link_old(app)
+
+
+def _link_old(app: Path) -> None:
+    with suppress(OSError):
+        if app.name == NEW_MAC:
+            old = app.with_name(OLD_MAC)
+            if not os.path.lexists(old):
+                os.symlink(app.name, old)
+                os.lchflags(old, stat.UF_HIDDEN)  # Finder 에 앱이 둘로 보이지 않게
+        else:
+            # 윈도우의 심볼릭 링크는 관리자 권한이 필요해 하드 링크로 둔다. 업데이트하면 옛 파일을 가리키게 되므로 다시 만든다
+            old = app.with_name(OLD_WIN)
+            if not (old.exists() and old.samefile(app)):
+                old.unlink(missing_ok=True)
+                os.link(app, old)
 
 
 def _env() -> dict:
@@ -93,7 +138,7 @@ if ($moved) {{
 def migrate(argv: list[str], executable: str | None = None, frozen: bool | None = None,
             platform: str | None = None) -> bool:
     """이름을 옮겨 새 경로로 다시 띄웠으면 True(부른 쪽은 곧바로 끝낸다). 그대로 실행하면 False."""
-    executable = executable or sys.executable
+    executable = executable or program()
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
     platform = platform or sys.platform
     if KEEP_FLAG in argv:
@@ -103,13 +148,18 @@ def migrate(argv: list[str], executable: str | None = None, frozen: bool | None 
         except settings.SettingsError:
             pass
         return False
+    current = Path(executable).with_name(NEW_WIN)
+    if frozen and platform == "win32" and Path(executable).name.lower() == OLD_WIN.lower() and current.exists():
+        with suppress(OSError):  # 옛 경로의 링크로 켰다. 그대로 돌면 업데이트가 링크만 바꾼다
+            subprocess.Popen([str(current), *argv[1:]], env=_env(), close_fds=True)
+            return True
     found = plan(executable, frozen, platform)
     if found is None or settings.peek().get(_KEEP_KEY) == executable:
         return False
     app, new = found
     args = [a for a in argv[1:] if a != KEEP_FLAG]
     if platform == "win32":
-        script = Path(tempfile.mkdtemp(prefix="hossam-repo-sync-rename-")) / "rename.ps1"
+        script = Path(tempfile.mkdtemp(prefix="mallang-repo-sync-rename-")) / "rename.ps1"
         script.write_text(windows_script(app, new, os.getpid(), args), encoding="utf-8-sig")
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         try:
@@ -123,11 +173,15 @@ def migrate(argv: list[str], executable: str | None = None, frozen: bool | None 
         os.rename(app, new)
     except OSError:
         return False
+    _link_old(new)
     exe = new / Path(executable).relative_to(app)
     try:
         os.execve(exe, [str(exe), *args], _env())  # 성공하면 돌아오지 않는다
     except OSError:
         try:
+            link = app.with_name(OLD_MAC)
+            if link.is_symlink():
+                link.unlink()  # 방금 남긴 링크
             os.rename(new, app)  # 새 경로로 띄우지 못했으면 원래 이름으로 되돌려 지금 프로세스가 계속 돌게 한다
         except OSError:
             pass

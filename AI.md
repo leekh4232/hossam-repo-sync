@@ -1,10 +1,10 @@
-# Hossam Repo Sync AI 연결
+# 말랑말랑 Repo Sync AI 연결
 
 AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·push 와 저장소 등록·등록 해제·클론(0.20.0 부터)·이력 초기화(0.23.0 부터)·폴더 삭제(0.26.1 부터)를 시킬 때 git 명령 대신 이 프로그램을 쓰게 하는 방법입니다. MCP 서버로 등록하거나, 등록 없이 명령줄을 쓰게 지침에 적습니다. 0.10.0 부터 쓸 수 있습니다.
 
 ## 도구
 
-`hossam-repo-sync mcp` 가 표준 입출력으로 도는 MCP 서버입니다. 도구는 명령줄 명령과 같습니다.
+`mallang-repo-sync mcp` 가 표준 입출력으로 도는 MCP 서버입니다. 도구는 명령줄 명령과 같습니다.
 
 | 도구 | 하는 일 | 바꾸는 것 |
 | --- | --- | --- |
@@ -34,53 +34,51 @@ AI(Claude Code, Codex)에게 저장소 상태 확인·동기화·pull·커밋·p
 
 ## 등록
 
-한 번 등록하면 새로 시작한 Claude Code·Codex 에서 `hrs` 도구가 보입니다. 사용자 범위로 등록하므로 모든 프로젝트에서 쓸 수 있습니다.
+한 번 등록하면 새로 시작한 Claude Code·Codex 에서 `mallang-repo-sync` 도구가 보입니다. 사용자 범위로 등록하므로 모든 프로젝트에서 쓸 수 있습니다.
 
 0.13.0 부터는 프로그램 위쪽의 「MCP 등록」 단추로 등록하거나 등록을 풀 수 있습니다. Orca 가 따로 둔 Claude Code 프로필·Codex 계정 설정 폴더도 대상으로 찾습니다. 아래 명령은 단추를 쓰지 않을 때 씁니다.
 
 ### macOS
 
 ```bash
-claude mcp add --scope user hrs -- "/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync" mcp
-codex mcp add hrs -- "/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync" mcp
+claude mcp add --scope user mallang-repo-sync -- "/Applications/mallang-repo-sync.app/Contents/MacOS/mallang-repo-sync" mcp
+codex mcp add mallang-repo-sync -- "/Applications/mallang-repo-sync.app/Contents/MacOS/mallang-repo-sync" mcp
 ```
-
-앱이 아직 옛 이름(`hossam-repo-sync.app`)이면 프로그램을 한 번 켜서 이름이 바뀐 뒤에 등록합니다.
 
 ### Windows
 
 ```powershell
-claude mcp add --scope user hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
-codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
+claude mcp add --scope user mallang-repo-sync -- "C:\경로\mallang-repo-sync.exe" mcp
+codex mcp add mallang-repo-sync -- "C:\경로\mallang-repo-sync.exe" mcp
 ```
 
-`C:\경로` 는 `Hossam Repo Sync.exe` 가 있는 폴더로 바꿉니다.
+`C:\경로` 는 `mallang-repo-sync.exe` 가 있는 폴더로 바꿉니다.
 
 ### 소스로 실행할 때
 
-`pip install -e .` 로 설치했다면 `hrs mcp` 를 등록합니다. 가상 환경을 쓰면 그 안의 `hrs` 전체 경로를 씁니다.
+`pip install -e .` 로 설치했다면 `mallang-repo-sync mcp` 를 등록합니다. 가상 환경을 쓰면 그 안의 `mallang-repo-sync` 전체 경로를 씁니다.
 
 ### 확인
 
 - Claude Code 는 새 세션에서 `/mcp`, Codex 는 `codex mcp list` 로 봅니다.
-- 앱을 다른 폴더로 옮겼으면 `claude mcp remove --scope user hrs`, `codex mcp remove hrs` 로 지우고 다시 등록합니다.
-- 앱을 업데이트한 뒤에도 떠 있던 MCP 서버는 계속 답합니다(0.13.0 부터). 0.12.0 이하에서 띄운 서버가 오류를 내면 AI 대화를 새로 시작하거나 Claude Code 의 `/mcp` 에서 hrs 를 다시 연결합니다.
+- 앱을 다른 폴더로 옮겼으면 `claude mcp remove --scope user mallang-repo-sync`, `codex mcp remove mallang-repo-sync` 로 지우고 다시 등록합니다.
+- 앱을 업데이트한 뒤에도 떠 있던 MCP 서버는 계속 답합니다(0.13.0 부터). 0.12.0 이하에서 띄운 서버가 오류를 내면 AI 대화를 새로 시작하거나 Claude Code 의 `/mcp` 에서 mallang-repo-sync 를 다시 연결합니다.
 
 ## AI 지침 글
 
 아래 글을 스킬이나 전역 지침(CLAUDE.md, AGENTS.md)에 붙여 넣습니다. MCP 를 등록하지 않은 컴퓨터에서는 둘째 절의 명령줄을 씁니다.
 
 ```markdown
-## git 저장소 작업 (Hossam Repo Sync)
+## git 저장소 작업 (말랑말랑 Repo Sync)
 
-사용자가 Hossam Repo Sync 에 등록한 git 저장소의 상태 확인, 동기화, pull, 커밋, push 나 저장소 폴더 등록·등록 해제·클론을 시키면 git 명령을 직접 치지 않고 Hossam Repo Sync 를 쓴다.
+사용자가 말랑말랑 Repo Sync 에 등록한 git 저장소의 상태 확인, 동기화, pull, 커밋, push 나 저장소 폴더 등록·등록 해제·클론을 시키면 git 명령을 직접 치지 않고 말랑말랑 Repo Sync 를 쓴다.
 
-- `hrs` MCP 도구가 있으면 그것을 쓴다. 없으면 명령줄 `hossam-repo-sync <명령> --json` 을 쓴다.
+- `mallang-repo-sync` MCP 도구가 있으면 그것을 쓴다. 없으면 명령줄 `mallang-repo-sync <명령> --json` 을 쓴다.
 - 먼저 `status` 로 할 일을 본다. state 가 clean 이면 할 일이 없고, pending 이면 올릴 것이나 받을 것이 있고, skip 이면 병합 중·충돌·추적 브랜치 없음 등으로 동기화가 건너뛰는 저장소이고, unknown 이면 원격 확인에 실패한 것이다.
 - 바꾸는 명령(sync, pull, commit, push, commit_push, register, unregister, clone)은 사용자가 시킨 저장소·폴더·주소에만 쓴다. 전체(all, --all)는 사용자가 모든 저장소를 시켰을 때만 쓴다.
 - push 와 sync 는 원격에 커밋을 올려 되돌리기 어렵다. 사용자가 올리라고 하지 않았으면 commit 이나 pull 까지만 한다.
 - 커밋 메시지는 바뀐 내용을 한 줄로 적어 message(-m)로 준다.
-- 결과가 conflict 이면 충돌을 직접 풀지 않고 사용자에게 Hossam Repo Sync 창의 충돌 처리에서 풀도록 알린다. failed 이면 detail 을 그대로 전한다. skipped 이면 까닭(detail)을 전한다.
+- 결과가 conflict 이면 충돌을 직접 풀지 않고 사용자에게 말랑말랑 Repo Sync 창의 충돌 처리에서 풀도록 알린다. failed 이면 detail 을 그대로 전한다. skipped 이면 까닭(detail)을 전한다.
 - unregister 는 관리 대상에서 빼기만 하고 폴더와 파일은 지우지 않는다.
 - reset_history(명령줄 reset-history)는 커밋 이력을 지우고 원격까지 덮어써 되돌릴 수 없다. 사용자가 이력 초기화를 분명히 시킨 저장소에만 쓴다. 먼저 confirm(--yes) 없이 불러 지워질 것을 사용자에게 보여 주고, 확인을 받은 뒤에만 confirm: true(--yes)로 실행한다.
 - delete_folder(명령줄 delete-folder)는 저장소 하나의 폴더를 휴지통으로 옮기고 등록을 푼다. 사용자가 폴더 삭제를 분명히 시킨 저장소에만 쓴다. 먼저 confirm(--yes) 없이 불러 사라질 것(detail 의 모든 줄)을 사용자에게 빠짐없이 보여 주고, 확인을 받은 뒤에만 confirm: true(--yes)로 실행한다.
@@ -89,12 +87,12 @@ codex mcp add hrs -- "C:\경로\Hossam Repo Sync.exe" mcp
 
 명령줄 예
 
-    hossam-repo-sync status --json
-    hossam-repo-sync sync hossam-blog -m "글 추가" --json
-    hossam-repo-sync pull --all --json
-    hossam-repo-sync clone git@github.com:me/repo.git ~/workspace --json
+    mallang-repo-sync status --json
+    mallang-repo-sync sync hossam-blog -m "글 추가" --json
+    mallang-repo-sync pull --all --json
+    mallang-repo-sync clone git@github.com:me/repo.git ~/workspace --json
 
 종료 코드: 0 문제 없음, 1 실패·부분 성공, 2 잘못 부름, 3 충돌, 4 할 일 있음(status)
 ```
 
-명령줄을 쓰게 할 때는 `hossam-repo-sync` 를 실행 파일의 전체 경로로 바꿔 적거나, 그 경로를 PATH 에 넣습니다. macOS 의 경로는 `/Applications/Hossam Repo Sync.app/Contents/MacOS/hossam-repo-sync` 입니다.
+명령줄을 쓰게 할 때는 `mallang-repo-sync` 를 실행 파일의 전체 경로로 바꿔 적거나, 그 경로를 PATH 에 넣습니다. macOS 의 경로는 `/Applications/mallang-repo-sync.app/Contents/MacOS/mallang-repo-sync` 입니다.

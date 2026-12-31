@@ -175,3 +175,40 @@ def test_only_what_was_changed_is_applied(tmp_path):
     assert [p.name for p in saved.repos] == ["a", "d", "c"]
     assert [(g.name, g.repos, g.sync_mode) for g in saved.groups] == [
         ("이", [str(a), str(d)], "daily"), ("일", [], "off"), ("남이 만든 것", [], "off"), ("새것", [str(c)], "off")]
+
+
+@pytest.fixture
+def old_dir(tmp_path, monkeypatch):
+    """0.26.3 까지의 설정 폴더가 있는 컴퓨터. (새 폴더, 옛 폴더)"""
+    monkeypatch.delenv("REPO_SYNC_CONFIG_DIR")
+    new, old = tmp_path / "mallang-repo-sync", tmp_path / "repo-sync"
+    monkeypatch.setattr(settings, "_dirs", lambda: (new, old))
+    old.mkdir()
+    (old / "settings.json").write_text('{"repos": ["/a", "/b"], "automation": {"sync_mode": "daily"}}', encoding="utf-8")
+    (old / "journal.jsonl").write_text("{}\n", encoding="utf-8")
+    return new, old
+
+
+def test_old_dir_is_used_until_moved_then_shared(old_dir):
+    new, old = old_dir
+    before = settings.load()
+    assert settings.config_dir() == old and len(before["repos"]) == 2  # 명령줄·MCP 는 옮기지 않고 그대로 쓴다
+    settings.adopt_old_dir()
+    assert settings.config_dir() == new and settings.load() == before
+    assert (new / "journal.jsonl").exists() and settings.upgraded()
+    with settings.edit() as data:
+        data["repos"].append("/c")
+    assert "/c" in (old / "settings.json").read_text(encoding="utf-8")  # 옛 판도 같은 파일을 본다
+    settings.adopt_old_dir()  # 다시 켜도 그대로
+    assert settings.load()["repos"] == ["/a", "/b", "/c"]
+
+
+def test_old_dir_stays_when_link_fails(old_dir, monkeypatch):
+    new, old = old_dir
+
+    def fail(*a):
+        raise OSError("link")
+    monkeypatch.setattr(settings, "_link_dir", fail)
+    before = settings.load()
+    settings.adopt_old_dir()
+    assert not new.exists() and settings.config_dir() == old and settings.load() == before

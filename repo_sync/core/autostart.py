@@ -10,7 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-# 프로그램 이름이 hossam-repo-sync 로 바뀌었지만, 이미 등록한 컴퓨터에서 두 번 등록되지 않게 옛 이름을 그대로 쓴다
+from . import appname
+
+# 화면에 보이지 않는 등록 키. 바꾸면 이미 등록한 컴퓨터에서 두 번 시작하거나 등록이 풀릴 수 있어 처음 이름을 그대로 쓴다
 NAME = "repo-sync"
 LABEL = "io.github.leekh4232.repo-sync"
 TRAY_FLAG = "--tray"  # 자동으로 시작할 때는 창을 띄우지 않고 트레이에만 둔다
@@ -20,7 +22,7 @@ _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 def command() -> list[str]:
     """이 프로그램을 다시 시작하는 명령. 실행 파일로 만든 것이면 그 파일, 아니면 지금의 파이썬."""
     if getattr(sys, "frozen", False):
-        return [sys.executable, TRAY_FLAG]
+        return [appname.program(), TRAY_FLAG]
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")  # 윈도우에서 검은 콘솔 창이 뜨지 않게
     return [str(pythonw if sys.platform == "win32" and pythonw.exists() else exe), "-m", "repo_sync", TRAY_FLAG]

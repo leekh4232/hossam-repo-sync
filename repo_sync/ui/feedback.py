@@ -34,7 +34,7 @@ class FeedbackDialog(QDialog):
         self.setWindowTitle("불편한 점 보내기")
         self.resize(620, 560)
         self.account = account or F.Account()
-        self.about = f"Hossam Repo Sync {__version__} · {QSysInfo.prettyProductName()}"
+        self.about = f"말랑말랑 Repo Sync {__version__} · {QSysInfo.prettyProductName()}"
         self.job: F.Job | None = None  # 진행 중인 보내기
         self._login_url = ""
         draft = F.load_draft()
