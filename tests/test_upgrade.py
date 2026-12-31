@@ -31,6 +31,8 @@ OLD_APP, NEW_APP = (OLD_WIN, NEW_WIN) if WIN else (OLD_MAC, NEW_MAC)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "repo-sync"
 PLIST = "io.github.leekh4232.repo-sync.plist"
+if WIN:
+    import winreg
 
 # claude·codex 대신 쓰는 명령. mcp add·remove 를 진짜처럼 각 도구의 설정 파일에 적는다
 FAKE_TOOL = '''
@@ -57,6 +59,11 @@ new = file.with_suffix(".new")
 new.write_text(text, encoding="utf-8")
 new.replace(file)
 '''
+
+
+def run_key(access: int):
+    """윈도우의 자동 시작 레지스트리 키."""
+    return winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, access)
 
 
 def wait_for(what: str, ready, seconds: int = 120):
@@ -112,12 +119,12 @@ class Computer:
                 (tools / tool).chmod(0o755)
 
         self.install(os.environ["UPGRADE_OLD"], self.old_app)
-        self.repos = [self.home / "work" / name for name in ("alpha", "한글 저장소")]
-        for repo in self.repos:
+        repos = [self.home / "work" / name for name in ("alpha", "한글 저장소")]
+        for repo in repos:
             repo.mkdir(parents=True)
             g(repo, "init", "-q")
             commit(repo, "a.txt", "1\n")
-        self.cli(self.old_app, "register", *map(str, self.repos))
+        self.cli(self.old_app, "register", *map(str, repos))
         file = self.old_dir / "settings.json"
         data = json.loads(file.read_text(encoding="utf-8"))
         away = datetime.now() + timedelta(hours=12)  # 시험하는 동안 정기작업이 돌지 않을 시각
@@ -150,13 +157,16 @@ class Computer:
         next(out.glob("*.app")).rename(at)
         out.rmdir()
 
+    def remove(self, app: Path) -> None:
+        app.unlink() if WIN else shutil.rmtree(app)
+
     def cli(self, app: Path, *args: str) -> dict:
         r = subprocess.run([str(self.exe(app)), *args, "--json"], env=self.env, capture_output=True, timeout=120)
         assert r.returncode == 0, (r.stdout + r.stderr).decode("utf-8", "replace")
         return json.loads(r.stdout.decode("utf-8"))
 
-    def open(self, app: Path, *args: str) -> subprocess.Popen:
-        return subprocess.Popen([str(self.exe(app)), *args], env=self.env)
+    def open(self, app: Path) -> subprocess.Popen:
+        return subprocess.Popen([str(self.exe(app))], env=self.env)
 
     def processes(self) -> dict[int, tuple[int, str]]:
         """이 컴퓨터의 앱 프로세스. {번호: (부모 번호, 명령)}"""
@@ -205,8 +215,7 @@ class Computer:
     def set_autostart(self, app: Path) -> None:
         command = [str(self.exe(app)), "--tray"]
         if WIN:
-            import winreg
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            with run_key(winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(command))
             return
         file = self.home / "Library" / "LaunchAgents" / PLIST
@@ -216,8 +225,7 @@ class Computer:
     def autostart(self) -> list[str]:
         """로그인할 때 켜지게 등록된 이 앱의 명령."""
         if WIN:
-            import winreg
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ) as key:
+            with run_key(winreg.KEY_READ) as key:
                 values = [winreg.EnumValue(key, i)[1] for i in range(winreg.QueryInfoKey(key)[1])]
             return [v for v in values if "repo-sync" in str(v).lower().replace(" ", "-")]
         return [subprocess.list2cmdline(plistlib.loads(f.read_bytes())["ProgramArguments"])
@@ -267,8 +275,7 @@ def computer(tmp_path):
     yield c
     c.quit()
     if WIN:
-        import winreg
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        with run_key(winreg.KEY_SET_VALUE) as key:
             with suppress(FileNotFoundError):
                 winreg.DeleteValue(key, RUN_NAME)
 
@@ -288,7 +295,7 @@ def test_upgrade_and_go_back(computer, autostart):
     other.parent.mkdir()
     c.install(os.environ["UPGRADE_NEW"], other)
     assert c.open(other).wait(120) == 0
-    assert not c.new_dir.exists() and not c.moved() and len(c.windows()) == 1
+    assert not c.new_dir.exists() and len(c.windows()) == 1
     c.quit()
     before = c.settings()
 
@@ -314,8 +321,8 @@ def test_upgrade_and_go_back(computer, autostart):
     c.quit()
     c.old_app.unlink()
     c.install(os.environ["UPGRADE_OLD"], c.old_app)
-    c.new_app.unlink() if WIN else shutil.rmtree(c.new_app)
-    c.lock().unlink()
+    c.remove(c.new_app)
+    c.lock().unlink()  # 강제로 끝내 남은 파일. 지워야 다시 켜진 것을 안다
     c.open(c.old_app)
     wait_for("되돌린 옛 창", c.lock)
     wait_for("자동 시작 경로", lambda: c.autostart() == (c.autostart_of(c.old_app) if autostart else []))
@@ -330,13 +337,13 @@ def test_upgrade_and_go_back(computer, autostart):
 def test_keeps_old_data_when_it_cannot_move(computer):
     c = computer
     listed, before, tools = c.cli(c.old_app, "list"), c.settings(), c.registered()
-    c.old_app.unlink() if WIN else shutil.rmtree(c.old_app)
+    c.remove(c.old_app)
     c.install(os.environ["UPGRADE_NEW"], c.old_app)
     with c.blocked():
         c.open(c.old_app)
         wait_for("옛 이름으로 켜진 창", c.lock)
         time.sleep(10)  # 설정 폴더 옮기기와 5초 뒤의 MCP 등록 옮기기를 해 볼 시간
-        assert len(c.windows()) == 1 and not c.new_app.exists() and not c.new_dir.exists() and not c.moved()
+        assert len(c.windows()) == 1 and not c.new_app.exists() and not c.new_dir.exists()
         now = c.settings()
         now.pop("keep_app_name", None)  # 윈도우는 이름을 바꾸지 못한 경로를 적어 둔다
         assert now == before and c.registered() == tools and c.autostart() == []

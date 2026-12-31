@@ -22,7 +22,8 @@ def mac_app(folder: Path, name="hossam-repo-sync.app") -> Path:
 def any_computer(monkeypatch):
     """Homebrew 로 설치했는지와, 맥의 숨김 표시가 있는 운영체제인지에 기대지 않게 한다."""
     monkeypatch.setattr(A, "_by_brew", lambda: False)
-    monkeypatch.setattr(A.os, "lchflags", lambda *a: None, raising=False)
+    if not hasattr(os, "lchflags"):
+        monkeypatch.setattr(A.os, "lchflags", lambda *a: None, raising=False)
 
 
 @pytest.mark.parametrize("name", ["hossam-repo-sync.app", "Hossam Repo Sync.app"])
