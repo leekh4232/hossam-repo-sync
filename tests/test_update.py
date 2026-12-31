@@ -142,7 +142,10 @@ def test_is_arm_windows_reads_the_real_machine():
 def test_asset_names_match_the_build_workflow():
     workflow = (Path(__file__).parent.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
     for name in (*U.ASSET_NAMES.values(), U.ARM_WINDOWS_ASSET):
-        assert name in workflow
+        assert f"asset: {name.removeprefix('mallang-')}\n" in workflow
+    # hossam- 은 0.26.3 까지의 자동 업데이트가 찾는 이름. 맥과 윈도우에서 두 이름을 모두 만든다
+    for prefix in ("mallang-", "hossam-"):
+        assert len(re.findall(rf"(ditto|Copy-Item) .* {prefix}\$\{{\{{ matrix\.asset \}}\}}\n", workflow)) == 2
 
 
 def test_fetch_latest_explains_what_went_wrong():

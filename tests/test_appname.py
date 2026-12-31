@@ -19,8 +19,10 @@ def mac_app(folder: Path, name="hossam-repo-sync.app") -> Path:
 
 
 @pytest.fixture(autouse=True)
-def not_by_brew(monkeypatch):
+def any_computer(monkeypatch):
+    """Homebrew 로 설치했는지와, 맥의 숨김 표시가 있는 운영체제인지에 기대지 않게 한다."""
     monkeypatch.setattr(A, "_by_brew", lambda: False)
+    monkeypatch.setattr(A.os, "lchflags", lambda *a: None, raising=False)
 
 
 @pytest.mark.parametrize("name", ["hossam-repo-sync.app", "Hossam Repo Sync.app"])
@@ -152,7 +154,6 @@ def test_keep_flag_remembers_path_and_stops_retrying(tmp_path, monkeypatch):
 @pytest.mark.skipif(sys.platform == "win32", reason="맥의 앱 폴더와 심볼릭 링크")
 def test_mac_old_path_opens_renamed_app(tmp_path, monkeypatch):
     """옛 경로를 적어 둔 지침·MCP 등록이 이름을 바꾼 뒤에도 같은 앱을 부른다."""
-    monkeypatch.setattr(A.os, "lchflags", lambda *a: None, raising=False)
     monkeypatch.setattr(A.os, "execve", lambda *a: None)
     exe = mac_app(tmp_path, A.OLD_MAC)
     A.migrate([str(exe)], str(exe), True, "darwin")
