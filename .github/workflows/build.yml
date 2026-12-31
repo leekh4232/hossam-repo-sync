@@ -45,6 +45,20 @@ jobs:
         run: |
           Copy-Item dist/mallang-repo-sync.exe mallang-${{ matrix.asset }}
           Copy-Item dist/mallang-repo-sync.exe hossam-${{ matrix.asset }}
+      - name: 0.26.3 에서 올라오는지 시험
+        # 옛 버전의 실제 릴리스와 방금 만든 빌드를 임시 홈에서 켜 본다
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          mkdir -p upgrade/src
+          gh release download v0.26.3 --pattern "hossam-${{ matrix.asset }}" --dir upgrade
+          git fetch --depth 1 origin tag v0.26.3
+          git archive v0.26.3 repo_sync | tar -x -C upgrade/src
+          export UPGRADE_OLD="$PWD/upgrade/hossam-${{ matrix.asset }}" UPGRADE_NEW="$PWD/hossam-${{ matrix.asset }}"
+          export UPGRADE_OLD_SRC="$PWD/upgrade/src"
+          python -m pytest -q tests/test_upgrade.py
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: mallang-repo-sync-${{ matrix.os }}
